@@ -27,9 +27,14 @@ class ApprovalNoteSheet : AppSheet() {
         binding.confirm.setOnClickListener {
             Anim.press(it)
             val note = binding.note.text.toString().trim().ifBlank { null }
-            dismiss(); onConfirm?.invoke(note)
+            setSubmitting(true); onConfirm?.invoke(note)
         }
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }
+    }
+    fun setSubmitting(submitting: Boolean) {
+        _binding?.confirm?.setLoading(submitting, "Memproses…")
+        _binding?.cancel?.isEnabled = !submitting
+        _binding?.note?.isEnabled = !submitting
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

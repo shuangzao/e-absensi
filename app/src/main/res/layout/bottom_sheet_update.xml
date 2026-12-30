@@ -14,7 +14,7 @@
         android:layout_marginTop="20dp" android:max="100" android:progressDrawable="@drawable/bg_progress" android:visibility="gone"/>
     <TextView android:id="@+id/progressText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
         android:textColor="@color/muted" android:textSize="13sp" android:visibility="gone"/>
-    <com.google.android.material.button.MaterialButton android:id="@+id/download" android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="22dp" android:text="Unduh Sekarang"
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/download" android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="22dp" android:text="Unduh Sekarang"
         android:textStyle="bold" android:textAllCaps="false"/>
     <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button.Outline" android:id="@+id/later" android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="10dp" android:text="Nanti" android:textAllCaps="false"/>
 </LinearLayout>

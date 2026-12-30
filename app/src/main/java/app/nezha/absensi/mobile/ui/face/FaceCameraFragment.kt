@@ -28,6 +28,7 @@ import app.nezha.absensi.mobile.core.camera.SelfieCapture
 import app.nezha.absensi.mobile.core.face.FaceTemplate
 import app.nezha.absensi.mobile.databinding.FragmentFaceCameraBinding
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.setLoading
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.mlkit.vision.common.InputImage
@@ -204,9 +205,8 @@ import kotlinx.coroutines.launch
                     if (_binding == null) return@collect
                     when (state) {
                         FaceViewModel.EnrollState.Sending -> {
-                            binding.capture.isEnabled = false
-                            binding.capture.text =
-                                if (isChange) "Mengirim…" else "Mendaftarkan…"
+                            binding.capture.setLoading(true,
+                                if (isChange) "Mengirim…" else "Mendaftarkan…")
                         }
                         FaceViewModel.EnrollState.Done -> {
                             if (!enrollHandled) {
@@ -228,6 +228,7 @@ import kotlinx.coroutines.launch
                         }
                         is FaceViewModel.EnrollState.Error -> {
                             capturing = false
+                            binding.capture.setLoading(false)
                             AppToast.show(binding.root, state.message, success = false)
                             renderPinUi()
                             viewModel.resetEnroll()
@@ -342,8 +343,8 @@ import kotlinx.coroutines.launch
         }
         val capture = imageCapture ?: return
         capturing = true
+        binding.capture.setLoading(true, "Mengambil foto…")
         refreshCaptureButton()
-        binding.capture.text = "Mengambil foto…"
         val (file, _) = SelfieCapture.newPhotoUri(requireContext())
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
         capture.takePicture(options,
@@ -357,6 +358,7 @@ import kotlinx.coroutines.launch
                             SelfieCapture.encodeBase64(file), pin)
                         Mode.CAPTURE -> {
                             capturing = false
+                            binding.capture.setLoading(false)
                             onCaptured?.invoke(file, template, assessment.detail)
                         }
                     }
@@ -364,6 +366,7 @@ import kotlinx.coroutines.launch
                 override fun onError(exception: ImageCaptureException) {
                     capturing = false
                     if (_binding == null) return
+                    binding.capture.setLoading(false)
                     if (mode == Mode.ENROLL) renderPinUi()
                     else binding.capture.text = "Ambil Selfie"
                     refreshCaptureButton()

@@ -139,7 +139,7 @@
                         android:textColor="@color/live" android:textSize="13sp"/>
                 </LinearLayout>
 
-                <com.google.android.material.button.MaterialButton android:id="@+id/attendanceButton" android:layout_width="match_parent" android:layout_height="58dp" android:layout_marginTop="16dp" android:text="Absen Masuk"
+                <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/attendanceButton" android:layout_width="match_parent" android:layout_height="58dp" android:layout_marginTop="16dp" android:text="Absen Masuk"
                     android:textSize="17sp" android:textStyle="bold" android:textAllCaps="false"/>
                 <TextView android:id="@+id/attendanceHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
                     android:gravity="center" android:text="GPS + selfie kamera depan untuk verifikasi" android:textColor="@color/faint" android:textSize="12sp"/>
@@ -224,7 +224,7 @@
                 <ImageView android:layout_width="44dp" android:layout_height="44dp" android:src="@drawable/ic_alert" android:contentDescription="@null" app:tint="@color/faint"/>
                 <TextView android:id="@+id/errorText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                     android:gravity="center" android:textColor="@color/muted" android:textSize="14sp"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/retry" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="16dp" android:paddingStart="28dp" android:paddingEnd="28dp" android:text="Coba Lagi" android:textStyle="bold" android:textAllCaps="false"/>
+                <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/retry" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="16dp" android:paddingStart="28dp" android:paddingEnd="28dp" android:text="Coba Lagi" android:textStyle="bold" android:textAllCaps="false"/>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

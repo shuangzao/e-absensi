@@ -16,6 +16,17 @@
              background hitam sehingga teks putih tak terlihat di atas
              latar terang. -->
         <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.Absensi.BottomSheet</item>
+    </style>
+    <!-- Tema dialog bottom sheet: tanpa ini tema dialog Material3
+         menimpa materialButtonStyle jadi tombol teks transparan,
+         sehingga tombol utama di sheet tidak kelihatan background-nya. -->
+    <style name="Theme.Absensi.BottomSheet" parent="Theme.Material3.Light.BottomSheetDialog">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/on_accent</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
     </style>
     <!-- Tombol utama: hitam, teks putih; nonaktif abu terang teks abu. -->
     <style name="Widget.Absensi.Button" parent="Widget.Material3.Button">

@@ -23,7 +23,7 @@
         android:paddingStart="18dp" android:paddingEnd="18dp"
         android:paddingTop="14dp" android:paddingBottom="14dp"
         android:gravity="top" android:inputType="textMultiLine"/>
-    <com.google.android.material.button.MaterialButton android:id="@+id/confirm"
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/confirm"
         android:layout_width="match_parent" android:layout_height="54dp"
         android:layout_marginTop="20dp" android:textSize="16sp"
         android:textStyle="bold" android:textAllCaps="false"/>

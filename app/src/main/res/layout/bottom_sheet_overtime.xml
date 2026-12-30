@@ -26,6 +26,6 @@
         android:background="@drawable/bg_input" android:hint="Alasan lembur" android:textColor="@color/text" android:textColorHint="@color/faint"
         android:paddingStart="18dp" android:paddingEnd="18dp" android:paddingTop="14dp" android:paddingBottom="14dp"
         android:gravity="top" android:inputType="textMultiLine"/>
-    <com.google.android.material.button.MaterialButton android:id="@+id/submit" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="20dp" android:text="Kirim Pengajuan"
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/submit" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="20dp" android:text="Kirim Pengajuan"
         android:textSize="16sp" android:textStyle="bold" android:textAllCaps="false"/>
 </LinearLayout>

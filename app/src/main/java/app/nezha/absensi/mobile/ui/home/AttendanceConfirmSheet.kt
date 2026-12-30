@@ -17,6 +17,7 @@ import androidx.core.view.isVisible
 import java.util.Calendar
 import app.nezha.absensi.mobile.databinding.BottomSheetAttendanceBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.setLoading
 import java.io.File
 
 /** Konfirmasi absen: selfie + lokasi + status geofence + catatan,
@@ -90,7 +91,7 @@ class AttendanceConfirmSheet : AppSheet() {
                     "Isi alasan absen di luar jam dulu ya", success = false)
                 return@setOnClickListener
             }
-            dismiss(); onSubmit?.invoke(note, outsideReason)
+            setSubmitting(true); onSubmit?.invoke(note, outsideReason)
         }
     }
     /**
@@ -129,8 +130,10 @@ class AttendanceConfirmSheet : AppSheet() {
                 "supaya bisa ditinjau atasan."
     }
     fun setSubmitting(submitting: Boolean) {
-        _binding?.submit?.isEnabled = !submitting
-        _binding?.submit?.alpha = if (submitting) 0.5f else 1f
+        _binding?.submit?.setLoading(submitting)
+        _binding?.retake?.isEnabled = !submitting
+        _binding?.note?.isEnabled = !submitting
+        _binding?.outsideReason?.isEnabled = !submitting
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
     private val repo: Repository) : ViewModel() {
     private val _state = MutableStateFlow<UiState<List<AppNotification>>>(UiState.Loading)
     val state: StateFlow<UiState<List<AppNotification>>> = _state
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy
     init {
         repo.cachedNotifications().takeIf { it.isNotEmpty() }
             ?.let { _state.value = UiState.Success(it) }
@@ -27,15 +29,20 @@ import kotlinx.coroutines.launch
                     _state.value = UiState.Error(e.userMessage())
             }
     } }
-    fun markAllRead(onDone: () -> Unit) { viewModelScope.launch {
-        runCatching { repo.markNotificationsRead() }
-            .onSuccess {
-                (_state.value as? UiState.Success)?.let { current ->
-                    _state.value = UiState.Success(
-                        current.data.map { it.copy(read = true) })
+    fun markAllRead(onDone: () -> Unit) {
+        if (_busy.value) return
+        _busy.value = true
+        val before = (_state.value as? UiState.Success)?.data
+        // Optimistic: semua langsung terlihat terbaca tanpa refresh.
+        before?.let { _state.value = UiState.Success(it.map { n -> n.copy(read = true) }) }
+        viewModelScope.launch {
+            runCatching { repo.markNotificationsRead() }
+                .onSuccess { onDone() }
+                .onFailure {
+                    before?.let { _state.value = UiState.Success(it) }
+                    refresh()
                 }
-                onDone()
-            }
-            .onFailure { refresh() }
-    } }
+            _busy.value = false
+        }
+    }
 }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
     private val binding get() = _binding!!
     private val viewModel: ApprovalViewModel by viewModels()
     private var shimmer: android.animation.ObjectAnimator? = null
+    private var noteSheet: ApprovalNoteSheet? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
         _binding = FragmentApprovalBinding.inflate(inflater, container, false)
@@ -61,9 +62,19 @@ import kotlinx.coroutines.launch
                     }
                 }
                 launch {
+                    viewModel.busy.collect { busy ->
+                        noteSheet?.setSubmitting(busy)
+                        if (_binding != null) {
+                            binding.rows.alpha = if (busy) 0.6f else 1f
+                            binding.rows.isEnabled = !busy
+                        }
+                    }
+                }
+                launch {
                     viewModel.message.collect { msg ->
                         if (msg != null && _binding != null) {
                             AppToast.show(binding.root, msg.first, success = msg.second)
+                            if (msg.second) { noteSheet?.dismiss(); noteSheet = null }
                             viewModel.clearMessage()
                         }
                     }
@@ -96,6 +107,7 @@ import kotlinx.coroutines.launch
     }
     private fun confirm(item: ApprovalItem, approve: Boolean) {
         ApprovalNoteSheet().apply {
+            noteSheet = this
             sheetTitle = (if (approve) "Setujui " else "Tolak ") + item.title
             sheetMessage = listOf(item.employeeName, item.subtitle)
                 .filter { it.isNotBlank() }.joinToString(" · ")

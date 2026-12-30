@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
     val colleagues: StateFlow<List<Colleague>> = _colleagues
     private val _message = MutableStateFlow<Pair<String, Boolean>?>(null)
     val message: StateFlow<Pair<String, Boolean>?> = _message
+    private val _submitting = MutableStateFlow(false)
+    val submitting: StateFlow<Boolean> = _submitting
     init {
         repo.cachedShiftSwaps().takeIf { it.isNotEmpty() }
             ?.let { _state.value = UiState.Success(it) }
@@ -42,16 +44,35 @@ import kotlinx.coroutines.launch
         }
     }
     fun submit(colleagueId: Long, date: String, reason: String) {
+        if (_submitting.value) return
+        _submitting.value = true
+        val temp = ShiftSwap(id = -System.currentTimeMillis(),
+            targetId = colleagueId,
+            targetName = _colleagues.value.firstOrNull { it.id == colleagueId }?.name,
+            date = date, reason = reason, status = "pending", incoming = false)
+        val before = (_state.value as? UiState.Success)?.data ?: emptyList()
+        _state.value = UiState.Success(listOf(temp) + before)
         viewModelScope.launch {
             runCatching { repo.createShiftSwap(colleagueId, date, reason) }
                 .onSuccess {
                     _message.value = "Permintaan tukar shift terkirim" to true
                     refresh()
                 }
-                .onFailure { _message.value = it.userMessage() to false }
+                .onFailure {
+                    _state.value = UiState.Success(before)
+                    _message.value = it.userMessage() to false
+                }
+            _submitting.value = false
         }
     }
     fun respond(swap: ShiftSwap, accept: Boolean) {
+        if (_submitting.value) return
+        _submitting.value = true
+        val before = (_state.value as? UiState.Success)?.data ?: emptyList()
+        _state.value = UiState.Success(before.map {
+            if (it.id == swap.id) it.copy(
+                status = if (accept) "approved" else "rejected") else it
+        })
         viewModelScope.launch {
             runCatching { repo.respondShiftSwap(swap.id, accept) }
                 .onSuccess {
@@ -59,7 +80,11 @@ import kotlinx.coroutines.launch
                         "Tukar shift diterima" else "Tukar shift ditolak") to true
                     refresh()
                 }
-                .onFailure { _message.value = it.userMessage() to false }
+                .onFailure {
+                    _state.value = UiState.Success(before)
+                    _message.value = it.userMessage() to false
+                }
+            _submitting.value = false
         }
     }
     fun clearMessage() { _message.value = null }

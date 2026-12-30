@@ -75,8 +75,10 @@ import kotlinx.coroutines.launch
                 "Kamu perlu masuk lagi untuk absen dan melihat data.",
                 "Keluar"
             ).apply {
+                val sheet = this
                 onConfirm = {
                     viewModel.logout {
+                        sheet.dismiss()
                         (activity as? MainActivity)?.onLoggedOut()
                     }
                 }

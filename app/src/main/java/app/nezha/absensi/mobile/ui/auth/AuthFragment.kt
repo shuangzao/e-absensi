@@ -20,6 +20,8 @@ import app.nezha.absensi.mobile.databinding.FragmentAuthBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.setLoading
+import app.nezha.absensi.mobile.ui.common.setTextLoading
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import dagger.hilt.android.AndroidEntryPoint
@@ -60,9 +62,15 @@ import kotlinx.coroutines.launch
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect { ui ->
-                    binding.submit.isEnabled = ui !is UiState.Loading
-                    binding.googleButton.isEnabled = ui !is UiState.Loading
-                    binding.googleButton.alpha = if (ui is UiState.Loading) 0.5f else 1f
+                    val loading = ui is UiState.Loading
+                    binding.submit.setLoading(loading,
+                        if (registerMode) "Mendaftar…" else "Masuk…")
+                    if (!loading) binding.submit.text =
+                        if (registerMode) "Daftar" else "Masuk"
+                    binding.googleButton.isEnabled = !loading
+                    binding.googleButton.alpha = if (loading) 0.5f else 1f
+                    binding.googleLabel.setTextLoading(loading, "Memproses…")
+                    binding.toggleMode.isEnabled = !loading
                     when (ui) {
                         is UiState.Success -> {
                             AppToast.show(binding.root, "Selamat datang di E-ABSENSI")
@@ -96,6 +104,9 @@ import kotlinx.coroutines.launch
             .build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(option).build()
+        binding.googleButton.isEnabled = false
+        binding.googleButton.alpha = 0.5f
+        binding.googleLabel.setTextLoading(true, "Membuka Google…")
         viewLifecycleOwner.lifecycleScope.launch {
             runCatching {
                 CredentialManager.create(requireContext())
@@ -105,10 +116,18 @@ import kotlinx.coroutines.launch
                     GoogleIdTokenCredential.createFrom(result.credential.data)
                 }.getOrNull()
                 if (credential != null) viewModel.google(credential.idToken)
-                else if (_binding != null) AppToast.show(binding.root,
-                    "Kredensial Google tidak dikenali", success = false)
+                else if (_binding != null) {
+                    binding.googleButton.isEnabled = true
+                    binding.googleButton.alpha = 1f
+                    binding.googleLabel.setTextLoading(false)
+                    AppToast.show(binding.root,
+                        "Kredensial Google tidak dikenali", success = false)
+                }
             }.onFailure { e ->
                 if (_binding == null) return@onFailure
+                binding.googleButton.isEnabled = true
+                binding.googleButton.alpha = 1f
+                binding.googleLabel.setTextLoading(false)
                 val message = when (e) {
                     is GetCredentialCancellationException ->
                         "Login Google dibatalkan."

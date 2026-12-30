@@ -9,6 +9,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 /** Sheet modal dasar Threads: sudut atas membulat, geser untuk tutup,
  *  langsung terbuka penuh tanpa setengah. */
 abstract class AppSheet : BottomSheetDialogFragment() {
+    override fun getTheme(): Int = app.nezha.absensi.mobile.R.style.Theme_Absensi_BottomSheet
     override fun onStart() {
         super.onStart()
         val dialog = dialog as? BottomSheetDialog ?: return

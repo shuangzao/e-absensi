@@ -64,7 +64,7 @@
             android:visibility="gone"/>
     </LinearLayout>
 
-    <com.google.android.material.button.MaterialButton android:id="@+id/capture" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="14dp" android:text="Ambil Foto"
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/capture" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="14dp" android:text="Ambil Foto"
         android:textSize="16sp" android:textStyle="bold" android:textAllCaps="false" android:enabled="false"/>
 
     <TextView android:id="@+id/logout" android:layout_width="wrap_content" android:layout_height="wrap_content"

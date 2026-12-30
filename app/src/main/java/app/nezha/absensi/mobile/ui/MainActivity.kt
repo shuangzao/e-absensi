@@ -294,6 +294,7 @@ import retrofit2.HttpException
         tx.replace(R.id.container, fragment).addToBackStack("secondary").commit()
     }
     fun checkUpdateManually() {
+        AppToast.show(binding.root, "Memeriksa pembaruan…")
         Updater.check(this, lifecycleScope, supportFragmentManager, force = true) {
             AppToast.show(binding.root, "Sudah versi terbaru")
         }

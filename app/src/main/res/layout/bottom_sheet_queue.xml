@@ -16,7 +16,7 @@
     <LinearLayout android:id="@+id/rows" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginTop="8dp"
         android:orientation="vertical"/>
-    <com.google.android.material.button.MaterialButton android:id="@+id/syncNow"
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/syncNow"
         android:layout_width="match_parent" android:layout_height="54dp"
         android:layout_marginTop="20dp" android:text="Sinkronkan Sekarang"
         android:textSize="16sp" android:textStyle="bold" android:textAllCaps="false"/>

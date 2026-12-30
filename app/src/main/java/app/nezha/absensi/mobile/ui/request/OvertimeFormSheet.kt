@@ -9,6 +9,7 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.BottomSheetOvertimeBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.AppToast
 import java.util.Calendar
 
@@ -54,7 +55,7 @@ class OvertimeFormSheet : AppSheet() {
                 reason.isBlank() ->
                     AppToast.show(binding.root, "Alasan wajib diisi", success = false)
                 else -> {
-                    dismiss()
+                    setSubmitting(true)
                     onSubmit?.invoke(Format.dateIso(date!!), startTime!!, endTime!!, reason)
                 }
             }
@@ -64,6 +65,10 @@ class OvertimeFormSheet : AppSheet() {
         TimePickerDialog(requireContext(), { _, h, m ->
             onPicked(String.format("%02d:%02d", h, m))
         }, hour, minute, true).show()
+    }
+    fun setSubmitting(submitting: Boolean) {
+        _binding?.submit?.setLoading(submitting)
+        _binding?.root?.isEnabled = !submitting
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

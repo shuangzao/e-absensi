@@ -21,8 +21,14 @@ class ConfirmSheet : AppSheet() {
         binding.title.text = args.getString("title")
         binding.message.text = args.getString("message")
         binding.confirm.text = args.getString("confirm") ?: "Ya"
-        binding.confirm.setOnClickListener { Anim.press(it); dismiss(); onConfirm?.invoke() }
+        binding.confirm.setOnClickListener {
+            Anim.press(it); setSubmitting(true); onConfirm?.invoke()
+        }
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }
+    }
+    fun setSubmitting(submitting: Boolean) {
+        _binding?.confirm?.setLoading(submitting, "Memproses…")
+        _binding?.cancel?.isEnabled = !submitting
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
     companion object {

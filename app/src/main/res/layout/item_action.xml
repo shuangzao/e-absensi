@@ -32,7 +32,7 @@
             android:layout_height="48dp" android:layout_weight="1"
             android:text="Tolak" android:textSize="15sp"
             android:textStyle="bold" android:textAllCaps="false"/>
-        <com.google.android.material.button.MaterialButton
+        <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button"
             android:id="@+id/approveButton" android:layout_width="0dp"
             android:layout_height="48dp" android:layout_weight="1"
             android:layout_marginStart="10dp"

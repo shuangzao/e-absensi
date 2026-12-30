@@ -8,6 +8,7 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.BottomSheetLeaveBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.Chips
 import java.util.Calendar
@@ -52,7 +53,9 @@ class LeaveFormSheet : AppSheet() {
                 reason.isBlank() ->
                     AppToast.show(binding.root, "Alasan wajib diisi", success = false)
                 else -> {
-                    dismiss()
+                    // Sheet tetap terbuka dengan spinner sampai server
+                    // menjawab; sukses ditutup fragment, gagal bisa coba lagi.
+                    setSubmitting(true)
                     onSubmit?.invoke(types[typeIndex].first,
                         Format.dateIso(start!!), Format.dateIso(end!!), reason)
                 }
@@ -65,6 +68,10 @@ class LeaveFormSheet : AppSheet() {
             onPicked(Calendar.getInstance().apply { set(year, month, day) })
         }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
             cal.get(Calendar.DAY_OF_MONTH)).show()
+    }
+    fun setSubmitting(submitting: Boolean) {
+        _binding?.submit?.setLoading(submitting)
+        _binding?.root?.isEnabled = !submitting
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

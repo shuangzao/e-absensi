@@ -17,7 +17,9 @@ import app.nezha.absensi.mobile.databinding.FragmentShiftSwapBinding
 import app.nezha.absensi.mobile.ui.common.ActionRows
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ConfirmSheet
+import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.setLoading
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -27,6 +29,8 @@ import kotlinx.coroutines.launch
     private val binding get() = _binding!!
     private val viewModel: ShiftSwapViewModel by viewModels()
     private var shimmer: android.animation.ObjectAnimator? = null
+    private var formSheet: ShiftSwapFormSheet? = null
+    private var confirmSheet: ConfirmSheet? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
         _binding = FragmentShiftSwapBinding.inflate(inflater, container, false)
@@ -43,6 +47,7 @@ import kotlinx.coroutines.launch
         binding.addButton.setOnClickListener {
             Anim.press(it)
             ShiftSwapFormSheet().apply {
+                formSheet = this
                 colleagues = viewModel.colleagues.value
                 onSubmit = { id, date, reason -> viewModel.submit(id, date, reason) }
             }.show(parentFragmentManager, "shift-swap-form")
@@ -69,9 +74,23 @@ import kotlinx.coroutines.launch
                     }
                 }
                 launch {
+                    viewModel.submitting.collect { submitting ->
+                        if (_binding != null)
+                            binding.addButton.setLoading(submitting)
+                        formSheet?.setSubmitting(submitting)
+                        confirmSheet?.setSubmitting(submitting)
+                        if (!submitting && _binding != null)
+                            binding.addButton.text = "Ajukan Tukar Shift"
+                    }
+                }
+                launch {
                     viewModel.message.collect { msg ->
                         if (msg != null && _binding != null) {
                             AppToast.show(binding.root, msg.first, success = msg.second)
+                            if (msg.second) {
+                                formSheet?.dismiss(); formSheet = null
+                                confirmSheet?.dismiss(); confirmSheet = null
+                            }
                             viewModel.clearMessage()
                         }
                     }
@@ -123,6 +142,7 @@ import kotlinx.coroutines.launch
                 .filter { !it.isNullOrBlank() }.joinToString(" · "),
             if (accept) "Terima" else "Tolak"
         ).apply {
+            confirmSheet = this
             onConfirm = { viewModel.respond(swap, accept) }
         }.show(parentFragmentManager, "swap-respond")
     }

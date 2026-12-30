@@ -19,6 +19,9 @@ import kotlinx.coroutines.launch
     val overtimes: StateFlow<UiState<List<OvertimeRequest>>> = _overtimes
     private val _message = MutableStateFlow<Pair<String, Boolean>?>(null)
     val message: StateFlow<Pair<String, Boolean>?> = _message
+    /** Aksi kirim sedang jalan: sheet menampilkan spinner di tombol. */
+    private val _submitting = MutableStateFlow(false)
+    val submitting: StateFlow<Boolean> = _submitting
     init {
         repo.cachedLeaves().takeIf { it.isNotEmpty() }
             ?.let { _leaves.value = UiState.Success(it) }
@@ -45,21 +48,43 @@ import kotlinx.coroutines.launch
         }
     }
     fun submitLeave(type: String, start: String, end: String, reason: String) {
+        if (_submitting.value) return
+        _submitting.value = true
+        // Optimistic: pengajuan langsung tampil di daftar tanpa refresh;
+        // dicabut lagi bila server menolak, diganti data server saat refresh.
+        val temp = LeaveRequest(id = -System.currentTimeMillis(), type = type,
+            startDate = start, endDate = end, reason = reason, status = "pending")
+        val before = (_leaves.value as? UiState.Success)?.data ?: emptyList()
+        _leaves.value = UiState.Success(listOf(temp) + before)
         viewModelScope.launch {
             runCatching { repo.createLeave(type, start, end, reason) }
                 .onSuccess {
                     _message.value = "Pengajuan izin/cuti terkirim" to true; refresh()
                 }
-                .onFailure { _message.value = it.userMessage() to false }
+                .onFailure {
+                    _leaves.value = UiState.Success(before)
+                    _message.value = it.userMessage() to false
+                }
+            _submitting.value = false
         }
     }
     fun submitOvertime(date: String, start: String, end: String, reason: String) {
+        if (_submitting.value) return
+        _submitting.value = true
+        val temp = OvertimeRequest(id = -System.currentTimeMillis(), date = date,
+            startTime = start, endTime = end, reason = reason, status = "pending")
+        val before = (_overtimes.value as? UiState.Success)?.data ?: emptyList()
+        _overtimes.value = UiState.Success(listOf(temp) + before)
         viewModelScope.launch {
             runCatching { repo.createOvertime(date, start, end, reason) }
                 .onSuccess {
                     _message.value = "Pengajuan lembur terkirim" to true; refresh()
                 }
-                .onFailure { _message.value = it.userMessage() to false }
+                .onFailure {
+                    _overtimes.value = UiState.Success(before)
+                    _message.value = it.userMessage() to false
+                }
+            _submitting.value = false
         }
     }
     fun clearMessage() { _message.value = null }

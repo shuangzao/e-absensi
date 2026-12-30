@@ -15,6 +15,7 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.databinding.FragmentNotificationBinding
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.setTextLoading
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,12 @@ import kotlinx.coroutines.launch
         binding.empty.emptySub.text = "Info absensi, pengajuan, dan gaji akan tampil di sini."
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.busy.collect { busy ->
+                        if (_binding != null)
+                            binding.markRead.setTextLoading(busy)
+                    }
+                }
                 viewModel.state.collect { ui ->
                     if (_binding == null) return@collect
                     binding.swipe.isRefreshing = false

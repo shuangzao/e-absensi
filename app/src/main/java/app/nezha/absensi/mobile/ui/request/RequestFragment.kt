@@ -14,7 +14,9 @@ import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.FragmentRequestBinding
+import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.Segment
 import app.nezha.absensi.mobile.ui.common.UiState
 import dagger.hilt.android.AndroidEntryPoint
@@ -28,6 +30,7 @@ import kotlinx.coroutines.launch
     var initialLeave = true
     private var leaveMode = true
     private var shimmer: android.animation.ObjectAnimator? = null
+    private var formSheet: AppSheet? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _binding = FragmentRequestBinding.inflate(inflater, container, false); return binding.root
     }
@@ -43,11 +46,13 @@ import kotlinx.coroutines.launch
             Anim.press(it)
             if (leaveMode) {
                 LeaveFormSheet().apply {
+                    formSheet = this
                     onSubmit = { type, start, end, reason ->
                         viewModel.submitLeave(type, start, end, reason) }
                 }.show(parentFragmentManager, "leave-form")
             } else {
                 OvertimeFormSheet().apply {
+                    formSheet = this
                     onSubmit = { date, start, end, reason ->
                         viewModel.submitOvertime(date, start, end, reason) }
                 }.show(parentFragmentManager, "overtime-form")
@@ -73,9 +78,19 @@ import kotlinx.coroutines.launch
                 launch { viewModel.leaves.collect { renderList() } }
                 launch { viewModel.overtimes.collect { renderList() } }
                 launch {
+                    viewModel.submitting.collect { submitting ->
+                        if (_binding != null)
+                            binding.addButton.setLoading(submitting)
+                        (formSheet as? LeaveFormSheet)?.setSubmitting(submitting)
+                        (formSheet as? OvertimeFormSheet)?.setSubmitting(submitting)
+                        if (!submitting) renderSegment()
+                    }
+                }
+                launch {
                     viewModel.message.collect { msg ->
                         if (msg != null && _binding != null) {
                             AppToast.show(binding.root, msg.first, success = msg.second)
+                            if (msg.second) { formSheet?.dismiss(); formSheet = null }
                             viewModel.clearMessage()
                         }
                     }

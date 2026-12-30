@@ -9,6 +9,7 @@ import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.Colleague
 import app.nezha.absensi.mobile.databinding.BottomSheetShiftSwapBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.PickerSheet
 import java.util.Calendar
@@ -63,11 +64,15 @@ class ShiftSwapFormSheet : AppSheet() {
                 reason.isBlank() -> AppToast.show(binding.root,
                     "Alasan wajib diisi", success = false)
                 else -> {
-                    dismiss()
+                    setSubmitting(true)
                     onSubmit?.invoke(selected!!.id, Format.dateIso(date!!), reason)
                 }
             }
         }
+    }
+    fun setSubmitting(submitting: Boolean) {
+        _binding?.submit?.setLoading(submitting)
+        _binding?.root?.isEnabled = !submitting
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

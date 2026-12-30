@@ -6,6 +6,8 @@ import app.nezha.absensi.mobile.data.OfflineQueuedException
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.Dashboard
 import app.nezha.absensi.mobile.data.model.Office
+import app.nezha.absensi.mobile.data.model.TodayAttendance
+import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.userMessage
 import com.google.gson.JsonArray
@@ -38,6 +40,8 @@ import kotlinx.coroutines.launch
     }
     /** Sinkronkan antrean offline; hasil ditampilkan, lalu dashboard segar. */
     fun syncQueue() {
+        if (_submitting.value) return
+        _submitting.value = true
         viewModelScope.launch {
             runCatching { repo.syncOfflineQueue() }
                 .onSuccess { summary ->
@@ -52,6 +56,7 @@ import kotlinx.coroutines.launch
                     _message.value =
                         "Sinkronisasi gagal. Antrean tetap tersimpan di HP." to false
                 }
+            _submitting.value = false
         }
     }
 
@@ -104,6 +109,14 @@ import kotlinx.coroutines.launch
     fun submitBreak(start: Boolean) {
         if (_submitting.value) return
         _submitting.value = true
+        // Optimistic: status istirahat di beranda berubah seketika.
+        val before = (_state.value as? UiState.Success)?.data
+        before?.let { dash ->
+            val today = dash.today ?: TodayAttendance()
+            _state.value = UiState.Success(dash.copy(today = if (start)
+                today.copy(breakStart = Format.isoNow(), breakEnd = null, onBreak = true)
+            else today.copy(breakEnd = Format.isoNow(), onBreak = false)))
+        }
         viewModelScope.launch {
             runCatching {
                 if (start) repo.breakStart() else repo.breakEnd()
@@ -112,6 +125,7 @@ import kotlinx.coroutines.launch
                     (if (start) "Istirahat dimulai" else "Istirahat selesai") to true
                 refresh()
             }.onFailure { e ->
+                before?.let { _state.value = UiState.Success(it) }
                 refreshQueue()
                 _message.value = e.userMessage() to false
             }
@@ -124,6 +138,14 @@ import kotlinx.coroutines.launch
                          onDone: () -> Unit) {
         if (_submitting.value) return
         _submitting.value = true
+        // Optimistic: status absen hari ini langsung berubah di beranda.
+        val before = (_state.value as? UiState.Success)?.data
+        before?.let { dash ->
+            val today = dash.today ?: TodayAttendance()
+            _state.value = UiState.Success(dash.copy(today = if (checkIn)
+                today.copy(checkIn = Format.isoNow())
+            else today.copy(checkOut = Format.isoNow())))
+        }
         viewModelScope.launch {
             runCatching {
                 if (checkIn) repo.checkIn(fix, selfie, note, faceTemplate, outsideReason)
@@ -133,6 +155,10 @@ import kotlinx.coroutines.launch
                     (if (checkIn) "Absen masuk tercatat" else "Absen pulang tercatat") to true
                 onDone(); refresh()
             }.onFailure { e ->
+                // Antrean offline: status optimistic dipertahankan karena
+                // absen tersimpan dan akan terkirim; penolakan server rollback.
+                if (e !is OfflineQueuedException)
+                    before?.let { _state.value = UiState.Success(it) }
                 refreshQueue()
                 if (e is OfflineQueuedException) onDone()
                 _message.value = e.userMessage() to false

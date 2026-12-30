@@ -25,6 +25,7 @@ import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.QueueSheet
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import com.google.gson.JsonArray
 import dagger.hilt.android.AndroidEntryPoint
@@ -47,6 +48,8 @@ import kotlinx.coroutines.launch
     private var clockJob: Job? = null
     private var shimmer: android.animation.ObjectAnimator? = null
     private var dotPulse: android.animation.ObjectAnimator? = null
+    private var attendanceSheet: AttendanceConfirmSheet? = null
+    private var queueSheet: QueueSheet? = null
 
     private val locationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -92,9 +95,13 @@ import kotlinx.coroutines.launch
         binding.queueCard.setOnClickListener {
             Anim.press(it)
             QueueSheet().apply {
+                queueSheet = this
                 events = viewModel.queueEvents()
                 onSync = { viewModel.syncQueue() }
-                onClearRejected = { viewModel.clearRejectedQueue() }
+                onClearRejected = {
+                    viewModel.clearRejectedQueue()
+                    queueSheet?.setSubmitting(false)
+                }
             }.show(parentFragmentManager, "offline-queue")
         }
         shimmer = Anim.shimmer(binding.skeleton.root)
@@ -171,12 +178,17 @@ import kotlinx.coroutines.launch
                 }
                 launch {
                     viewModel.submitting.collect { submitting ->
+                        attendanceSheet?.setSubmitting(submitting)
+                        queueSheet?.setSubmitting(submitting)
                         if (_binding != null) {
-                            binding.attendanceButton.isEnabled = !submitting
-                            binding.breakButton.isEnabled = !submitting &&
-                                breakButtonEnabled()
-                            if (submitting) binding.attendanceButton.text = "Mengirim…"
-                            else dashboard?.let { render(it) }
+                            if (submitting) {
+                                binding.attendanceButton.setLoading(true)
+                                binding.breakButton.setLoading(true, "Memproses…")
+                            } else {
+                                binding.attendanceButton.setLoading(false)
+                                binding.breakButton.setLoading(false)
+                                dashboard?.let { render(it) }
+                            }
                         }
                     }
                 }
@@ -232,6 +244,10 @@ import kotlinx.coroutines.launch
         binding.statOvertime.text = Format.number(dash.summary.overtimeHours)
         renderBreak(dash)
         updateGeofenceLine()
+        if (viewModel.submitting.value) {
+            binding.attendanceButton.setLoading(true)
+            binding.breakButton.setLoading(true, "Memproses…")
+        }
     }
     private fun breakButtonEnabled(): Boolean {
         val today = dashboard?.today
@@ -343,12 +359,11 @@ import kotlinx.coroutines.launch
         pendingCheckIn = today?.checkIn.isNullOrBlank()
         if (!pendingCheckIn && !today?.checkOut.isNullOrBlank()) return
         if (pendingCheckIn) {
-            binding.attendanceButton.isEnabled = false
-            binding.attendanceButton.text = "Memeriksa wajah…"
+            binding.attendanceButton.setLoading(true, "Memeriksa wajah…")
             viewLifecycleOwner.lifecycleScope.launch {
                 val enrolled = viewModel.faceEnrolled()
                 if (_binding == null) return@launch
-                binding.attendanceButton.isEnabled = true
+                binding.attendanceButton.setLoading(false)
                 dashboard?.let { render(it) }
                 if (enrolled == false) {
                     AppToast.show(binding.root,
@@ -370,12 +385,11 @@ import kotlinx.coroutines.launch
             requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         if (!granted) { ensureLocationPermission(); return }
-        binding.attendanceButton.isEnabled = false
-        binding.attendanceButton.text = "Mencari lokasi…"
+        binding.attendanceButton.setLoading(true, "Mencari lokasi…")
         viewLifecycleOwner.lifecycleScope.launch {
             val fix = LocationHelper.currentFix(requireContext())
             if (_binding == null) return@launch
-            binding.attendanceButton.isEnabled = true
+            binding.attendanceButton.setLoading(false)
             dashboard?.let { render(it) }
             if (fix == null) {
                 AppToast.show(binding.root,
@@ -410,6 +424,7 @@ import kotlinx.coroutines.launch
     private fun showConfirmSheet() {
         val fix = lastFix ?: return
         val sheet = AttendanceConfirmSheet().apply {
+            attendanceSheet = this
             checkIn = pendingCheckIn
             this.fix = fix
             office = viewModel.office ?: dashboard?.office
@@ -424,6 +439,7 @@ import kotlinx.coroutines.launch
                     pendingCheckIn, fix, selfie, note, faceTemplate,
                     outsideReason) {
                     selfieFile?.delete()
+                    attendanceSheet?.dismiss(); attendanceSheet = null
                 }
             }
         }

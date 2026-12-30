@@ -40,12 +40,20 @@ class QueueSheet : AppSheet() {
         rejected.forEach { event -> addRow(event, rejected = true) }
         binding.syncNow.isVisible = pending.isNotEmpty()
         binding.syncNow.setOnClickListener {
-            Anim.press(it); dismiss(); onSync?.invoke()
+            Anim.press(it); setSubmitting(true); onSync?.invoke()
         }
         binding.clearRejected.isVisible = rejected.isNotEmpty()
         binding.clearRejected.setOnClickListener {
-            Anim.press(it); dismiss(); onClearRejected?.invoke()
+            Anim.press(it); setSubmitting(true); onClearRejected?.invoke()
         }
+    }
+    private var wasSubmitting = false
+    fun setSubmitting(submitting: Boolean) {
+        if (submitting) wasSubmitting = true
+        _binding?.syncNow?.setLoading(submitting, "Menyinkronkan…")
+        _binding?.clearRejected?.isEnabled = !submitting
+        // Selesai sinkron/hapus: tutup sheet, data di beranda sudah segar.
+        if (!submitting && wasSubmitting) { wasSubmitting = false; dismiss() }
     }
     private fun addRow(event: JsonObject, rejected: Boolean) {
         fun str(key: String) = event.get(key)

@@ -38,6 +38,10 @@ import kotlinx.coroutines.launch
     fun act(item: ApprovalItem, approve: Boolean, note: String?) {
         if (_busy.value) return
         _busy.value = true
+        // Optimistic: item langsung hilang dari antrean; kembali bila gagal.
+        val before = (_state.value as? UiState.Success)?.data ?: emptyList()
+        _state.value = UiState.Success(
+            before.filterNot { it.kind == item.kind && it.id == item.id })
         viewModelScope.launch {
             runCatching { repo.approvalAction(item.kind, item.id, approve, note) }
                 .onSuccess {
@@ -45,7 +49,10 @@ import kotlinx.coroutines.launch
                         ": ${item.title} ${item.employeeName}" to true
                     refresh()
                 }
-                .onFailure { _message.value = it.userMessage() to false }
+                .onFailure {
+                    _state.value = UiState.Success(before)
+                    _message.value = it.userMessage() to false
+                }
             _busy.value = false
         }
     }
