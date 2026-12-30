@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
  * untuk diverifikasi server saat check-in/check-out.
  * Tombol ambil hanya aktif bila tepat satu wajah terbaca jelas.
  */
+@OptIn(ExperimentalGetImage::class)
 @AndroidEntryPoint class FaceCameraFragment : Fragment() {
     enum class Mode { ENROLL, CAPTURE }
     var mode: Mode = Mode.ENROLL
@@ -192,7 +193,6 @@ import kotlinx.coroutines.launch
     }
 
     /** Deteksi real-time tiap frame analisis (ML Kit on-device). */
-    @OptIn(ExperimentalGetImage::class)
     private fun analyze(proxy: ImageProxy) {
         val media = proxy.image
         if (media == null) { proxy.close(); return }
