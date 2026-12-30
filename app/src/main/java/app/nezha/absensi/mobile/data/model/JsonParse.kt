@@ -115,7 +115,11 @@ object JsonParse {
             checkOut = o.str("check_out", "checked_out_at", "check_out_at", "clock_out", "jam_pulang"),
             status = o.str("status"),
             lateMinutes = o.long("late_minutes", "late", "menit_telat"),
-            workMinutes = o.long("work_minutes", "duration_minutes", "total_minutes")
+            workMinutes = o.long("work_minutes", "duration_minutes", "total_minutes"),
+            breakStart = o.str("break_start", "break_started_at", "break_in", "istirahat_mulai"),
+            breakEnd = o.str("break_end", "break_ended_at", "break_out", "istirahat_selesai"),
+            breakMinutes = o.long("break_minutes", "break_duration_minutes", "durasi_istirahat"),
+            onBreak = o.bool("on_break", "is_on_break", "sedang_istirahat") ?: false
         )
     }
     fun summary(o: JsonObject?): Summary {
@@ -151,8 +155,30 @@ object JsonParse {
         lateMinutes = o.long("late_minutes", "menit_telat"),
         workMinutes = o.long("work_minutes", "duration_minutes"),
         note = o.str("note", "catatan"),
-        officeName = o.child("office")?.str("name") ?: o.str("office_name")
+        officeName = o.child("office")?.str("name") ?: o.str("office_name"),
+        breakStart = o.str("break_start", "break_started_at", "break_in", "istirahat_mulai"),
+        breakEnd = o.str("break_end", "break_ended_at", "break_out", "istirahat_selesai"),
+        breakMinutes = o.long("break_minutes", "break_duration_minutes", "durasi_istirahat")
     )
+    /** {enrolled|registered|has_face: bool, enrolled_at} boleh terbungkus data/face. */
+    fun faceStatus(root: JsonElement?): FaceStatus {
+        val o = obj(root) ?: return FaceStatus(false)
+        val data = o.child("data", "face") ?: o
+        val enrolled = data.bool(
+            "enrolled", "registered", "has_face", "face_enrolled",
+            "is_enrolled", "terdaftar")
+            ?: (data.str("enrolled_at", "face_enrolled_at", "registered_at") != null)
+        return FaceStatus(enrolled,
+            data.str("enrolled_at", "face_enrolled_at", "registered_at"))
+    }
+    /** Pesan penolakan bila server membalas 200 dengan success=false. */
+    fun rejectionMessage(root: JsonElement?): String? {
+        val o = obj(root) ?: return null
+        val ok = o.bool("success", "ok") ?: return null
+        if (ok) return null
+        return o.str("message", "error")
+            ?: "Permintaan ditolak server. Coba lagi."
+    }
     fun leave(o: JsonObject): LeaveRequest = LeaveRequest(
         id = o.long("id") ?: 0,
         type = o.str("type", "leave_type", "jenis"),

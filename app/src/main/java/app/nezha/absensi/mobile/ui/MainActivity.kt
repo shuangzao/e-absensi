@@ -16,6 +16,7 @@ import app.nezha.absensi.mobile.data.SessionStore
 import app.nezha.absensi.mobile.databinding.ActivityMainBinding
 import app.nezha.absensi.mobile.ui.auth.AuthFragment
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import app.nezha.absensi.mobile.ui.history.HistoryFragment
 import app.nezha.absensi.mobile.ui.home.HomeFragment
 import app.nezha.absensi.mobile.ui.notification.NotificationFragment
@@ -75,12 +76,13 @@ import retrofit2.HttpException
         binding.gateLoading.isVisible = true
         binding.gateError.isVisible = false
         binding.gateRetry.isVisible = false
+        binding.gateRetry.setOnClickListener { checkAuth() }
         lifecycleScope.launch {
             val token = session.token.first()
             session.cachedToken = token
             if (token.isNullOrBlank()) { showAuth(); return@launch }
             runCatching { repo.me() }
-                .onSuccess { enterApp() }
+                .onSuccess { checkFaceGate() }
                 .onFailure { e ->
                     gateChecking = false
                     if (e is HttpException && e.code() == 401) {
@@ -113,7 +115,78 @@ import retrofit2.HttpException
         replace(AuthFragment(), animate = true)
         Updater.check(this, lifecycleScope, supportFragmentManager)
     }
-    fun onLoggedIn() = enterApp()
+    fun onLoggedIn() {
+        // Baru login: bottom nav tetap sembunyi sampai wajah terdaftar.
+        authenticated = false
+        gateChecking = true
+        binding.bottomNav.isVisible = false
+        binding.gate.isVisible = true
+        binding.gateLoading.isVisible = true
+        binding.gateError.isVisible = false
+        binding.gateRetry.isVisible = false
+        checkFaceGate()
+    }
+    /**
+     * Gerbang wajah: setelah token valid, cek api/face/status.
+     * Belum terdaftar -> layar daftar wajah (tanpa bottom nav).
+     * Endpoint belum ada (404) -> tetap arahkan daftar; pendaftaran
+     * akan gagal dengan pesan jujur dan ada tombol keluar.
+     * Gagal jaringan -> gate coba lagi, bukan diam-diam masuk.
+     */
+    private fun checkFaceGate() {
+        lifecycleScope.launch {
+            runCatching { repo.faceStatus() }
+                .onSuccess { status ->
+                    if (status.enrolled) enterApp() else showFaceEnroll()
+                }
+                .onFailure { e ->
+                    if (e is HttpException && e.code() == 401) {
+                        session.clear(); showAuth()
+                    } else if (e is HttpException && e.code() == 404) {
+                        showFaceEnroll()
+                    } else {
+                        gateChecking = false
+                        binding.gate.isVisible = true
+                        binding.gateLoading.isVisible = false
+                        binding.gateError.isVisible = true
+                        binding.gateError.text =
+                            "Tidak bisa memeriksa status wajah. Periksa koneksi lalu coba lagi."
+                        binding.gateRetry.isVisible = true
+                        binding.gateRetry.setOnClickListener { checkFaceGate() }
+                    }
+                }
+        }
+    }
+    private fun showFaceEnroll() {
+        authenticated = false
+        gateChecking = false
+        currentTab = -1
+        binding.gate.isVisible = false
+        binding.bottomNav.isVisible = false
+        supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        replace(FaceCameraFragment().apply {
+            mode = FaceCameraFragment.Mode.ENROLL
+            showLogout = true
+            onEnrolled = { enterApp() }
+            onLogout = {
+                lifecycleScope.launch { repo.logout() }
+                showAuth()
+            }
+        }, animate = true)
+    }
+    /** Daftar ulang wajah dari profil / sebelum absen. */
+    fun openFaceEnroll() {
+        if (!authenticated) { showAuth(); return }
+        openSecondary(FaceCameraFragment().apply {
+            mode = FaceCameraFragment.Mode.ENROLL
+            onEnrolled = { supportFragmentManager.popBackStack() }
+        })
+    }
+    /** Kamera selfie absen dengan deteksi wajah real-time. */
+    fun openFaceCapture(fragment: FaceCameraFragment) {
+        if (!authenticated) { showAuth(); return }
+        openSecondary(fragment)
+    }
     fun onLoggedOut() = showAuth()
     fun selectTabPublic(tab: Int) = selectTab(tab)
     fun openRequest(leave: Boolean) {

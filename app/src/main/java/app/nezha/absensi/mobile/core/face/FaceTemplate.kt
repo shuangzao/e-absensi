@@ -1,0 +1,127 @@
+package app.nezha.absensi.mobile.core.face
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
+import com.google.mlkit.vision.face.FaceLandmark
+import kotlin.math.abs
+import kotlin.math.round
+
+/**
+ * Template wajah ternormalisasi dari landmark + kontur ML Kit.
+ *
+ * Semua titik dinyatakan relatif terhadap kotak wajah (bounding box):
+ * x' = (x - left) / width, y' = (y - top) / height, sehingga template
+ * tidak bergantung pada jarak kamera maupun resolusi frame. Urutan titik
+ * tetap (landmark terurut, tiap kontur di-resample ke jumlah titik tetap)
+ * supaya server bisa membandingkan vektor daftar vs vektor absen
+ * (mis. jarak Euclidean / cosine) dan menolak wajah yang tidak cocok.
+ */
+object FaceTemplate {
+    /** Urutan landmark tetap; yang tidak terdeteksi diisi -1. */
+    private val LANDMARKS = listOf(
+        FaceLandmark.LEFT_EYE, FaceLandmark.RIGHT_EYE,
+        FaceLandmark.LEFT_EAR, FaceLandmark.RIGHT_EAR,
+        FaceLandmark.NOSE_BASE,
+        FaceLandmark.MOUTH_LEFT, FaceLandmark.MOUTH_RIGHT,
+        FaceLandmark.MOUTH_BOTTOM,
+        FaceLandmark.LEFT_CHEEK, FaceLandmark.RIGHT_CHEEK
+    )
+    private val LANDMARK_NAMES = listOf(
+        "left_eye", "right_eye", "left_ear", "right_ear", "nose_base",
+        "mouth_left", "mouth_right", "mouth_bottom",
+        "left_cheek", "right_cheek"
+    )
+    /** Kontur yang dipakai + jumlah titik resample per kontur. */
+    private val CONTOURS = listOf(
+        FaceContour.FACE to 16,
+        FaceContour.LEFT_EYE to 8, FaceContour.RIGHT_EYE to 8,
+        FaceContour.LEFT_EYEBROW_TOP to 6, FaceContour.RIGHT_EYEBROW_TOP to 6,
+        FaceContour.NOSE_BRIDGE to 4, FaceContour.NOSE_BOTTOM to 6,
+        FaceContour.UPPER_LIP_TOP to 8, FaceContour.LOWER_LIP_BOTTOM to 8
+    )
+
+    /** Hasil penilaian satu frame untuk panduan real-time di layar. */
+    data class Assessment(
+        val ok: Boolean, val message: String,
+        val template: JsonArray? = null, val detail: JsonObject? = null
+    )
+
+    /**
+     * Nilai frame: tepat satu wajah, cukup besar, menghadap kamera,
+     * mata terbuka. Bila lolos, template siap dikirim.
+     */
+    fun assess(faces: List<Face>, frameWidth: Int, frameHeight: Int): Assessment {
+        if (faces.isEmpty())
+            return Assessment(false, "Wajah belum terdeteksi. Posisikan wajah di dalam bingkai.")
+        if (faces.size > 1)
+            return Assessment(false, "Ada lebih dari satu wajah. Pastikan hanya wajahmu yang terlihat.")
+        val face = faces[0]
+        val box = face.boundingBox
+        val frameShort = minOf(frameWidth, frameHeight).coerceAtLeast(1)
+        if (box.width() < frameShort * 0.32f)
+            return Assessment(false, "Dekatkan wajah ke kamera.")
+        if (abs(face.headEulerAngleY) > 22f || abs(face.headEulerAngleZ) > 22f)
+            return Assessment(false, "Hadapkan wajah lurus ke kamera.")
+        val leftEye = face.leftEyeOpenProbability
+        val rightEye = face.rightEyeOpenProbability
+        if (leftEye != null && rightEye != null && leftEye < 0.35f && rightEye < 0.35f)
+            return Assessment(false, "Buka mata dan lihat ke kamera.")
+        val template = build(face) ?: return Assessment(
+            false, "Landmark wajah belum terbaca. Coba cahaya yang lebih terang.")
+        return Assessment(true, "Wajah terdeteksi. Siap diambil.", template, detail(face))
+    }
+
+    /** Vektor datar [x1,y1,x2,y2,...] ternormalisasi, 4 angka desimal. */
+    fun build(face: Face): JsonArray? {
+        val box = face.boundingBox
+        if (box.width() <= 0 || box.height() <= 0) return null
+        val out = JsonArray()
+        var found = 0
+        for (type in LANDMARKS) {
+            val pos = face.getLandmark(type)?.position
+            if (pos == null) { out.add(-1.0); out.add(-1.0) }
+            else {
+                found++
+                out.add(norm((pos.x - box.left) / box.width()))
+                out.add(norm((pos.y - box.top) / box.height()))
+            }
+        }
+        // Minimal mata + hidung + mulut terbaca agar template bermakna.
+        if (found < 5) return null
+        for ((type, count) in CONTOURS) {
+            val points = face.getContour(type)?.points.orEmpty()
+            for (i in 0 until count) {
+                if (points.isEmpty()) { out.add(-1.0); out.add(-1.0) }
+                else {
+                    val idx = if (count == 1) 0
+                        else (i.toFloat() / (count - 1) * (points.size - 1)).toInt()
+                    val p = points[idx.coerceIn(0, points.size - 1)]
+                    out.add(norm((p.x - box.left) / box.width()))
+                    out.add(norm((p.y - box.top) / box.height()))
+                }
+            }
+        }
+        return out
+    }
+
+    /** Detail landmark bernama, untuk server yang ingin memverifikasi per titik. */
+    fun detail(face: Face): JsonObject {
+        val box = face.boundingBox
+        val landmarks = JsonObject()
+        LANDMARKS.forEachIndexed { i, type ->
+            val pos = face.getLandmark(type)?.position ?: return@forEachIndexed
+            landmarks.add(LANDMARK_NAMES[i], JsonArray().apply {
+                add(norm((pos.x - box.left) / box.width().coerceAtLeast(1)))
+                add(norm((pos.y - box.top) / box.height().coerceAtLeast(1)))
+            })
+        }
+        return JsonObject().apply {
+            add("landmarks", landmarks)
+            addProperty("template_version", 1)
+            addProperty("source", "mlkit-face-detection")
+        }
+    }
+
+    private fun norm(v: Float): Double = round(v * 10000.0) / 10000.0
+}

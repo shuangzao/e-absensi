@@ -16,7 +16,11 @@ interface Api {
     @GET("api/shifts") suspend fun shifts(): JsonElement
     @POST("api/attendance/check-in") suspend fun checkIn(@Body body: JsonObject): JsonElement
     @POST("api/attendance/check-out") suspend fun checkOut(@Body body: JsonObject): JsonElement
+    @POST("api/attendance/break-start") suspend fun breakStart(@Body body: JsonObject): JsonElement
+    @POST("api/attendance/break-end") suspend fun breakEnd(@Body body: JsonObject): JsonElement
     @GET("api/attendance/history") suspend fun history(): JsonElement
+    @GET("api/face/status") suspend fun faceStatus(): JsonElement
+    @POST("api/face/enroll") suspend fun faceEnroll(@Body body: JsonObject): JsonElement
     @POST("api/leave") suspend fun createLeave(@Body body: JsonObject): JsonElement
     @GET("api/leave") suspend fun leaves(): JsonElement
     @POST("api/overtime") suspend fun createOvertime(@Body body: JsonObject): JsonElement

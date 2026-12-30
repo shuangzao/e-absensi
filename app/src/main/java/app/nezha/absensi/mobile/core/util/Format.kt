@@ -61,6 +61,52 @@ object Format {
     }
     fun distance(meters: Float): String =
         if (meters < 1000) "${meters.toInt()} m" else String.format(idLocale, "%.1f km", meters / 1000f)
+    /** Timestamp server -> epoch millis (ISO ber-offset, "yyyy-MM-dd HH:mm:ss",
+     *  atau jam polos "HH:mm" dianggap hari ini). Null bila tak terbaca. */
+    fun epochMillis(value: String?): Long? {
+        if (value.isNullOrBlank()) return null
+        val v = value.trim()
+        if (v.endsWith("Z")) {
+            runCatching {
+                val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                fmt.isLenient = false
+                return fmt.parse(v)?.time
+            }
+        }
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm")
+        for (pattern in patterns) {
+            runCatching {
+                val fmt = SimpleDateFormat(pattern, Locale.US)
+                fmt.isLenient = false
+                return fmt.parse(v)?.time
+            }
+        }
+        // Jam polos: gabungkan dengan tanggal hari ini.
+        val m = Regex("^(\\d{2}):(\\d{2})(?::(\\d{2}))?$").find(v) ?: return null
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, m.groupValues[1].toInt())
+        cal.set(Calendar.MINUTE, m.groupValues[2].toInt())
+        cal.set(Calendar.SECOND, m.groupValues[3].toIntOrNull() ?: 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+    /** Durasi berjalan "MM:SS" / "H:MM:SS" untuk timer istirahat. */
+    fun elapsedClock(fromMillis: Long, toMillis: Long = System.currentTimeMillis()): String {
+        val totalSec = ((toMillis - fromMillis) / 1000).coerceAtLeast(0)
+        val h = totalSec / 3600; val m = (totalSec % 3600) / 60; val sec = totalSec % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
+        else String.format(Locale.US, "%02d:%02d", m, sec)
+    }
+    /** Menit antara dua timestamp server; null bila salah satu tak terbaca. */
+    fun minutesBetween(start: String?, end: String?): Long? {
+        val a = epochMillis(start) ?: return null
+        val b = epochMillis(end) ?: return null
+        if (b < a) return null
+        return (b - a) / 60000
+    }
     fun initial(name: String?): String =
         name?.trim()?.firstOrNull()?.uppercaseChar()?.toString() ?: "E"
     fun statusLabel(status: String?): String = when (status?.lowercase()) {

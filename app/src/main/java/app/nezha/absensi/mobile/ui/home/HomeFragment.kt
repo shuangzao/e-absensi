@@ -24,6 +24,8 @@ import app.nezha.absensi.mobile.databinding.FragmentHomeBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
+import com.google.gson.JsonArray
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import kotlinx.coroutines.Job
@@ -39,6 +41,8 @@ import kotlinx.coroutines.launch
     private var lastFix: Fix? = null
     private var pendingCheckIn = true
     private var selfieFile: File? = null
+    private var faceTemplate: JsonArray? = null
+    private var breakStartMillis: Long? = null
     private var clockJob: Job? = null
     private var shimmer: android.animation.ObjectAnimator? = null
     private var dotPulse: android.animation.ObjectAnimator? = null
@@ -48,16 +52,6 @@ import kotlinx.coroutines.launch
         if (result.values.any { it }) refreshLocation()
         else if (_binding != null) AppToast.show(binding.root,
             "Izin lokasi diperlukan untuk absen", success = false)
-    }
-    private val takeSelfie = registerForActivityResult(
-        ActivityResultContracts.TakePicture()) { success ->
-        if (_binding == null) return@registerForActivityResult
-        val file = selfieFile
-        if (success && file != null && file.exists() && file.length() > 0) {
-            showConfirmSheet()
-        } else {
-            AppToast.show(binding.root, "Selfie dibatalkan", success = false)
-        }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
@@ -73,6 +67,7 @@ import kotlinx.coroutines.launch
         }
         binding.refreshLocation.setOnClickListener { Anim.press(it); refreshLocation() }
         binding.attendanceButton.setOnClickListener { Anim.press(it); startAttendance() }
+        binding.breakButton.setOnClickListener { Anim.press(it); toggleBreak() }
         binding.quickLeave.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openRequest(leave = true) }
         binding.quickOvertime.setOnClickListener {
@@ -91,7 +86,13 @@ import kotlinx.coroutines.launch
         clockJob?.cancel()
         clockJob = viewLifecycleOwner.lifecycleScope.launch {
             while (isActive) {
-                if (_binding != null) binding.clock.text = Format.clockNow()
+                if (_binding != null) {
+                    binding.clock.text = Format.clockNow()
+                    // Timer istirahat berjalan tiap detik.
+                    breakStartMillis?.let {
+                        binding.breakTimer.text = Format.elapsedClock(it)
+                    }
+                }
                 delay(1000)
             }
         }
@@ -140,6 +141,8 @@ import kotlinx.coroutines.launch
                         if (_binding != null) {
                             binding.attendanceButton.isEnabled = !submitting
                             binding.attendanceButton.alpha = if (submitting) 0.5f else 1f
+                            binding.breakButton.isEnabled = !submitting &&
+                                breakButtonEnabled()
                             if (submitting) binding.attendanceButton.text = "Mengirim…"
                             else dashboard?.let { render(it) }
                         }
@@ -187,7 +190,59 @@ import kotlinx.coroutines.launch
         binding.statLate.text = dash.summary.late.toString()
         binding.statLeave.text = dash.summary.leave.toString()
         binding.statOvertime.text = Format.number(dash.summary.overtimeHours)
+        renderBreak(dash)
         updateGeofenceLine()
+    }
+    private fun breakButtonEnabled(): Boolean {
+        val today = dashboard?.today
+        return !today?.checkIn.isNullOrBlank() && today?.checkOut.isNullOrBlank()
+    }
+    /** Kartu istirahat mengikuti status server: belum masuk / sedang
+     *  istirahat (timer jalan) / selesai (durasi) / sudah pulang. */
+    private fun renderBreak(dash: Dashboard) {
+        val today = dash.today
+        val checkedIn = !today?.checkIn.isNullOrBlank()
+        val checkedOut = !today?.checkOut.isNullOrBlank()
+        val onBreak = today?.isOnBreak == true
+        breakStartMillis = if (onBreak)
+            Format.epochMillis(today?.breakStart) else null
+        val breakMinutes = today?.breakMinutes
+            ?: Format.minutesBetween(today?.breakStart, today?.breakEnd)
+        binding.breakLine.text = when {
+            onBreak -> "Sedang istirahat sejak ${Format.timeOf(today?.breakStart)}"
+            !today?.breakStart.isNullOrBlank() && !today?.breakEnd.isNullOrBlank() ->
+                "Istirahat ${Format.timeOf(today?.breakStart)}–${Format.timeOf(today?.breakEnd)}" +
+                    (breakMinutes?.let { " · ${Format.duration(it)}" } ?: "")
+            checkedOut -> "Hari kerja selesai"
+            checkedIn -> "Belum istirahat hari ini"
+            else -> "Absen masuk dulu untuk mulai istirahat"
+        }
+        binding.breakTimer.text = when {
+            onBreak && breakStartMillis != null ->
+                Format.elapsedClock(breakStartMillis!!)
+            breakMinutes != null -> Format.duration(breakMinutes)
+            else -> "––:––"
+        }
+        binding.breakButton.text =
+            if (onBreak) "Selesai Istirahat" else "Mulai Istirahat"
+        val enabled = breakButtonEnabled()
+        binding.breakButton.isEnabled = enabled
+        binding.breakButton.alpha = if (enabled) 1f else 0.45f
+        binding.breakCard.alpha = if (checkedIn) 1f else 0.75f
+    }
+    private fun toggleBreak() {
+        val today = dashboard?.today
+        if (today?.checkIn.isNullOrBlank()) {
+            AppToast.show(binding.root,
+                "Absen masuk dulu sebelum istirahat", success = false)
+            return
+        }
+        if (!today?.checkOut.isNullOrBlank()) {
+            AppToast.show(binding.root,
+                "Sudah absen pulang hari ini", success = false)
+            return
+        }
+        viewModel.submitBreak(start = today?.isOnBreak != true)
     }
     private fun ensureLocationPermission() {
         val granted = ContextCompat.checkSelfPermission(
@@ -242,11 +297,36 @@ import kotlinx.coroutines.launch
                 ContextCompat.getColor(requireContext(), R.color.muted))
         }
     }
-    /** Alur absen: izin lokasi -> fix GPS segar -> selfie -> sheet konfirmasi. */
+    /** Alur absen: cek wajah terdaftar -> izin lokasi -> fix GPS segar
+     *  -> selfie deteksi wajah -> sheet konfirmasi. */
     private fun startAttendance() {
         val today = dashboard?.today
         pendingCheckIn = today?.checkIn.isNullOrBlank()
         if (!pendingCheckIn && !today?.checkOut.isNullOrBlank()) return
+        if (pendingCheckIn) {
+            binding.attendanceButton.isEnabled = false
+            binding.attendanceButton.text = "Memeriksa wajah…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                val enrolled = viewModel.faceEnrolled()
+                if (_binding == null) return@launch
+                binding.attendanceButton.isEnabled = true
+                dashboard?.let { render(it) }
+                if (enrolled == false) {
+                    AppToast.show(binding.root,
+                        "Wajah belum terdaftar. Daftarkan dulu ya.",
+                        success = false)
+                    (activity as? MainActivity)?.openFaceEnroll()
+                } else {
+                    // Terdaftar, atau status tak terbaca (server
+                    // memverifikasi template saat absen dikirim).
+                    startAttendanceWithLocation()
+                }
+            }
+            return
+        }
+        startAttendanceWithLocation()
+    }
+    private fun startAttendanceWithLocation() {
         val granted = ContextCompat.checkSelfPermission(
             requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
@@ -274,13 +354,19 @@ import kotlinx.coroutines.launch
             captureSelfie()
         }
     }
+    /** Selfie wajib dengan deteksi wajah real-time (ML Kit). */
     private fun captureSelfie() {
-        val (file, uri) = SelfieCapture.newPhotoUri(requireContext())
-        selfieFile = file
-        runCatching { takeSelfie.launch(uri) }.onFailure {
-            AppToast.show(binding.root, "Kamera tidak tersedia di perangkat ini",
-                success = false)
+        val fragment = FaceCameraFragment().apply {
+            mode = FaceCameraFragment.Mode.CAPTURE
+            captureTitle = if (pendingCheckIn) "Absen Masuk" else "Absen Pulang"
+            onCaptured = { file, template, _ ->
+                selfieFile = file
+                faceTemplate = template
+                parentFragmentManager.popBackStack()
+                showConfirmSheet()
+            }
         }
+        (activity as? MainActivity)?.openFaceCapture(fragment)
     }
     private fun showConfirmSheet() {
         val fix = lastFix ?: return
@@ -292,7 +378,8 @@ import kotlinx.coroutines.launch
             onRetake = { captureSelfie() }
             onSubmit = { note ->
                 val selfie = selfieFile?.let { SelfieCapture.encodeBase64(it) }
-                viewModel.submitAttendance(pendingCheckIn, fix, selfie, note) {
+                viewModel.submitAttendance(
+                    pendingCheckIn, fix, selfie, note, faceTemplate) {
                     selfieFile?.delete()
                 }
             }

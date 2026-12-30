@@ -17,8 +17,14 @@ data class Shift(
 data class TodayAttendance(
     val date: String? = null, val checkIn: String? = null,
     val checkOut: String? = null, val status: String? = null,
-    val lateMinutes: Long? = null, val workMinutes: Long? = null
-)
+    val lateMinutes: Long? = null, val workMinutes: Long? = null,
+    val breakStart: String? = null, val breakEnd: String? = null,
+    val breakMinutes: Long? = null, val onBreak: Boolean = false
+) {
+    /** Sedang istirahat: sudah mulai, belum selesai (atau flag server). */
+    val isOnBreak: Boolean get() =
+        onBreak || (!breakStart.isNullOrBlank() && breakEnd.isNullOrBlank())
+}
 data class Summary(
     val present: Long = 0, val late: Long = 0, val absent: Long = 0,
     val leave: Long = 0, val overtimeHours: Double = 0.0
@@ -32,7 +38,9 @@ data class AttendanceRecord(
     val id: Long = 0, val date: String? = null, val checkIn: String? = null,
     val checkOut: String? = null, val status: String? = null,
     val lateMinutes: Long? = null, val workMinutes: Long? = null,
-    val note: String? = null, val officeName: String? = null
+    val note: String? = null, val officeName: String? = null,
+    val breakStart: String? = null, val breakEnd: String? = null,
+    val breakMinutes: Long? = null
 )
 data class LeaveRequest(
     val id: Long = 0, val type: String? = null, val startDate: String? = null,
@@ -62,3 +70,6 @@ data class AppNotification(
     val id: Long = 0, val title: String = "", val body: String = "",
     val createdAt: String? = null, val read: Boolean = false
 )
+
+/** Status pendaftaran wajah dari GET api/face/status. */
+data class FaceStatus(val enrolled: Boolean, val enrolledAt: String? = null)

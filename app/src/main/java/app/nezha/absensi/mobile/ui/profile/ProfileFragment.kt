@@ -32,6 +32,8 @@ import kotlinx.coroutines.launch
         Anim.enter(binding.root)
         shimmer = Anim.shimmer(binding.skeleton.root)
         binding.menuVersionSub.text = BuildConfig.VERSION_NAME
+        binding.menuFace.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openFaceEnroll() }
         binding.menuNotification.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openNotifications() }
         binding.menuPayroll.setOnClickListener {

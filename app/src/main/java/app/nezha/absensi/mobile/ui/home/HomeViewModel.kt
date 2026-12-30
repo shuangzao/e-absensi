@@ -7,6 +7,7 @@ import app.nezha.absensi.mobile.data.model.Dashboard
 import app.nezha.absensi.mobile.data.model.Office
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.userMessage
+import com.google.gson.JsonArray
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,14 +54,37 @@ import kotlinx.coroutines.launch
             }
         }
     }
+    /** Cek pendaftaran wajah sebelum absen masuk.
+     *  true = terdaftar, false = belum (arahkan daftar),
+     *  null = tidak bisa memeriksa (server yang memutuskan saat kirim). */
+    suspend fun faceEnrolled(): Boolean? =
+        runCatching { repo.faceStatus().enrolled }.getOrNull()
+
+    fun submitBreak(start: Boolean) {
+        if (_submitting.value) return
+        _submitting.value = true
+        viewModelScope.launch {
+            runCatching {
+                if (start) repo.breakStart() else repo.breakEnd()
+            }.onSuccess {
+                _message.value =
+                    (if (start) "Istirahat dimulai" else "Istirahat selesai") to true
+                refresh()
+            }.onFailure { e ->
+                _message.value = e.userMessage() to false
+            }
+            _submitting.value = false
+        }
+    }
     fun submitAttendance(checkIn: Boolean, fix: Fix, selfie: String?, note: String?,
+                         faceTemplate: JsonArray? = null,
                          onDone: () -> Unit) {
         if (_submitting.value) return
         _submitting.value = true
         viewModelScope.launch {
             runCatching {
-                if (checkIn) repo.checkIn(fix, selfie, note)
-                else repo.checkOut(fix, selfie, note)
+                if (checkIn) repo.checkIn(fix, selfie, note, faceTemplate)
+                else repo.checkOut(fix, selfie, note, faceTemplate)
             }.onSuccess {
                 _message.value =
                     (if (checkIn) "Absen masuk tercatat" else "Absen pulang tercatat") to true

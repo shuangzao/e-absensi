@@ -6,7 +6,9 @@ import android.view.ViewGroup
 import androidx.core.view.isVisible
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
@@ -106,10 +108,17 @@ import kotlinx.coroutines.launch
                 else if (_binding != null) AppToast.show(binding.root,
                     "Kredensial Google tidak dikenali", success = false)
             }.onFailure { e ->
-                if (_binding != null && e is GetCredentialException) {
-                    AppToast.show(binding.root,
-                        "Login Google dibatalkan atau tidak tersedia", success = false)
+                if (_binding == null) return@onFailure
+                val message = when (e) {
+                    is GetCredentialCancellationException ->
+                        "Login Google dibatalkan."
+                    is NoCredentialException ->
+                        "Tidak ada akun Google di HP ini. Tambahkan akun Google dulu, atau masuk dengan email."
+                    is GetCredentialException ->
+                        "Login Google gagal. Periksa koneksi lalu coba lagi, atau masuk dengan email."
+                    else -> "Login Google gagal. Masuk dengan email dulu ya."
                 }
+                showError(message)
             }
         }
     }

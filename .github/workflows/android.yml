@@ -42,17 +42,17 @@ jobs:
         run: |
           ls -l app/build/outputs/apk/release/
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" e-absensi-v0.1.0.apk
-          unzip -l e-absensi-v0.1.0.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
+          cp "$APK" e-absensi-v0.1.1.apk
+          unzip -l e-absensi-v0.1.1.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
       - uses: actions/upload-artifact@v4
         with:
           name: e-absensi-apk
-          path: e-absensi-v0.1.0.apk
+          path: e-absensi-v0.1.1.apk
           if-no-files-found: error
       - name: Release APK
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v0.1.0 >/dev/null 2>&1 || gh release create v0.1.0 --title "E-ABSENSI v0.1.0" --notes "Rilis pertama E-ABSENSI: login email/Google, beranda status absen + jam + shift, absen masuk/pulang GPS + selfie dengan deteksi fake GPS, geofence kantor, riwayat, pengajuan izin/cuti dan lembur, laporan bulanan, payroll, notifikasi, profil/pengaturan, updater dalam aplikasi."
-          gh release upload v0.1.0 e-absensi-v0.1.0.apk --clobber
+          gh release view v0.1.1 >/dev/null 2>&1 || gh release create v0.1.1 --title "E-ABSENSI v0.1.1" --notes "E-ABSENSI v0.1.1: server baru port 30044, jam istirahat (mulai/selesai + timer + riwayat), deteksi wajah AI ML Kit on-device dengan pendaftaran wajah dan verifikasi selfie saat absen (anti nitip, device_id), login Google Credential Manager, absen GPS + geofence + anti fake GPS, pengajuan izin/lembur, laporan, payroll, notifikasi, updater dalam aplikasi."
+          gh release upload v0.1.1 e-absensi-v0.1.1.apk --clobber

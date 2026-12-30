@@ -6,6 +6,7 @@ import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.AttendanceRecord
+import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.databinding.ItemAttendanceBinding
 
 class HistoryAdapter : RecyclerView.Adapter<HistoryAdapter.Holder>() {
@@ -22,6 +23,17 @@ class HistoryAdapter : RecyclerView.Adapter<HistoryAdapter.Holder>() {
             (item.workMinutes?.let { " · ${Format.duration(it)}" } ?: "") +
             (item.lateMinutes?.takeIf { it > 0 }?.let { " · telat $it mnt" } ?: "")
         b.times.text = times
+        val breakMinutes = item.breakMinutes
+            ?: Format.minutesBetween(item.breakStart, item.breakEnd)
+        b.breakLine.isVisible = !item.breakStart.isNullOrBlank()
+        b.breakLine.text = when {
+            item.breakStart.isNullOrBlank() -> ""
+            item.breakEnd.isNullOrBlank() ->
+                "Istirahat mulai ${Format.timeOf(item.breakStart)} · belum selesai"
+            else -> "Istirahat ${Format.timeOf(item.breakStart)}–" +
+                "${Format.timeOf(item.breakEnd)}" +
+                (breakMinutes?.let { " · ${Format.duration(it)}" } ?: "")
+        }
         b.status.text = Format.statusLabel(item.status ?: when {
             !item.checkOut.isNullOrBlank() -> "present"
             !item.checkIn.isNullOrBlank() -> "checked_in"

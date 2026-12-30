@@ -1,23 +1,33 @@
 package app.nezha.absensi.mobile.data
+import android.content.Context
+import app.nezha.absensi.mobile.core.device.DeviceId
 import app.nezha.absensi.mobile.core.location.Fix
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.*
 import app.nezha.absensi.mobile.data.remote.Api
 import com.google.gson.JsonElement
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton class Repository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val api: Api,
     private val session: SessionStore,
     private val cache: CacheStore
 ) {
+    /** ID perangkat stabil (anti nitip); dikirim di login, absen,
+     *  istirahat, dan pendaftaran wajah. */
+    val deviceId: String get() = DeviceId.get(context)
+
     // ---- auth ----
     suspend fun login(email: String, password: String): User {
         val body = JsonObject().apply {
             addProperty("email", email); addProperty("username", email)
             addProperty("password", password)
+            addProperty("device_id", deviceId)
         }
         return saveAuth(api.login(body))
     }
@@ -26,11 +36,15 @@ import javax.inject.Singleton
             addProperty("name", name); addProperty("email", email)
             addProperty("username", email.substringBefore("@"))
             addProperty("password", password)
+            addProperty("device_id", deviceId)
         }
         return saveAuth(api.register(body))
     }
     suspend fun googleLogin(idToken: String): User {
-        val body = JsonObject().apply { addProperty("id_token", idToken) }
+        val body = JsonObject().apply {
+            addProperty("id_token", idToken)
+            addProperty("device_id", deviceId)
+        }
         return saveAuth(api.google(body))
     }
     private suspend fun saveAuth(root: JsonElement): User {
@@ -79,20 +93,63 @@ import javax.inject.Singleton
     // ---- absensi ----
     /** Body persis spesifikasi: lat, lng, accuracy, is_mock, timestamp,
      *  selfie_base64, note. Flag mock + akurasi untuk anti fake GPS. */
-    suspend fun checkIn(fix: Fix, selfieBase64: String?, note: String?): JsonElement =
-        api.checkIn(attendanceBody(fix, selfieBase64, note))
-    suspend fun checkOut(fix: Fix, selfieBase64: String?, note: String?): JsonElement =
-        api.checkOut(attendanceBody(fix, selfieBase64, note))
-    private fun attendanceBody(fix: Fix, selfieBase64: String?, note: String?) =
+    suspend fun checkIn(fix: Fix, selfieBase64: String?, note: String?,
+                        faceTemplate: JsonArray? = null): JsonElement =
+        api.checkIn(attendanceBody(fix, selfieBase64, note, faceTemplate))
+            .also { rejectIfFailed(it) }
+    suspend fun checkOut(fix: Fix, selfieBase64: String?, note: String?,
+                         faceTemplate: JsonArray? = null): JsonElement =
+        api.checkOut(attendanceBody(fix, selfieBase64, note, faceTemplate))
+            .also { rejectIfFailed(it) }
+    private fun attendanceBody(fix: Fix, selfieBase64: String?, note: String?,
+                               faceTemplate: JsonArray?) =
         JsonObject().apply {
             addProperty("lat", fix.lat)
             addProperty("lng", fix.lng)
             addProperty("accuracy", fix.accuracy)
             addProperty("is_mock", fix.isMock)
             addProperty("timestamp", Format.isoNow())
+            addProperty("device_id", deviceId)
             if (!selfieBase64.isNullOrBlank()) addProperty("selfie_base64", selfieBase64)
+            // Template wajah untuk verifikasi server (anti nitip):
+            // wajah tidak cocok = server menolak dengan pesan jelas.
+            if (faceTemplate != null) {
+                add("face_template", faceTemplate)
+                add("template", faceTemplate)
+            }
             if (!note.isNullOrBlank()) addProperty("note", note)
         }
+    /** Server membalas 200 tetapi success=false -> anggap gagal. */
+    private fun rejectIfFailed(root: JsonElement) {
+        JsonParse.rejectionMessage(root)?.let { error(it) }
+    }
+
+    // ---- jam istirahat ----
+    suspend fun breakStart(): JsonElement = api.breakStart(breakBody())
+        .also { rejectIfFailed(it) }
+    suspend fun breakEnd(): JsonElement = api.breakEnd(breakBody())
+        .also { rejectIfFailed(it) }
+    private fun breakBody() = JsonObject().apply {
+        addProperty("timestamp", Format.isoNow())
+        addProperty("device_id", deviceId)
+    }
+
+    // ---- wajah ----
+    suspend fun faceStatus(): FaceStatus = JsonParse.faceStatus(api.faceStatus())
+    /** Daftarkan template wajah (landmark/kontur ternormalisasi ML Kit). */
+    suspend fun faceEnroll(template: JsonArray, detail: JsonObject?,
+                           selfieBase64: String?) {
+        val body = JsonObject().apply {
+            add("template", template)
+            add("face_template", template)
+            if (detail != null) add("detail", detail)
+            if (!selfieBase64.isNullOrBlank())
+                addProperty("selfie_base64", selfieBase64)
+            addProperty("device_id", deviceId)
+            addProperty("timestamp", Format.isoNow())
+        }
+        rejectIfFailed(api.faceEnroll(body))
+    }
     suspend fun history(): List<AttendanceRecord> {
         val root = api.history(); cache.save("history", root)
         return parseHistory(root)

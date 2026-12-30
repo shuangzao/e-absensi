@@ -33,7 +33,7 @@ payroll, dan notifikasi.
 
 ## API
 
-Base: `http://109.123.235.168:30043/absensi/`
+Base: `http://109.123.235.168:30044/`
 
 `POST api/auth/register|login|google`, `GET api/me`, `GET api/dashboard`,
 `GET api/offices`, `GET api/shifts`,
