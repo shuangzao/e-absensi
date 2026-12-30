@@ -1,5 +1,6 @@
 package app.nezha.absensi.mobile.ui.face
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -192,7 +193,10 @@ import kotlinx.coroutines.launch
         }, ContextCompat.getMainExecutor(requireContext()))
     }
 
-    /** Deteksi real-time tiap frame analisis (ML Kit on-device). */
+    /** Deteksi real-time tiap frame analisis (ML Kit on-device).
+     *  ImageProxy.image memang API eksperimental CameraX; pemakaiannya
+     *  di sini standar untuk ML Kit, jadi lint opt-in disuppress lokal. */
+    @SuppressLint("UnsafeOptInUsageError")
     private fun analyze(proxy: ImageProxy) {
         val media = proxy.image
         if (media == null) { proxy.close(); return }
