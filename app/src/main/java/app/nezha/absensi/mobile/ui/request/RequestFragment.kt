@@ -1,0 +1,149 @@
+package app.nezha.absensi.mobile.ui.request
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.databinding.FragmentRequestBinding
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.Segment
+import app.nezha.absensi.mobile.ui.common.UiState
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+
+@AndroidEntryPoint class RequestFragment : Fragment() {
+    private var _binding: FragmentRequestBinding? = null
+    private val binding get() = _binding!!
+    private val viewModel: RequestViewModel by viewModels()
+    private val adapter = RequestAdapter()
+    var initialLeave = true
+    private var leaveMode = true
+    private var shimmer: android.animation.ObjectAnimator? = null
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
+        _binding = FragmentRequestBinding.inflate(inflater, container, false); return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        Anim.enter(binding.root)
+        binding.list.layoutManager = LinearLayoutManager(requireContext())
+        binding.list.adapter = adapter
+        binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        binding.segmentLeft.setOnClickListener { showSegment(true) }
+        binding.segmentRight.setOnClickListener { showSegment(false) }
+        binding.addButton.setOnClickListener {
+            Anim.press(it)
+            if (leaveMode) {
+                LeaveFormSheet().apply {
+                    onSubmit = { type, start, end, reason ->
+                        viewModel.submitLeave(type, start, end, reason) }
+                }.show(parentFragmentManager, "leave-form")
+            } else {
+                OvertimeFormSheet().apply {
+                    onSubmit = { date, start, end, reason ->
+                        viewModel.submitOvertime(date, start, end, reason) }
+                }.show(parentFragmentManager, "overtime-form")
+            }
+        }
+        shimmer = Anim.shimmer(binding.skeleton.root)
+        leaveMode = initialLeave
+        renderSegment()
+        observe()
+    }
+    fun showSegment(leave: Boolean) {
+        leaveMode = leave
+        if (_binding != null) { renderSegment(); renderList() }
+    }
+    private fun renderSegment() {
+        Segment.select(binding.segmentLeft, binding.segmentRight, leaveMode)
+        binding.addButton.text =
+            if (leaveMode) "Ajukan Izin / Cuti" else "Ajukan Lembur"
+    }
+    private fun observe() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { viewModel.leaves.collect { renderList() } }
+                launch { viewModel.overtimes.collect { renderList() } }
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg.first, success = msg.second)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private fun renderList() {
+        if (_binding == null) return
+        binding.swipe.isRefreshing = false
+        if (leaveMode) {
+            when (val ui = viewModel.leaves.value) {
+                is UiState.Loading -> showSkeleton()
+                is UiState.Success -> {
+                    binding.skeleton.root.isVisible = false
+                    adapter.submit(ui.data.map { item ->
+                        val range = if (item.startDate == item.endDate || item.endDate.isNullOrBlank())
+                            Format.dateShort(item.startDate)
+                        else "${Format.dateShort(item.startDate)} – ${Format.dateShort(item.endDate)}"
+                        RequestRow(RequestAdapter.ICON_LEAVE,
+                            Format.leaveTypeLabel(item.type),
+                            listOf(range, item.reason).filter { !it.isNullOrBlank() }
+                                .joinToString(" · "),
+                            item.status)
+                    })
+                    showEmpty(ui.data.isEmpty(),
+                        "Belum ada pengajuan izin/cuti",
+                        "Ketuk Ajukan Izin / Cuti untuk membuat pengajuan.")
+                }
+                is UiState.Error -> showError(ui.message)
+            }
+        } else {
+            when (val ui = viewModel.overtimes.value) {
+                is UiState.Loading -> showSkeleton()
+                is UiState.Success -> {
+                    binding.skeleton.root.isVisible = false
+                    adapter.submit(ui.data.map { item ->
+                        val hours = item.hours?.let { " · ${Format.number(it)} jam" } ?: ""
+                        RequestRow(RequestAdapter.ICON_OVERTIME,
+                            "Lembur ${Format.dateShort(item.date)}",
+                            "${Format.timeOf(item.startTime)} – ${Format.timeOf(item.endTime)}$hours" +
+                                (item.reason?.let { " · $it" } ?: ""),
+                            item.status)
+                    })
+                    showEmpty(ui.data.isEmpty(),
+                        "Belum ada pengajuan lembur",
+                        "Ketuk Ajukan Lembur untuk membuat pengajuan.")
+                }
+                is UiState.Error -> showError(ui.message)
+            }
+        }
+    }
+    private fun showSkeleton() {
+        binding.skeleton.root.isVisible = true
+        binding.empty.root.isVisible = false
+    }
+    private fun showEmpty(empty: Boolean, title: String, sub: String) {
+        binding.empty.root.isVisible = empty
+        if (empty) {
+            binding.empty.emptyTitle.text = title
+            binding.empty.emptySub.text = sub
+        }
+    }
+    private fun showError(message: String) {
+        binding.skeleton.root.isVisible = false
+        showEmpty(true, "Gagal memuat pengajuan", message)
+    }
+    override fun onDestroyView() {
+        shimmer?.cancel(); super.onDestroyView(); _binding = null
+    }
+}

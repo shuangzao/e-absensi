@@ -1,0 +1,187 @@
+package app.nezha.absensi.mobile.ui
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.lifecycleScope
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.update.Updater
+import app.nezha.absensi.mobile.data.Repository
+import app.nezha.absensi.mobile.data.SessionStore
+import app.nezha.absensi.mobile.databinding.ActivityMainBinding
+import app.nezha.absensi.mobile.ui.auth.AuthFragment
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.history.HistoryFragment
+import app.nezha.absensi.mobile.ui.home.HomeFragment
+import app.nezha.absensi.mobile.ui.notification.NotificationFragment
+import app.nezha.absensi.mobile.ui.profile.ProfileFragment
+import app.nezha.absensi.mobile.ui.report.ReportFragment
+import app.nezha.absensi.mobile.ui.request.RequestFragment
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import retrofit2.HttpException
+
+@AndroidEntryPoint class MainActivity : AppCompatActivity() {
+    @Inject lateinit var session: SessionStore
+    @Inject lateinit var repo: Repository
+    private lateinit var binding: ActivityMainBinding
+    private var currentTab = -1
+    private var authenticated = false
+    @Volatile private var gateChecking = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Splash API menahan layar sampai auth gate selesai memeriksa token.
+        val splash = installSplashScreen()
+        super.onCreate(savedInstanceState)
+        splash.setKeepOnScreenCondition { gateChecking }
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        binding.navHome.setOnClickListener { selectTab(0) }
+        binding.navHistory.setOnClickListener { selectTab(1) }
+        binding.navRequest.setOnClickListener { selectTab(2) }
+        binding.navReport.setOnClickListener { selectTab(3) }
+        binding.navProfile.setOnClickListener { selectTab(4) }
+        binding.gateRetry.setOnClickListener { checkAuth() }
+        supportFragmentManager.addOnBackStackChangedListener {
+            if (authenticated && supportFragmentManager.backStackEntryCount == 0) {
+                binding.bottomNav.isVisible = true
+            }
+        }
+        Updater.cleanupInstalled(this)
+        checkAuth()
+    }
+    override fun onResume() {
+        super.onResume()
+        Updater.cleanupInstalled(this)
+        Updater.check(this, lifecycleScope, supportFragmentManager)
+    }
+
+    /** Auth guard aman: tidak ada layar di belakang gate yang tampil
+     *  (bottom nav pun sembunyi) sebelum token divalidasi ke backend.
+     *  Tanpa token / 401 -> login. Gagal jaringan -> gate + coba lagi,
+     *  bukan diam-diam masuk. */
+    private fun checkAuth() {
+        authenticated = false
+        gateChecking = true
+        binding.bottomNav.isVisible = false
+        binding.gate.isVisible = true
+        binding.gateLoading.isVisible = true
+        binding.gateError.isVisible = false
+        binding.gateRetry.isVisible = false
+        lifecycleScope.launch {
+            val token = session.token.first()
+            session.cachedToken = token
+            if (token.isNullOrBlank()) { showAuth(); return@launch }
+            runCatching { repo.me() }
+                .onSuccess { enterApp() }
+                .onFailure { e ->
+                    gateChecking = false
+                    if (e is HttpException && e.code() == 401) {
+                        session.clear(); showAuth()
+                    } else {
+                        binding.gateLoading.isVisible = false
+                        binding.gateError.isVisible = true
+                        binding.gateError.text =
+                            "Tidak bisa terhubung ke server. Periksa koneksi lalu coba lagi."
+                        binding.gateRetry.isVisible = true
+                    }
+                }
+        }
+    }
+    private fun enterApp() {
+        authenticated = true
+        gateChecking = false
+        binding.gate.isVisible = false
+        binding.bottomNav.isVisible = true
+        selectTab(0, force = true)
+        Updater.check(this, lifecycleScope, supportFragmentManager)
+    }
+    private fun showAuth() {
+        authenticated = false
+        gateChecking = false
+        currentTab = -1
+        binding.gate.isVisible = false
+        binding.bottomNav.isVisible = false
+        supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        replace(AuthFragment(), animate = true)
+        Updater.check(this, lifecycleScope, supportFragmentManager)
+    }
+    fun onLoggedIn() = enterApp()
+    fun onLoggedOut() = showAuth()
+    fun selectTabPublic(tab: Int) = selectTab(tab)
+    fun openRequest(leave: Boolean) {
+        if (!authenticated) { showAuth(); return }
+        selectTab(2, force = true,
+            fragmentOverride = RequestFragment().apply { initialLeave = leave })
+    }
+    fun openReport(payroll: Boolean) {
+        if (!authenticated) { showAuth(); return }
+        selectTab(3, force = true,
+            fragmentOverride = ReportFragment().apply { initialPayroll = payroll })
+    }
+    fun openNotifications(shared: View? = null) =
+        openSecondary(NotificationFragment(), shared, "bell")
+    /** Layar sekunder di atas tab dengan shared element transition. */
+    fun openSecondary(fragment: Fragment, shared: View? = null, name: String? = null) {
+        if (!authenticated) { showAuth(); return }
+        binding.bottomNav.isVisible = false
+        val tx = supportFragmentManager.beginTransaction()
+            .setCustomAnimations(R.anim.slide_in_right, R.anim.fade_out,
+                R.anim.fade_in, R.anim.slide_out_right)
+        if (shared != null && name != null) {
+            shared.transitionName = name
+            tx.addSharedElement(shared, name)
+        }
+        tx.replace(R.id.container, fragment).addToBackStack("secondary").commit()
+    }
+    fun checkUpdateManually() {
+        Updater.check(this, lifecycleScope, supportFragmentManager, force = true) {
+            AppToast.show(binding.root, "Sudah versi terbaru")
+        }
+    }
+    private fun selectTab(tab: Int, force: Boolean = false,
+                          fragmentOverride: Fragment? = null) {
+        if (!authenticated) { showAuth(); return }
+        if (tab == currentTab && !force) return
+        currentTab = tab
+        supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        binding.bottomNav.isVisible = true
+        val tabs = listOf(binding.navHome, binding.navHistory, binding.navRequest,
+            binding.navReport, binding.navProfile)
+        tabs.forEachIndexed { index, view ->
+            view.setColorFilter(Color.parseColor(if (index == tab) "#000000" else "#999999"))
+            view.alpha = if (index == tab) 1f else 0.7f
+        }
+        movePill(tabs[tab])
+        Anim.press(tabs[tab])
+        replace(fragmentOverride ?: when (tab) {
+            1 -> HistoryFragment()
+            2 -> RequestFragment()
+            3 -> ReportFragment()
+            4 -> ProfileFragment()
+            else -> HomeFragment()
+        }, animate = true)
+    }
+    private fun movePill(target: View) {
+        target.post {
+            val center = target.x + target.width / 2f
+            binding.navPill.animate()
+                .x(center - binding.navPill.width / 2f)
+                .setDuration(320)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
+    }
+    private fun replace(fragment: Fragment, animate: Boolean) {
+        val tx = supportFragmentManager.beginTransaction()
+        if (animate) tx.setCustomAnimations(R.anim.fade_slide_in, R.anim.fade_out)
+        tx.replace(R.id.container, fragment).commit()
+    }
+}

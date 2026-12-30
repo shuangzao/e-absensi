@@ -1,0 +1,306 @@
+package app.nezha.absensi.mobile.ui.home
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.camera.SelfieCapture
+import app.nezha.absensi.mobile.core.location.Fix
+import app.nezha.absensi.mobile.core.location.LocationHelper
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.data.model.Dashboard
+import app.nezha.absensi.mobile.databinding.FragmentHomeBinding
+import app.nezha.absensi.mobile.ui.MainActivity
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.UiState
+import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+@AndroidEntryPoint class HomeFragment : Fragment() {
+    private var _binding: FragmentHomeBinding? = null
+    private val binding get() = _binding!!
+    private val viewModel: HomeViewModel by viewModels()
+    private var dashboard: Dashboard? = null
+    private var lastFix: Fix? = null
+    private var pendingCheckIn = true
+    private var selfieFile: File? = null
+    private var clockJob: Job? = null
+    private var shimmer: android.animation.ObjectAnimator? = null
+    private var dotPulse: android.animation.ObjectAnimator? = null
+
+    private val locationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result.values.any { it }) refreshLocation()
+        else if (_binding != null) AppToast.show(binding.root,
+            "Izin lokasi diperlukan untuk absen", success = false)
+    }
+    private val takeSelfie = registerForActivityResult(
+        ActivityResultContracts.TakePicture()) { success ->
+        if (_binding == null) return@registerForActivityResult
+        val file = selfieFile
+        if (success && file != null && file.exists() && file.length() > 0) {
+            showConfirmSheet()
+        } else {
+            AppToast.show(binding.root, "Selfie dibatalkan", success = false)
+        }
+    }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
+        _binding = FragmentHomeBinding.inflate(inflater, container, false); return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        binding.dateLine.text = Format.todayLong()
+        binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setOnRefreshListener { viewModel.refresh(); refreshLocation() }
+        binding.retry.setOnClickListener { Anim.press(it); viewModel.refresh() }
+        binding.bell.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openNotifications(it)
+        }
+        binding.refreshLocation.setOnClickListener { Anim.press(it); refreshLocation() }
+        binding.attendanceButton.setOnClickListener { Anim.press(it); startAttendance() }
+        binding.quickLeave.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openRequest(leave = true) }
+        binding.quickOvertime.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openRequest(leave = false) }
+        binding.quickPayroll.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openReport(payroll = true) }
+        binding.quickReport.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openReport(payroll = false) }
+        shimmer = Anim.shimmer(binding.skeleton.root)
+        dotPulse = Anim.pulse(binding.liveDot)
+        startClock()
+        ensureLocationPermission()
+        observe()
+    }
+    private fun startClock() {
+        clockJob?.cancel()
+        clockJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive) {
+                if (_binding != null) binding.clock.text = Format.clockNow()
+                delay(1000)
+            }
+        }
+    }
+    private fun observe() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.state.collect { ui ->
+                        if (_binding == null) return@collect
+                        binding.swipe.isRefreshing = false
+                        when (ui) {
+                            is UiState.Loading -> {
+                                binding.skeleton.root.isVisible = true
+                                binding.content.isVisible = false
+                                binding.errorBox.isVisible = false
+                            }
+                            is UiState.Success -> {
+                                binding.skeleton.root.isVisible = false
+                                binding.errorBox.isVisible = false
+                                if (!binding.content.isVisible) {
+                                    binding.content.isVisible = true
+                                    Anim.enter(binding.content)
+                                }
+                                render(ui.data)
+                            }
+                            is UiState.Error -> {
+                                binding.skeleton.root.isVisible = false
+                                binding.content.isVisible = false
+                                binding.errorBox.isVisible = true
+                                binding.errorText.text = ui.message
+                            }
+                        }
+                    }
+                }
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg.first, success = msg.second)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
+                launch {
+                    viewModel.submitting.collect { submitting ->
+                        if (_binding != null) {
+                            binding.attendanceButton.isEnabled = !submitting
+                            binding.attendanceButton.alpha = if (submitting) 0.5f else 1f
+                            if (submitting) binding.attendanceButton.text = "Mengirim…"
+                            else dashboard?.let { render(it) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private fun render(dash: Dashboard) {
+        dashboard = dash
+        val user = dash.user
+        binding.greeting.text = "Halo, ${user?.name?.substringBefore(" ") ?: "kamu"}"
+        binding.avatar.text = Format.initial(user?.name)
+        binding.bellBadge.isVisible = dash.unreadNotifications > 0
+        val today = dash.today
+        val checkedIn = !today?.checkIn.isNullOrBlank()
+        val checkedOut = !today?.checkOut.isNullOrBlank()
+        binding.statusToday.text = when {
+            checkedOut -> "Selesai · sudah absen pulang"
+            checkedIn -> "Sudah absen masuk"
+            else -> "Belum absen hari ini"
+        }
+        binding.checkInTime.text = Format.timeOf(today?.checkIn)
+        binding.checkOutTime.text = Format.timeOf(today?.checkOut)
+        binding.workDuration.text = Format.duration(today?.workMinutes)
+        val shift = dash.shift
+        binding.shiftChip.text = shift?.name ?: user?.shiftName ?: "Shift –"
+        binding.shiftLine.text = when {
+            shift?.startTime != null && shift.endTime != null ->
+                "Jam kerja ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}" +
+                    (today?.lateMinutes?.takeIf { it > 0 }?.let { " · telat $it menit" } ?: "")
+            else -> "Jadwal shift dari server"
+        }
+        binding.officeName.text = dash.office?.name ?: user?.officeName ?: "Kantor"
+        binding.attendanceButton.text = when {
+            checkedOut -> "Sudah Absen Hari Ini"
+            checkedIn -> "Absen Pulang"
+            else -> "Absen Masuk"
+        }
+        binding.attendanceButton.isEnabled = !checkedOut
+        binding.attendanceButton.alpha = if (checkedOut) 0.45f else 1f
+        binding.attendanceHint.text = if (checkedOut)
+            "Sampai jumpa besok" else "GPS + selfie kamera depan untuk verifikasi"
+        binding.statPresent.text = dash.summary.present.toString()
+        binding.statLate.text = dash.summary.late.toString()
+        binding.statLeave.text = dash.summary.leave.toString()
+        binding.statOvertime.text = Format.number(dash.summary.overtimeHours)
+        updateGeofenceLine()
+    }
+    private fun ensureLocationPermission() {
+        val granted = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) refreshLocation()
+        else locationPermission.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+    private fun refreshLocation() {
+        val granted = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                requireContext(), Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) { ensureLocationPermission(); return }
+        if (_binding != null && lastFix == null)
+            binding.geofenceLine.text = "Memeriksa lokasi…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val fix = LocationHelper.currentFix(requireContext())
+            if (_binding == null) return@launch
+            if (fix == null) {
+                binding.geofenceLine.text = "GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi."
+                return@launch
+            }
+            lastFix = fix
+            updateGeofenceLine()
+        }
+    }
+    private fun updateGeofenceLine() {
+        if (_binding == null) return
+        val fix = lastFix ?: return
+        binding.mockWarning.isVisible = fix.isMock
+        val office = viewModel.office ?: dashboard?.office
+        if (office?.lat != null && office.lng != null) {
+            val distance = LocationHelper.distanceMeters(
+                fix.lat, fix.lng, office.lat, office.lng)
+            val radius = office.radius ?: 100.0
+            val inside = distance <= radius
+            binding.geofenceLine.text = if (inside)
+                "Di dalam area kantor · ${Format.distance(distance)} · akurasi ±${fix.accuracy.toInt()} m"
+            else
+                "Di luar area kantor · ${Format.distance(distance)} (radius ${radius.toInt()} m)"
+            binding.geofenceLine.setTextColor(ContextCompat.getColor(requireContext(),
+                if (inside) R.color.green else R.color.live))
+        } else {
+            binding.geofenceLine.text =
+                "Lokasi didapat · akurasi ±${fix.accuracy.toInt()} m"
+            binding.geofenceLine.setTextColor(
+                ContextCompat.getColor(requireContext(), R.color.muted))
+        }
+    }
+    /** Alur absen: izin lokasi -> fix GPS segar -> selfie -> sheet konfirmasi. */
+    private fun startAttendance() {
+        val today = dashboard?.today
+        pendingCheckIn = today?.checkIn.isNullOrBlank()
+        if (!pendingCheckIn && !today?.checkOut.isNullOrBlank()) return
+        val granted = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) { ensureLocationPermission(); return }
+        binding.attendanceButton.isEnabled = false
+        binding.attendanceButton.text = "Mencari lokasi…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val fix = LocationHelper.currentFix(requireContext())
+            if (_binding == null) return@launch
+            binding.attendanceButton.isEnabled = true
+            dashboard?.let { render(it) }
+            if (fix == null) {
+                AppToast.show(binding.root,
+                    "GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi.",
+                    success = false)
+                return@launch
+            }
+            lastFix = fix
+            updateGeofenceLine()
+            if (fix.isMock) {
+                AppToast.show(binding.root,
+                    "Lokasi palsu terdeteksi. Matikan fake GPS dulu ya.",
+                    success = false)
+            }
+            captureSelfie()
+        }
+    }
+    private fun captureSelfie() {
+        val (file, uri) = SelfieCapture.newPhotoUri(requireContext())
+        selfieFile = file
+        runCatching { takeSelfie.launch(uri) }.onFailure {
+            AppToast.show(binding.root, "Kamera tidak tersedia di perangkat ini",
+                success = false)
+        }
+    }
+    private fun showConfirmSheet() {
+        val fix = lastFix ?: return
+        val sheet = AttendanceConfirmSheet().apply {
+            checkIn = pendingCheckIn
+            this.fix = fix
+            office = viewModel.office ?: dashboard?.office
+            selfieFile = this@HomeFragment.selfieFile
+            onRetake = { captureSelfie() }
+            onSubmit = { note ->
+                val selfie = selfieFile?.let { SelfieCapture.encodeBase64(it) }
+                viewModel.submitAttendance(pendingCheckIn, fix, selfie, note) {
+                    selfieFile?.delete()
+                }
+            }
+        }
+        sheet.show(parentFragmentManager, "attendance")
+    }
+    override fun onDestroyView() {
+        clockJob?.cancel(); shimmer?.cancel(); dotPulse?.cancel()
+        super.onDestroyView(); _binding = null
+    }
+}

@@ -1,0 +1,74 @@
+//! Waktu WIB (UTC+7) tanpa dependensi kalender eksternal.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// (tanggal "YYYY-MM-DD", menit sejak tengah malam, "HH:MM:SS") dalam WIB.
+pub fn now_wib() -> (String, i64, String) {
+    let t = now_unix() + 7 * 3600;
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    (
+        format!("{y:04}-{m:02}-{d:02}"),
+        secs / 60,
+        format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60),
+    )
+}
+
+pub fn month_wib() -> String {
+    now_wib().0[..7].to_string()
+}
+
+/// "HH:MM" -> menit sejak tengah malam.
+pub fn parse_hhmm(s: &str) -> Option<i64> {
+    let (h, m) = s.trim().split_once(':')?;
+    let h: i64 = h.parse().ok()?;
+    let m: i64 = m.get(..2)?.parse().ok()?;
+    if (0..24).contains(&h) && (0..60).contains(&m) {
+        Some(h * 60 + m)
+    } else {
+        None
+    }
+}
+
+/// Validasi tanggal "YYYY-MM-DD" sederhana (rentang masuk akal).
+pub fn valid_date(s: &str) -> bool {
+    let p: Vec<&str> = s.split('-').collect();
+    if p.len() != 3 || p[0].len() != 4 || p[1].len() != 2 || p[2].len() != 2 {
+        return false;
+    }
+    let (Ok(y), Ok(m), Ok(d)) = (p[0].parse::<i64>(), p[1].parse::<u32>(), p[2].parse::<u32>())
+    else {
+        return false;
+    };
+    (2000..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+}
+
+pub fn valid_month(s: &str) -> bool {
+    let p: Vec<&str> = s.split('-').collect();
+    p.len() == 2
+        && p[0].len() == 4
+        && p[1].len() == 2
+        && p[0].parse::<i64>().map(|y| (2000..=2100).contains(&y)).unwrap_or(false)
+        && p[1].parse::<u32>().map(|m| (1..=12).contains(&m)).unwrap_or(false)
+}

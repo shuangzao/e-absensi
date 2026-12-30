@@ -1,0 +1,64 @@
+package app.nezha.absensi.mobile.data.model
+
+data class User(
+    val id: Long = 0, val name: String = "", val email: String = "",
+    val username: String = "", val role: String? = null,
+    val position: String? = null, val officeName: String? = null,
+    val shiftName: String? = null
+)
+data class Office(
+    val id: Long = 0, val name: String = "", val address: String? = null,
+    val lat: Double? = null, val lng: Double? = null, val radius: Double? = null
+)
+data class Shift(
+    val id: Long = 0, val name: String = "",
+    val startTime: String? = null, val endTime: String? = null
+)
+data class TodayAttendance(
+    val date: String? = null, val checkIn: String? = null,
+    val checkOut: String? = null, val status: String? = null,
+    val lateMinutes: Long? = null, val workMinutes: Long? = null
+)
+data class Summary(
+    val present: Long = 0, val late: Long = 0, val absent: Long = 0,
+    val leave: Long = 0, val overtimeHours: Double = 0.0
+)
+data class Dashboard(
+    val user: User? = null, val today: TodayAttendance? = null,
+    val shift: Shift? = null, val office: Office? = null,
+    val summary: Summary = Summary(), val unreadNotifications: Long = 0
+)
+data class AttendanceRecord(
+    val id: Long = 0, val date: String? = null, val checkIn: String? = null,
+    val checkOut: String? = null, val status: String? = null,
+    val lateMinutes: Long? = null, val workMinutes: Long? = null,
+    val note: String? = null, val officeName: String? = null
+)
+data class LeaveRequest(
+    val id: Long = 0, val type: String? = null, val startDate: String? = null,
+    val endDate: String? = null, val reason: String? = null,
+    val status: String? = null, val createdAt: String? = null
+)
+data class OvertimeRequest(
+    val id: Long = 0, val date: String? = null, val startTime: String? = null,
+    val endTime: String? = null, val hours: Double? = null,
+    val reason: String? = null, val status: String? = null,
+    val createdAt: String? = null
+)
+data class Payroll(
+    val period: String? = null, val basicSalary: Double? = null,
+    val allowance: Double? = null, val overtimePay: Double? = null,
+    val deduction: Double? = null, val total: Double? = null,
+    val status: String? = null, val payDate: String? = null,
+    val components: List<Pair<String, Double>> = emptyList()
+)
+data class MonthlyReport(
+    val month: String? = null, val present: Long = 0, val late: Long = 0,
+    val absent: Long = 0, val leave: Long = 0, val overtimeHours: Double = 0.0,
+    val totalWorkHours: Double? = null,
+    val rows: List<Pair<String, String>> = emptyList()
+)
+data class AppNotification(
+    val id: Long = 0, val title: String = "", val body: String = "",
+    val createdAt: String? = null, val read: Boolean = false
+)

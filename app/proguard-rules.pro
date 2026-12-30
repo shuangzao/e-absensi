@@ -1,0 +1,1 @@
+-keep class app.nezha.absensi.mobile.data.model.** { *; }

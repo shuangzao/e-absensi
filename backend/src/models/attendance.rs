@@ -1,0 +1,35 @@
+use laravel::model::{BelongsTo, model};
+use laravel::time::Timestamp;
+use crate::models::{Office, User};
+#[model]
+pub struct Attendance {
+    pub id: i64,
+    pub user_id: i64,
+    pub office_id: i64,
+    pub shift_id: Option<i64>,
+    pub date: String,
+    pub check_in_at: Option<Timestamp>,
+    pub check_out_at: Option<Timestamp>,
+    pub check_in_lat: Option<f64>,
+    pub check_in_lng: Option<f64>,
+    pub check_in_distance_m: Option<f64>,
+    pub check_out_lat: Option<f64>,
+    pub check_out_lng: Option<f64>,
+    pub check_out_distance_m: Option<f64>,
+    #[default]
+    pub status: String,
+    #[default]
+    pub late_minutes: i64,
+    #[default]
+    pub work_minutes: i64,
+    pub selfie_in_path: Option<String>,
+    pub selfie_in_hash: Option<String>,
+    pub selfie_out_path: Option<String>,
+    pub selfie_out_hash: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+    #[belongs_to]
+    pub office: BelongsTo<Office>,
+}

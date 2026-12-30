@@ -1,0 +1,53 @@
+plugins { alias(libs.plugins.android.application); alias(libs.plugins.kotlin.android); alias(libs.plugins.ksp); alias(libs.plugins.hilt) }
+android {
+    namespace = "app.nezha.absensi.mobile"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "app.nezha.absensi.mobile"
+        minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0"
+        // APK universal: satu file untuk HP 32-bit (armeabi-v7a) dan 64-bit.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        buildConfigField("String", "API_BASE", "\"http://109.123.235.168:30043/absensi/\"")
+        buildConfigField("String", "UPDATE_URL",
+            "\"https://raw.githubusercontent.com/shuangzao/e-absensi/main/update/version.json\"")
+        // Web client ID dari Google Cloud Console; diisi lewat secret CI
+        // GOOGLE_WEB_CLIENT_ID. Kosong = tombol Google menampilkan pesan jujur.
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID",
+            "\"${System.getenv("GOOGLE_WEB_CLIENT_ID") ?: project.findProperty("GOOGLE_WEB_CLIENT_ID") ?: ""}\"")
+    }
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS") ?: "e-absensi"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes { release {
+        // Keystore permanen dari secret CI; fallback debug hanya untuk build lokal.
+        signingConfig = if (!System.getenv("KEYSTORE_PATH").isNullOrBlank())
+            signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        isMinifyEnabled = true; isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { viewBinding = true; buildConfig = true }
+    splits { abi { isEnable = false } }
+    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+dependencies {
+    implementation(libs.androidx.core.ktx); implementation(libs.androidx.appcompat); implementation(libs.material)
+    implementation(libs.androidx.fragment.ktx); implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx); implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.hilt.android); ksp(libs.hilt.compiler)
+    implementation(libs.datastore.preferences)
+    implementation(libs.retrofit); implementation(libs.retrofit.gson); implementation(libs.okhttp)
+    implementation(libs.sentry.android.core); implementation(libs.gson); implementation(libs.androidx.transition)
+    implementation(libs.androidx.credentials); implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid); implementation(libs.androidx.splashscreen)
+    implementation(libs.androidx.recyclerview); implementation(libs.androidx.swiperefreshlayout)
+    testImplementation(libs.junit)
+}

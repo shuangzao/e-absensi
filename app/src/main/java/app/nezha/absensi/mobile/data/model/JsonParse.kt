@@ -1,0 +1,219 @@
+package app.nezha.absensi.mobile.data.model
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+
+/**
+ * Parser toleran: backend boleh memakai alias kunci yang wajar
+ * (check_in/checked_in_at, offices/data, dst) tanpa aplikasi pecah.
+ * Kontrak utama tetap endpoint + field sesuai spesifikasi.
+ */
+object JsonParse {
+    fun obj(el: JsonElement?): JsonObject? =
+        if (el != null && el.isJsonObject) el.asJsonObject else null
+
+    fun JsonObject?.str(vararg keys: String): String? {
+        if (this == null) return null
+        for (k in keys) {
+            val v = get(k) ?: continue
+            if (v.isJsonPrimitive && !v.asString.isNullOrBlank()) return v.asString
+            if (v.isJsonObject) v.asJsonObject.str("name")?.let { return it }
+        }
+        return null
+    }
+    fun JsonObject?.long(vararg keys: String): Long? {
+        if (this == null) return null
+        for (k in keys) {
+            val v = get(k) ?: continue
+            if (v.isJsonPrimitive) runCatching { return v.asLong }
+        }
+        return null
+    }
+    fun JsonObject?.double(vararg keys: String): Double? {
+        if (this == null) return null
+        for (k in keys) {
+            val v = get(k) ?: continue
+            if (v.isJsonPrimitive) runCatching { return v.asDouble }
+        }
+        return null
+    }
+    fun JsonObject?.bool(vararg keys: String): Boolean? {
+        if (this == null) return null
+        for (k in keys) {
+            val v = get(k) ?: continue
+            if (v.isJsonPrimitive) {
+                runCatching { return v.asBoolean }
+                if (v.asString == "1") return true
+                if (v.asString == "0") return false
+            }
+        }
+        return null
+    }
+    fun JsonObject?.child(vararg keys: String): JsonObject? {
+        if (this == null) return null
+        for (k in keys) obj(get(k))?.let { return it }
+        return null
+    }
+    /** Ambil array dari root (array langsung) atau kunci pembungkus. */
+    fun array(root: JsonElement?, vararg keys: String): List<JsonObject> {
+        if (root == null) return emptyList()
+        if (root.isJsonArray) return root.asJsonArray.objects()
+        val o = obj(root) ?: return emptyList()
+        for (k in keys) {
+            val v = o.get(k) ?: continue
+            if (v.isJsonArray) return v.asJsonArray.objects()
+            if (v.isJsonObject) {
+                // Pembungkus paginasi Laravel: data.data
+                val inner = v.asJsonObject.get("data")
+                if (inner != null && inner.isJsonArray) return inner.asJsonArray.objects()
+                return listOf(v.asJsonObject)
+            }
+        }
+        return emptyList()
+    }
+    private fun JsonArray.objects(): List<JsonObject> =
+        mapNotNull { obj(it) }
+
+    fun user(o: JsonObject?): User? {
+        if (o == null) return null
+        return User(
+            id = o.long("id") ?: 0,
+            name = o.str("name", "full_name") ?: "",
+            email = o.str("email") ?: "",
+            username = o.str("username") ?: "",
+            role = o.str("role"),
+            position = o.str("position", "jabatan", "job_title"),
+            officeName = o.child("office")?.str("name") ?: o.str("office_name", "office"),
+            shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift")
+        )
+    }
+    fun office(o: JsonObject?): Office? {
+        if (o == null) return null
+        return Office(
+            id = o.long("id") ?: 0,
+            name = o.str("name", "office_name") ?: "Kantor",
+            address = o.str("address", "alamat"),
+            lat = o.double("lat", "latitude"),
+            lng = o.double("lng", "lon", "longitude"),
+            radius = o.double("radius", "radius_meters", "geofence_radius")
+        )
+    }
+    fun shift(o: JsonObject?): Shift? {
+        if (o == null) return null
+        return Shift(
+            id = o.long("id") ?: 0,
+            name = o.str("name", "shift_name") ?: "Shift",
+            startTime = o.str("start_time", "check_in_time", "start", "jam_masuk"),
+            endTime = o.str("end_time", "check_out_time", "end", "jam_pulang")
+        )
+    }
+    fun today(o: JsonObject?): TodayAttendance? {
+        if (o == null) return null
+        return TodayAttendance(
+            date = o.str("date", "tanggal"),
+            checkIn = o.str("check_in", "checked_in_at", "check_in_at", "clock_in", "jam_masuk"),
+            checkOut = o.str("check_out", "checked_out_at", "check_out_at", "clock_out", "jam_pulang"),
+            status = o.str("status"),
+            lateMinutes = o.long("late_minutes", "late", "menit_telat"),
+            workMinutes = o.long("work_minutes", "duration_minutes", "total_minutes")
+        )
+    }
+    fun summary(o: JsonObject?): Summary {
+        if (o == null) return Summary()
+        return Summary(
+            present = o.long("present", "hadir", "present_days", "total_present") ?: 0,
+            late = o.long("late", "telat", "late_days", "total_late") ?: 0,
+            absent = o.long("absent", "alpha", "absent_days", "total_absent") ?: 0,
+            leave = o.long("leave", "izin", "leave_days", "total_leave") ?: 0,
+            overtimeHours = o.double("overtime_hours", "lembur_jam", "total_overtime_hours") ?: 0.0
+        )
+    }
+    fun dashboard(root: JsonElement?): Dashboard {
+        val o = obj(root) ?: return Dashboard()
+        val data = o.child("data") ?: o
+        val todayObj = data.child("today", "attendance_today", "today_attendance", "attendance")
+        return Dashboard(
+            user = user(data.child("user", "me", "employee")),
+            today = today(todayObj),
+            shift = shift(data.child("shift") ?: data.child("user")?.child("shift")),
+            office = office(data.child("office") ?: data.child("user")?.child("office")),
+            summary = summary(data.child("summary", "stats", "monthly_summary", "rekap")),
+            unreadNotifications = data.long(
+                "unread_notifications", "unread_count", "notifications_unread") ?: 0
+        )
+    }
+    fun attendance(o: JsonObject): AttendanceRecord = AttendanceRecord(
+        id = o.long("id") ?: 0,
+        date = o.str("date", "tanggal", "created_at"),
+        checkIn = o.str("check_in", "checked_in_at", "check_in_at", "clock_in", "jam_masuk"),
+        checkOut = o.str("check_out", "checked_out_at", "check_out_at", "clock_out", "jam_pulang"),
+        status = o.str("status"),
+        lateMinutes = o.long("late_minutes", "menit_telat"),
+        workMinutes = o.long("work_minutes", "duration_minutes"),
+        note = o.str("note", "catatan"),
+        officeName = o.child("office")?.str("name") ?: o.str("office_name")
+    )
+    fun leave(o: JsonObject): LeaveRequest = LeaveRequest(
+        id = o.long("id") ?: 0,
+        type = o.str("type", "leave_type", "jenis"),
+        startDate = o.str("start_date", "from_date", "tanggal_mulai", "date"),
+        endDate = o.str("end_date", "to_date", "tanggal_selesai"),
+        reason = o.str("reason", "alasan", "note"),
+        status = o.str("status"),
+        createdAt = o.str("created_at")
+    )
+    fun overtime(o: JsonObject): OvertimeRequest = OvertimeRequest(
+        id = o.long("id") ?: 0,
+        date = o.str("date", "tanggal"),
+        startTime = o.str("start_time", "jam_mulai", "from"),
+        endTime = o.str("end_time", "jam_selesai", "to"),
+        hours = o.double("hours", "total_hours", "duration_hours", "jam"),
+        reason = o.str("reason", "alasan", "note"),
+        status = o.str("status"),
+        createdAt = o.str("created_at")
+    )
+    fun payroll(o: JsonObject?): Payroll? {
+        if (o == null) return null
+        val components = array(o, "components", "details", "items").mapNotNull { c ->
+            val name = c.str("name", "label", "title") ?: return@mapNotNull null
+            val amount = c.double("amount", "value", "nominal") ?: return@mapNotNull null
+            name to amount
+        }
+        return Payroll(
+            period = o.str("period", "periode", "month", "bulan"),
+            basicSalary = o.double("basic_salary", "gaji_pokok", "base_salary"),
+            allowance = o.double("allowance", "tunjangan", "total_allowance"),
+            overtimePay = o.double("overtime_pay", "upah_lembur", "overtime"),
+            deduction = o.double("deduction", "potongan", "total_deduction"),
+            total = o.double("total", "take_home_pay", "net_salary", "gaji_bersih", "amount"),
+            status = o.str("status"),
+            payDate = o.str("pay_date", "paid_at", "tanggal_bayar"),
+            components = components
+        )
+    }
+    fun monthlyReport(root: JsonElement?): MonthlyReport {
+        val o = obj(root)
+        val data = o?.child("report", "data", "summary") ?: o
+        val s = summary(data)
+        val rows = array(root, "rows", "details", "breakdown").mapNotNull { r ->
+            val label = r.str("label", "name", "title") ?: return@mapNotNull null
+            val value = r.str("value", "total") ?: r.double("value", "total")?.toString()
+                ?: return@mapNotNull null
+            label to value
+        }
+        return MonthlyReport(
+            month = data?.str("month", "periode", "period", "bulan"),
+            present = s.present, late = s.late, absent = s.absent, leave = s.leave,
+            overtimeHours = s.overtimeHours,
+            totalWorkHours = data?.double("total_work_hours", "work_hours", "jam_kerja"),
+            rows = rows
+        )
+    }
+    fun notification(o: JsonObject): AppNotification = AppNotification(
+        id = o.long("id") ?: 0,
+        title = o.str("title", "judul") ?: "Notifikasi",
+        body = o.str("body", "message", "isi", "description") ?: "",
+        createdAt = o.str("created_at", "time"),
+        read = o.bool("read", "is_read") ?: (o.str("read_at") != null)
+    )
+}

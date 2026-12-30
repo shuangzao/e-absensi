@@ -1,0 +1,32 @@
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+use crate::models::{Attendance, LeaveRequest, Notification, Overtime, Token};
+#[model]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub username: String,
+    pub email: Option<String>,
+    pub password_hash: String,
+    pub google_sub: Option<String>,
+    #[default]
+    pub role: String,
+    #[default]
+    pub position: String,
+    pub office_id: Option<i64>,
+    pub shift_id: Option<i64>,
+    #[default]
+    pub base_salary: i64,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[has_many]
+    pub tokens: HasMany<Token>,
+    #[has_many]
+    pub attendances: HasMany<Attendance>,
+    #[has_many]
+    pub leave_requests: HasMany<LeaveRequest>,
+    #[has_many]
+    pub overtimes: HasMany<Overtime>,
+    #[has_many]
+    pub notifications: HasMany<Notification>,
+}

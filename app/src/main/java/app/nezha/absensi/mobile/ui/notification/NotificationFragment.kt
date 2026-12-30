@@ -1,0 +1,77 @@
+package app.nezha.absensi.mobile.ui.notification
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.databinding.FragmentNotificationBinding
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.UiState
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+
+@AndroidEntryPoint class NotificationFragment : Fragment() {
+    private var _binding: FragmentNotificationBinding? = null
+    private val binding get() = _binding!!
+    private val viewModel: NotificationViewModel by viewModels()
+    private val adapter = NotificationAdapter()
+    private var shimmer: android.animation.ObjectAnimator? = null
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
+        _binding = FragmentNotificationBinding.inflate(inflater, container, false); return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        Anim.enter(binding.root)
+        binding.list.layoutManager = LinearLayoutManager(requireContext())
+        binding.list.adapter = adapter
+        binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        binding.back.setOnClickListener {
+            Anim.press(it); parentFragmentManager.popBackStack() }
+        binding.markRead.setOnClickListener {
+            Anim.press(it)
+            viewModel.markAllRead {
+                if (_binding != null)
+                    AppToast.show(binding.root, "Semua notifikasi ditandai dibaca")
+            }
+        }
+        shimmer = Anim.shimmer(binding.skeleton.root)
+        binding.empty.emptyTitle.text = "Belum ada notifikasi"
+        binding.empty.emptySub.text = "Info absensi, pengajuan, dan gaji akan tampil di sini."
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state.collect { ui ->
+                    if (_binding == null) return@collect
+                    binding.swipe.isRefreshing = false
+                    when (ui) {
+                        is UiState.Loading -> {
+                            binding.skeleton.root.isVisible = true
+                            binding.empty.root.isVisible = false
+                        }
+                        is UiState.Success -> {
+                            binding.skeleton.root.isVisible = false
+                            adapter.submit(ui.data)
+                            binding.empty.root.isVisible = ui.data.isEmpty()
+                        }
+                        is UiState.Error -> {
+                            binding.skeleton.root.isVisible = false
+                            binding.empty.root.isVisible = true
+                            binding.empty.emptyTitle.text = "Gagal memuat notifikasi"
+                            binding.empty.emptySub.text = ui.message
+                        }
+                    }
+                }
+            }
+        }
+    }
+    override fun onDestroyView() {
+        shimmer?.cancel(); super.onDestroyView(); _binding = null
+    }
+}

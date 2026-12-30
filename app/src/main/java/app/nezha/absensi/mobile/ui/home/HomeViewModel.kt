@@ -1,0 +1,75 @@
+package app.nezha.absensi.mobile.ui.home
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.nezha.absensi.mobile.core.location.Fix
+import app.nezha.absensi.mobile.data.Repository
+import app.nezha.absensi.mobile.data.model.Dashboard
+import app.nezha.absensi.mobile.data.model.Office
+import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.userMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+@HiltViewModel class HomeViewModel @Inject constructor(
+    private val repo: Repository) : ViewModel() {
+    private val _state = MutableStateFlow<UiState<Dashboard>>(UiState.Loading)
+    val state: StateFlow<UiState<Dashboard>> = _state
+    private val _message = MutableStateFlow<Pair<String, Boolean>?>(null)
+    val message: StateFlow<Pair<String, Boolean>?> = _message
+    private val _submitting = MutableStateFlow(false)
+    val submitting: StateFlow<Boolean> = _submitting
+    @Volatile var office: Office? = null
+        private set
+
+    init {
+        // Cache dulu: beranda tampil seketika, lalu disegarkan server.
+        repo.cachedDashboard()?.let { _state.value = UiState.Success(it); office = it.office }
+        refresh()
+    }
+    fun refresh() {
+        viewModelScope.launch {
+            runCatching { repo.dashboard() }
+                .onSuccess { dash ->
+                    office = dash.office ?: office
+                    _state.value = UiState.Success(dash)
+                    if (office?.lat == null) loadOfficeFallback()
+                }
+                .onFailure { e ->
+                    if (_state.value !is UiState.Success)
+                        _state.value = UiState.Error(e.userMessage())
+                    else _message.value = e.userMessage() to false
+                }
+        }
+    }
+    private fun loadOfficeFallback() {
+        viewModelScope.launch {
+            val cached = repo.cachedOffices().firstOrNull()
+            if (cached != null) office = cached
+            runCatching { repo.offices() }.onSuccess { list ->
+                list.firstOrNull()?.let { office = it }
+            }
+        }
+    }
+    fun submitAttendance(checkIn: Boolean, fix: Fix, selfie: String?, note: String?,
+                         onDone: () -> Unit) {
+        if (_submitting.value) return
+        _submitting.value = true
+        viewModelScope.launch {
+            runCatching {
+                if (checkIn) repo.checkIn(fix, selfie, note)
+                else repo.checkOut(fix, selfie, note)
+            }.onSuccess {
+                _message.value =
+                    (if (checkIn) "Absen masuk tercatat" else "Absen pulang tercatat") to true
+                onDone(); refresh()
+            }.onFailure { e ->
+                _message.value = e.userMessage() to false
+            }
+            _submitting.value = false
+        }
+    }
+    fun clearMessage() { _message.value = null }
+}

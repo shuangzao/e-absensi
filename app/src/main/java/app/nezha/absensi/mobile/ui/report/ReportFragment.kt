@@ -1,0 +1,148 @@
+package app.nezha.absensi.mobile.ui.report
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.databinding.FragmentReportBinding
+import app.nezha.absensi.mobile.databinding.ItemRowBinding
+import app.nezha.absensi.mobile.ui.common.Segment
+import app.nezha.absensi.mobile.ui.common.UiState
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+
+@AndroidEntryPoint class ReportFragment : Fragment() {
+    private var _binding: FragmentReportBinding? = null
+    private val binding get() = _binding!!
+    private val viewModel: ReportViewModel by viewModels()
+    var initialPayroll = false
+    private var payrollMode = false
+    private var shimmer: android.animation.ObjectAnimator? = null
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
+        _binding = FragmentReportBinding.inflate(inflater, container, false); return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        Anim.enter(binding.root)
+        binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        binding.segmentLeft.setOnClickListener { showSegment(false) }
+        binding.segmentRight.setOnClickListener { showSegment(true) }
+        shimmer = Anim.shimmer(binding.skeleton.root)
+        payrollMode = initialPayroll
+        renderSegment()
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { viewModel.report.collect { render() } }
+                launch { viewModel.payroll.collect { render() } }
+            }
+        }
+    }
+    fun showSegment(payroll: Boolean) {
+        payrollMode = payroll
+        if (_binding != null) { renderSegment(); render() }
+    }
+    private fun renderSegment() =
+        Segment.select(binding.segmentLeft, binding.segmentRight, !payrollMode)
+    private fun render() {
+        if (_binding == null) return
+        binding.swipe.isRefreshing = false
+        if (payrollMode) renderPayroll() else renderReport()
+    }
+    private fun renderReport() {
+        when (val ui = viewModel.report.value) {
+            is UiState.Loading -> showSkeleton()
+            is UiState.Error -> showEmpty("Gagal memuat laporan", ui.message)
+            is UiState.Success -> {
+                val r = ui.data
+                showContent()
+                binding.heroLabel.text = "REKAP ${(r.month ?: "BULAN INI").uppercase()}"
+                binding.heroValue.text = "${r.present} hari hadir"
+                binding.heroSub.text =
+                    "Telat ${r.late} · Alpha ${r.absent} · Izin ${r.leave}"
+                val rows = mutableListOf(
+                    "Hadir" to "${r.present} hari",
+                    "Telat" to "${r.late} hari",
+                    "Alpha" to "${r.absent} hari",
+                    "Izin / cuti" to "${r.leave} hari",
+                    "Lembur" to "${Format.number(r.overtimeHours)} jam"
+                )
+                r.totalWorkHours?.let { rows.add("Total jam kerja" to "${Format.number(it)} jam") }
+                rows.addAll(r.rows)
+                fillRows(rows)
+            }
+        }
+    }
+    private fun renderPayroll() {
+        when (val ui = viewModel.payroll.value) {
+            is UiState.Loading -> showSkeleton()
+            is UiState.Error -> showEmpty("Gagal memuat payroll", ui.message)
+            is UiState.Success -> {
+                val p = ui.data
+                if (p == null) {
+                    showEmpty("Belum ada data payroll",
+                        "Slip gaji akan tampil di sini setelah diterbitkan.")
+                    return
+                }
+                showContent()
+                binding.heroLabel.text =
+                    "GAJI BERSIH ${(p.period ?: "").uppercase()}".trim()
+                binding.heroValue.text = Format.rupiah(p.total)
+                binding.heroSub.text = listOf(
+                    Format.statusLabel(p.status),
+                    p.payDate?.let { "dibayar ${Format.dateShort(it)}" }
+                ).filter { !it.isNullOrBlank() && it != "–" }.joinToString(" · ")
+                val rows = mutableListOf<Pair<String, String>>()
+                p.basicSalary?.let { rows.add("Gaji pokok" to Format.rupiah(it)) }
+                p.allowance?.let { rows.add("Tunjangan" to Format.rupiah(it)) }
+                p.overtimePay?.let { rows.add("Upah lembur" to Format.rupiah(it)) }
+                p.deduction?.let { rows.add("Potongan" to "- " + Format.rupiah(it)) }
+                p.components.forEach { (name, amount) ->
+                    rows.add(name to Format.rupiah(amount)) }
+                rows.add("Total diterima" to Format.rupiah(p.total))
+                fillRows(rows)
+            }
+        }
+    }
+    private fun fillRows(rows: List<Pair<String, String>>) {
+        binding.rows.removeAllViews()
+        rows.forEachIndexed { index, (label, value) ->
+            val row = ItemRowBinding.inflate(layoutInflater, binding.rows, false)
+            row.label.text = label
+            row.value.text = value
+            row.divider.isVisible = index < rows.lastIndex
+            binding.rows.addView(row.root)
+            Anim.enter(row.root, (index.coerceAtMost(8) * 40).toLong())
+        }
+    }
+    private fun showSkeleton() {
+        binding.skeleton.root.isVisible = true
+        binding.content.isVisible = false
+        binding.empty.root.isVisible = false
+    }
+    private fun showContent() {
+        binding.skeleton.root.isVisible = false
+        binding.empty.root.isVisible = false
+        if (!binding.content.isVisible) {
+            binding.content.isVisible = true
+            Anim.enter(binding.content)
+        }
+    }
+    private fun showEmpty(title: String, sub: String) {
+        binding.skeleton.root.isVisible = false
+        binding.content.isVisible = false
+        binding.empty.root.isVisible = true
+        binding.empty.emptyTitle.text = title
+        binding.empty.emptySub.text = sub
+    }
+    override fun onDestroyView() {
+        shimmer?.cancel(); super.onDestroyView(); _binding = null
+    }
+}
