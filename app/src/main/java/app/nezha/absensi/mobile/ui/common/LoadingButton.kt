@@ -1,10 +1,13 @@
 package app.nezha.absensi.mobile.ui.common
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
+import android.view.animation.LinearInterpolator
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import app.nezha.absensi.mobile.R
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.progressindicator.CircularProgressDrawable
 
 /**
  * Loading state tombol aksi: spinner berputar + teks "Mengirimâ€¦" dan
@@ -18,15 +21,20 @@ fun MaterialButton.setLoading(loading: Boolean, loadingText: String = "Mengirimâ
         if (getTag(R.id.loading_original_text) == null) {
             setTag(R.id.loading_original_text, text?.toString().orEmpty())
         }
-        val spinner = CircularProgressDrawable(context).apply {
-            strokeWidth = 3f * resources.displayMetrics.density
-            centerRadius = 9f * resources.displayMetrics.density
-            // Spinner mengikuti warna teks tombol (putih di tombol hitam,
-            // hitam di tombol outline) supaya selalu terlihat.
-            setColorSchemeColors(currentTextColor)
-            start()
-        }
+        // Spinner arc berputar; tint mengikuti warna teks tombol
+        // (putih di tombol hitam, hitam di tombol outline).
+        val spinner = ContextCompat.getDrawable(context, R.drawable.ic_loading_spinner)
         icon = spinner
+        (getTag(R.id.loading_animator) as? ObjectAnimator)?.cancel()
+        if (spinner != null) {
+            val animator = ObjectAnimator.ofInt(spinner, "level", 0, 10000).apply {
+                duration = 800
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                start()
+            }
+            setTag(R.id.loading_animator, animator)
+        }
         iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
         iconSize = (20 * resources.displayMetrics.density).toInt()
         iconPadding = (10 * resources.displayMetrics.density).toInt()
@@ -34,7 +42,8 @@ fun MaterialButton.setLoading(loading: Boolean, loadingText: String = "Mengirimâ
         text = loadingText
         isEnabled = false
     } else {
-        (icon as? CircularProgressDrawable)?.stop()
+        (getTag(R.id.loading_animator) as? ObjectAnimator)?.cancel()
+        setTag(R.id.loading_animator, null)
         icon = null
         (getTag(R.id.loading_original_text) as? String)?.let { text = it }
         setTag(R.id.loading_original_text, null)
