@@ -120,4 +120,4 @@ audience ID token, secret CI Android nilai sama) dan OAuth client
 **Android** di Google Cloud Console:
 
 - Package: `app.nezha.absensi.mobile`
-- SHA-1 rilis: `84:48:0C:AA:07:56:B3:4B:9A:43:F5:2D:D6:E1:37:00:14:D6:BC:59`
+- SHA-1 rilis: `AF:4A:B8:48:71:15:B3:54:18:A5:42:0F:CF:58:36:DA:B2:C2:81:23`

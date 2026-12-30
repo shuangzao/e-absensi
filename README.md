@@ -33,7 +33,7 @@ payroll, dan notifikasi.
 
 ## API
 
-Base: `http://109.123.235.168:30044/`
+Base: `http://109.123.235.168:8082/`
 
 `POST api/auth/register|login|google`, `GET api/me`, `GET api/dashboard`,
 `GET api/offices`, `GET api/shifts`,
@@ -45,7 +45,7 @@ Base: `http://109.123.235.168:30044/`
 ## Rilis
 
 Push ke `main` menjalankan `.github/workflows/android.yml`:
-build + lint + release `e-absensi-v0.1.0.apk` (tag `v0.1.0`).
+build + lint + release `e-absensi-v0.1.2.apk` (tag `v0.1.2`).
 Keystore permanen dari secret CI (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
 `KEY_ALIAS`, `KEY_PASSWORD`); naikkan `versionCode`/`versionName` di
 `app/build.gradle.kts` + `update/version.json` + nama APK di workflow
