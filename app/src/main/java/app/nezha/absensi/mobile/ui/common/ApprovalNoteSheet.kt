@@ -4,6 +4,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import app.nezha.absensi.mobile.core.animation.Anim
+import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.databinding.BottomSheetApprovalNoteBinding
 
 /** Sheet konfirmasi persetujuan/penolakan dengan catatan opsional. */
@@ -32,9 +33,18 @@ class ApprovalNoteSheet : AppSheet() {
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }
     }
     fun setSubmitting(submitting: Boolean) {
+        isCancelable = !submitting
         _binding?.confirm?.setLoading(submitting, "Memproses…")
         _binding?.cancel?.isEnabled = !submitting
         _binding?.note?.isEnabled = !submitting
+        if (!submitting) _binding?.confirm?.text = confirmLabel
+    }
+    fun showError(message: String) {
+        setSubmitting(false)
+        _binding?.errorLine?.apply {
+            text = "Gagal terkirim: $message Coba lagi ya."
+            isVisible = true
+        }
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

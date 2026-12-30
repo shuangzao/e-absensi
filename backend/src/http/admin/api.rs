@@ -49,8 +49,9 @@ pub async fn api_attendance(request: Request) -> Response {
 pub async fn api_approvals(request: Request) -> Response {
     let _admin = admin_api!(&request);
     let c = db::conn();
-    let (leaves, overtimes, shift_swaps, face_changes) = approvals_data(&c);
+    let (attendances, leaves, overtimes, shift_swaps, face_changes) = approvals_data(&c);
     resp(200, json!({
+        "attendances": attendances,
         "leaves": leaves, "overtimes": overtimes,
         "shift_swaps": shift_swaps, "face_changes": face_changes,
     }))
@@ -68,6 +69,9 @@ fn api_review(request: &Request, table: &str, approve: bool) -> Response {
         Ok(v) => resp(200, json!({
             "message": format!("Pengajuan {}.", v["status"].as_str().unwrap_or_default()),
             "id": id, "status": v["status"],
+            "attendance": if table == "attendances" {
+                crate::http::handlers::attendance_json(&c, id)
+            } else { Value::Null },
             "leave": if table == "leave_requests" { leave_json(&c, id) } else { Value::Null },
             "overtime": if table == "overtimes" { overtime_json(&c, id) } else { Value::Null },
             "item": approvals_app::item_json(&c, kind_of_table(table), id),
@@ -176,4 +180,11 @@ pub async fn api_approve_face_change(request: Request) -> Response {
 }
 pub async fn api_reject_face_change(request: Request) -> Response {
     api_review(&request, "face_change_requests", false)
+}
+
+pub async fn api_approve_attendance(request: Request) -> Response {
+    api_review(&request, "attendances", true)
+}
+pub async fn api_reject_attendance(request: Request) -> Response {
+    api_review(&request, "attendances", false)
 }

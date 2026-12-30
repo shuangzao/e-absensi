@@ -16,6 +16,9 @@ pub struct Overtime {
     pub status: String,
     #[default]
     pub amount: i64,
+    pub attachment_name: Option<String>,
+    pub attachment_path: Option<String>,
+    pub attachment_mime: Option<String>,
     #[default]
     pub source: String,
     pub attendance_id: Option<i64>,

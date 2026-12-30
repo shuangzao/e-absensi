@@ -12,6 +12,9 @@ pub struct LeaveRequest {
     pub reason: String,
     #[default]
     pub status: String,
+    pub attachment_name: Option<String>,
+    pub attachment_path: Option<String>,
+    pub attachment_mime: Option<String>,
     pub reviewed_by: Option<i64>,
     pub reviewed_at: Option<Timestamp>,
     pub review_note: Option<String>,

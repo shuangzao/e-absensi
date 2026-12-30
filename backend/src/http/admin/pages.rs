@@ -119,8 +119,9 @@ pub async fn approvals_page(request: Request) -> Response {
         return r;
     }
     let c = db::conn();
-    let (leaves, overtimes, shift_swaps, face_changes) = approvals_data(&c);
+    let (attendances, leaves, overtimes, shift_swaps, face_changes) = approvals_data(&c);
     inertia::render("Admin/Approvals", props! {
+        attendances => attendances,
         leaves => leaves,
         overtimes => overtimes,
         shift_swaps => shift_swaps,

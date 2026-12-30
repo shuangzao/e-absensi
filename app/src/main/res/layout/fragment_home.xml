@@ -6,8 +6,12 @@
             android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingBottom="28dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp"
                 android:orientation="horizontal" android:gravity="center_vertical">
-                <TextView android:id="@+id/avatar" android:layout_width="46dp" android:layout_height="46dp" android:background="@drawable/bg_avatar"
-                    android:gravity="center" android:text="E" android:textColor="@color/on_accent" android:textSize="18sp" android:textStyle="bold"/>
+                <FrameLayout android:layout_width="46dp" android:layout_height="46dp">
+                    <TextView android:id="@+id/avatar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_avatar"
+                        android:gravity="center" android:text="E" android:textColor="@color/on_accent" android:textSize="18sp" android:textStyle="bold"/>
+                    <ImageView android:id="@+id/avatarImage" android:layout_width="match_parent" android:layout_height="match_parent"
+                        android:scaleType="centerCrop" android:contentDescription="Foto profil" android:visibility="gone"/>
+                </FrameLayout>
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                     android:layout_marginStart="12dp" android:orientation="vertical">
                     <TextView android:id="@+id/greeting" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -118,8 +122,9 @@
                 </LinearLayout>
 
                 <!-- Geofence -->
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
-                    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/bg_card" android:padding="16dp">
+                <LinearLayout android:id="@+id/officeCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/bg_card" android:padding="16dp"
+                    android:contentDescription="Lihat peta semua kantor">
                     <ImageView android:layout_width="42dp" android:layout_height="42dp" android:background="@drawable/bg_circle" android:padding="10dp"
                         android:src="@drawable/ic_map_pin" android:contentDescription="@null"/>
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
@@ -128,6 +133,8 @@
                         <TextView android:id="@+id/geofenceLine" android:layout_width="match_parent" android:layout_height="wrap_content"
                             android:text="Memeriksa lokasi…" android:textColor="@color/muted" android:textSize="13sp"/>
                     </LinearLayout>
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="Peta" android:textColor="@color/text" android:textSize="13sp" android:textStyle="bold"/>
                     <ImageView android:id="@+id/refreshLocation" android:layout_width="38dp" android:layout_height="38dp" android:padding="9dp"
                         android:src="@drawable/ic_locate" android:contentDescription="Perbarui lokasi"/>
                 </LinearLayout>
@@ -145,6 +152,23 @@
                     android:gravity="center" android:text="GPS + selfie kamera depan untuk verifikasi" android:textColor="@color/faint" android:textSize="12sp"/>
 
 
+                <!-- Validasi absen luar jam: badge + teks belum final -->
+                <LinearLayout android:id="@+id/approvalBox" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="14dp"
+                    android:orientation="vertical" android:background="@drawable/bg_card"
+                    android:padding="16dp" android:visibility="gone">
+                    <TextView android:id="@+id/approvalBadge" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:background="@drawable/bg_chip"
+                        android:paddingStart="12dp" android:paddingEnd="12dp"
+                        android:paddingTop="6dp" android:paddingBottom="6dp"
+                        android:textColor="@color/text" android:textSize="13sp"
+                        android:textStyle="bold"/>
+                    <TextView android:id="@+id/approvalExplain" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                        android:textColor="@color/text" android:textSize="14sp"
+                        android:lineSpacingMultiplier="1.25"/>
+                </LinearLayout>
+
                 <!-- Jam istirahat -->
                 <LinearLayout android:id="@+id/breakCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
                     android:orientation="vertical" android:background="@drawable/bg_card" android:padding="16dp">
@@ -159,8 +183,9 @@
                         <TextView android:id="@+id/breakTimer" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:text="––:––" android:textColor="@color/text" android:textSize="20sp" android:textStyle="bold"/>
                     </LinearLayout>
-                    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button.Outline" android:id="@+id/breakButton" android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="14dp" android:text="Mulai Istirahat"
-                        android:textSize="15sp" android:textStyle="bold" android:textAllCaps="false" android:enabled="false"/>
+                    <app.nezha.absensi.mobile.ui.common.SlideActionView android:id="@+id/breakSlide"
+                        android:layout_width="match_parent" android:layout_height="56dp"
+                        android:layout_marginTop="14dp" android:enabled="false"/>
                 </LinearLayout>
 
                 <!-- Menu cepat -->

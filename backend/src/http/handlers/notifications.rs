@@ -15,7 +15,10 @@ pub async fn notifications(request: Request) -> Response {
     let c = db::conn();
     let mut items: Vec<Value> = Vec::new();
     if let Ok(mut stmt) = c.prepare(
-        "SELECT id,title,body,type,is_read,created_at FROM notifications
+        "SELECT id,title,body,
+                CASE WHEN type IN ('attendance','leave','overtime','shift_swap','face','approval','system')
+                     THEN type ELSE 'system' END,
+                is_read,created_at FROM notifications
          WHERE user_id=?1 ORDER BY id DESC LIMIT 100") {
         if let Ok(rows) = stmt.query_map(params![user_id], |r| {
             Ok(json!({
@@ -51,13 +54,15 @@ pub async fn read_notifications(request: Request) -> Response {
             "UPDATE notifications SET is_read=1,updated_at=datetime('now') WHERE user_id=?1 AND is_read=0",
             params![user_id]).unwrap_or(0)
     } else {
-        let mut n = 0;
-        for id in &ids {
-            n += c.execute(
-                "UPDATE notifications SET is_read=1,updated_at=datetime('now') WHERE user_id=?1 AND id=?2 AND is_read=0",
-                params![user_id, id]).unwrap_or(0);
-        }
-        n
+        // Satu UPDATE untuk semua id (bukan satu query per id).
+        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "UPDATE notifications SET is_read=1,updated_at=datetime('now')
+             WHERE user_id=? AND is_read=0 AND id IN ({placeholders})"
+        );
+        let mut values: Vec<&dyn rusqlite::ToSql> = vec![&user_id];
+        values.extend(ids.iter().map(|id| id as &dyn rusqlite::ToSql));
+        c.execute(&sql, values.as_slice()).unwrap_or(0)
     };
     resp(200, json!({"message":"Notifikasi ditandai terbaca.","updated":updated}))
 }

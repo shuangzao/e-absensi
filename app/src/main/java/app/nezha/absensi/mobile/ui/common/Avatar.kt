@@ -1,0 +1,46 @@
+package app.nezha.absensi.mobile.ui.common
+import android.view.View
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.core.view.isVisible
+import app.nezha.absensi.mobile.BuildConfig
+import app.nezha.absensi.mobile.core.util.Format
+import coil.load
+import coil.transform.CircleCropTransformation
+
+/** URL relatif dari server (/storage/...) ditempel ke host API. */
+fun resolveServerUrl(url: String?): String? {
+    val u = url?.trim().orEmpty()
+    if (u.isBlank()) return null
+    if (u.startsWith("http://") || u.startsWith("https://") ||
+        u.startsWith("data:")) return u
+    val base = BuildConfig.API_BASE.trimEnd('/')
+    return if (u.startsWith("/")) base + u else "$base/$u"
+}
+
+/**
+ * Avatar: foto avatar_url (Coil, lingkaran) menimpa inisial; bila URL
+ * kosong/gagal muat, inisial tetap tampil (tidak pernah kosong).
+ */
+fun bindAvatar(image: ImageView, initial: TextView, name: String?, avatarUrl: String?) {
+    initial.text = Format.initial(name)
+    initial.isVisible = true
+    val url = resolveServerUrl(avatarUrl)
+    if (url == null) {
+        image.isVisible = false
+        image.setImageDrawable(null)
+        return
+    }
+    image.isVisible = true
+    image.load(url) {
+        crossfade(true)
+        transformations(CircleCropTransformation())
+        listener(
+            onSuccess = { _, _ -> initial.isVisible = false },
+            onError = { _, _ ->
+                image.isVisible = false
+                initial.isVisible = true
+            }
+        )
+    }
+}

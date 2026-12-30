@@ -77,6 +77,39 @@ import javax.inject.Singleton
     }
     suspend fun logout() { session.clear(); cache.clear(); offlineQueue.clear() }
 
+    /** PATCH api/me {name,phone,address}; balikan user terbaru (atau me()). */
+    suspend fun updateProfile(name: String, phone: String, address: String): User {
+        val root = api.updateMe(JsonObject().apply {
+            addProperty("name", name)
+            addProperty("phone", phone)
+            addProperty("address", address)
+        })
+        rejectIfFailed(root)
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        val user = JsonParse.user(
+            JsonParse.run { data?.child("user", "me", "employee") } ?: data)
+        return if (user != null && (user.id != 0L || user.name.isNotBlank())) {
+            // Cache me ikut segar supaya Profil/Home langsung berubah.
+            runCatching { me() }.getOrDefault(user)
+        } else me()
+    }
+    /** POST api/me/avatar {image_base64,mime}; balikan user dgn avatar_url. */
+    suspend fun uploadAvatar(imageBase64: String, mime: String): User {
+        val root = api.uploadAvatar(JsonObject().apply {
+            addProperty("image_base64", imageBase64)
+            addProperty("mime", mime)
+        })
+        rejectIfFailed(root)
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        val user = JsonParse.user(
+            JsonParse.run { data?.child("user", "me", "employee") } ?: data)
+        return if (user != null && !user.avatarUrl.isNullOrBlank()) {
+            runCatching { me() }.getOrDefault(user)
+        } else me()
+    }
+
     // ---- dashboard / master ----
     suspend fun dashboard(): Dashboard {
         val root = api.dashboard(); cache.save("dashboard", root)
@@ -287,11 +320,17 @@ import javax.inject.Singleton
     private fun parseLeaves(root: JsonElement) =
         JsonParse.array(root, "leaves", "leave", "leave_requests", "data")
             .map { JsonParse.leave(it) }
-    suspend fun createLeave(type: String, startDate: String, endDate: String, reason: String) {
-        api.createLeave(JsonObject().apply {
+    suspend fun createLeave(type: String, startDate: String, endDate: String,
+                            reason: String, attachment: Attachment? = null) {
+        rejectIfFailed(api.createLeave(JsonObject().apply {
             addProperty("type", type); addProperty("start_date", startDate)
             addProperty("end_date", endDate); addProperty("reason", reason)
-        })
+            attachment?.let {
+                addProperty("attachment_name", it.name)
+                addProperty("attachment_mime", it.mime)
+                addProperty("attachment_base64", it.base64)
+            }
+        }))
     }
     suspend fun overtimes(): List<OvertimeRequest> {
         val root = api.overtimes(); cache.save("overtime", root)
@@ -302,11 +341,17 @@ import javax.inject.Singleton
     private fun parseOvertimes(root: JsonElement) =
         JsonParse.array(root, "overtimes", "overtime", "overtime_requests", "data")
             .map { JsonParse.overtime(it) }
-    suspend fun createOvertime(date: String, start: String, end: String, reason: String) {
-        api.createOvertime(JsonObject().apply {
+    suspend fun createOvertime(date: String, start: String, end: String,
+                               reason: String, attachment: Attachment? = null) {
+        rejectIfFailed(api.createOvertime(JsonObject().apply {
             addProperty("date", date); addProperty("start_time", start)
             addProperty("end_time", end); addProperty("reason", reason)
-        })
+            attachment?.let {
+                addProperty("attachment_name", it.name)
+                addProperty("attachment_mime", it.mime)
+                addProperty("attachment_base64", it.base64)
+            }
+        }))
     }
 
     // ---- payroll / laporan / notifikasi ----

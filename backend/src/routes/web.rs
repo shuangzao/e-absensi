@@ -19,6 +19,8 @@ pub fn routes(route: &mut Router) {
     route.get("/admin/holidays", admin::holidays_page);
     route.get("/admin/settings", admin::settings_page);
 
+    route.post("/admin/approvals/attendance/{id}/approve", admin::approve_attendance);
+    route.post("/admin/approvals/attendance/{id}/reject", admin::reject_attendance);
     route.post("/admin/approvals/leave/{id}/approve", admin::approve_leave);
     route.post("/admin/approvals/leave/{id}/reject", admin::reject_leave);
     route.post("/admin/approvals/overtime/{id}/approve", admin::approve_overtime);

@@ -68,6 +68,8 @@ export function StatusBadge({ status }) {
         pending_target: ['warn', 'Menunggu rekan'],
         pending_approval: ['warn', 'Menunggu atasan/admin'],
         disetujui: ['ok', 'Disetujui'],
+        approved: ['ok', 'Disetujui'],
+        rejected: ['bad', 'Ditolak'],
         ditolak: ['bad', 'Ditolak'],
         sedang_istirahat: ['warn', 'Sedang istirahat'],
         selesai_istirahat: ['ok', 'Selesai istirahat'],

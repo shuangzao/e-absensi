@@ -11,6 +11,7 @@ import app.nezha.absensi.mobile.databinding.BottomSheetShiftSwapBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.AppToast
+import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.ui.common.PickerSheet
 import java.util.Calendar
 
@@ -71,8 +72,16 @@ class ShiftSwapFormSheet : AppSheet() {
         }
     }
     fun setSubmitting(submitting: Boolean) {
+        isCancelable = !submitting
         _binding?.submit?.setLoading(submitting)
-        _binding?.root?.isEnabled = !submitting
+        if (!submitting) _binding?.submit?.text = "Kirim Permintaan"
+    }
+    fun showError(message: String) {
+        setSubmitting(false)
+        _binding?.errorLine?.apply {
+            text = "Gagal terkirim: $message Periksa lalu ketuk Kirim lagi."
+            isVisible = true
+        }
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

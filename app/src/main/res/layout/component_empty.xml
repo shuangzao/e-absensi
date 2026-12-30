@@ -8,4 +8,8 @@
         android:gravity="center" android:text="Belum ada data" android:textColor="@color/text" android:textSize="16sp" android:textStyle="bold"/>
     <TextView android:id="@+id/emptySub" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
         android:gravity="center" android:textColor="@color/muted" android:textSize="14sp"/>
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/emptyRetry"
+        android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="16dp"
+        android:paddingStart="28dp" android:paddingEnd="28dp" android:text="Coba Lagi"
+        android:textStyle="bold" android:textAllCaps="false" android:visibility="gone"/>
 </LinearLayout>

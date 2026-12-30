@@ -16,6 +16,9 @@ import kotlinx.coroutines.launch
     val state: StateFlow<UiState<List<AppNotification>>> = _state
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+    fun clearMessage() { _message.value = null }
     init {
         repo.cachedNotifications().takeIf { it.isNotEmpty() }
             ?.let { _state.value = UiState.Success(it) }
@@ -27,6 +30,8 @@ import kotlinx.coroutines.launch
             .onFailure { e ->
                 if (_state.value !is UiState.Success)
                     _state.value = UiState.Error(e.userMessage())
+                else _message.value =
+                    "Gagal memperbarui notifikasi: ${e.userMessage()}"
             }
     } }
     fun markAllRead(onDone: () -> Unit) {

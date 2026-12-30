@@ -4,7 +4,9 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::application::recap;
-use crate::http::handlers::{admin_user, auth, month_param, resp, unauthorized, user_json};
+use crate::http::handlers::{
+    admin_user, auth, month_param, resp, unauthorized, user_json, users_json,
+};
 use crate::services::db;
 
 pub async fn recap_mine(request: Request) -> Response {
@@ -22,25 +24,10 @@ pub async fn recap_mine(request: Request) -> Response {
 /// Rekap admin: semua pengguna termasuk admin dan atasan (mereka juga
 /// absen), bukan hanya role karyawan.
 pub(crate) fn admin_recap_data(c: &rusqlite::Connection, month: &str) -> Value {
-    let ids: Vec<i64> = c
-        .prepare("SELECT id FROM users ORDER BY name ASC")
-        .and_then(|mut s| {
-            s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    let rows: Vec<Value> = ids
-        .iter()
-        .map(|id| {
-            let user = user_json(c, *id);
-            let mut row = recap::recap(c, *id, month);
-            row["name"] = user["name"].clone();
-            row["position"] = user["position"].clone();
-            row["role"] = user["role"].clone();
-            row["supervisor"] = user["supervisor"].clone();
-            row["supervisor_id"] = user["supervisor_id"].clone();
-            row
-        })
-        .collect();
+    // Semua pengguna termasuk admin dan atasan (mereka juga absen),
+    // diambil batch: satu query pengguna + query gabungan rekap.
+    let users = users_json(c, "name");
+    let rows = recap::recap_all(c, month, &users);
     json!({"month": month, "rows": rows})
 }
 

@@ -100,6 +100,15 @@ object Updater {
         file
     }
 
+    /** File update yang sudah selesai diunduh (bila ada & lebih baru). */
+    fun downloadedFile(context: Context): File? {
+        val prefs = context.getSharedPreferences("updater", Context.MODE_PRIVATE)
+        val code = prefs.getInt("pending_code", -1)
+        if (code <= BuildConfig.VERSION_CODE) return null
+        val path = prefs.getString("pending_file", null) ?: return null
+        return File(path).takeIf { it.exists() && it.length() > 0 }
+    }
+
     /** Buka installer sistem; minta izin pasang bila belum diberikan. */
     fun install(context: Context, file: File): Boolean {
         if (Build.VERSION.SDK_INT >= 26 &&

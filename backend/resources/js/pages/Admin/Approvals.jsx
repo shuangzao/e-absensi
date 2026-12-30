@@ -1,8 +1,9 @@
 import { router } from '@inertiajs/react';
 import AdminLayout, { StatusBadge, rupiah } from '../../layouts/AdminLayout.jsx';
 
-function Actions({ kind, item, pendingStatus = 'pending' }) {
-    if (item.status !== pendingStatus) return <StatusBadge status={item.status} />;
+function Actions({ kind, item, pendingStatus = 'pending', statusValue }) {
+    const status = statusValue ?? item.status;
+    if (status !== pendingStatus) return <StatusBadge status={status} />;
     return (
         <div className="row-actions">
             <button type="button" className="btn small"
@@ -55,10 +56,37 @@ function OvertimeDetail({ item }) {
     );
 }
 
-export default function Approvals({ leaves, overtimes, shift_swaps = [], face_changes = [] }) {
+export default function Approvals({ attendances = [], leaves, overtimes, shift_swaps = [], face_changes = [] }) {
     return (
         <AdminLayout title="Approval"
-            sub="Setujui atau tolak izin/cuti, lembur (termasuk luar jam kerja), tukar shift, dan ganti wajah. Atasan memutuskan bawahan langsungnya lewat aplikasi; ganti wajah hanya admin.">
+            sub="Setujui atau tolak absensi luar jam, izin/cuti, lembur (termasuk luar jam kerja), tukar shift, dan ganti wajah. Atasan memutuskan bawahan langsungnya lewat aplikasi; ganti wajah hanya admin.">
+            <div className="panel">
+                <h2>Absensi Luar Jam Kerja</h2>
+                {attendances.length === 0 ? <p className="empty">Belum ada absensi luar jam.</p> : (
+                    <table>
+                        <thead>
+                            <tr><th>Karyawan</th><th>Tanggal</th><th>Masuk / Pulang</th><th>Jenis</th><th>Alasan</th><th>Status / Aksi</th></tr>
+                        </thead>
+                        <tbody>
+                            {attendances.map((item) => (
+                                <tr key={item.id}>
+                                    <td><strong>{item.employee_name}</strong>
+                                        {item.employee_number ? <><br /><small>{item.employee_number}</small></> : null}
+                                    </td>
+                                    <td>{item.date}</td>
+                                    <td>{item.check_in_at ?? '-'}<br />{item.check_out_at ?? 'belum pulang'}</td>
+                                    <td>{item.outside_kind ?? '-'}
+                                        {item.outside_minutes ? <><br /><small>{item.outside_minutes} menit luar jam</small></> : null}
+                                    </td>
+                                    <td>{item.outside_reason ?? '-'}</td>
+                                    <td><Actions kind="attendance" item={item}
+                                        statusValue={item.approval_status} /></td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
+            </div>
             <div className="panel">
                 <h2>Izin / Sakit / Cuti</h2>
                 {leaves.length === 0 ? <p className="empty">Belum ada pengajuan.</p> : (
@@ -72,7 +100,9 @@ export default function Approvals({ leaves, overtimes, shift_swaps = [], face_ch
                                     <td><strong>{item.employee_name}</strong></td>
                                     <td style={{ textTransform: 'capitalize' }}>{item.type}</td>
                                     <td>{item.start_date} s.d. {item.end_date}</td>
-                                    <td>{item.reason}</td>
+                                    <td>{item.reason}
+                                        {item.attachment_url ? <><br /><a href={item.attachment_url} target="_blank" rel="noreferrer">{item.attachment_name ?? 'Lampiran'}</a></> : null}
+                                    </td>
                                     <td><Actions kind="leave" item={item} /></td>
                                 </tr>
                             ))}
@@ -94,7 +124,9 @@ export default function Approvals({ leaves, overtimes, shift_swaps = [], face_ch
                                     <td>{item.date}</td>
                                     <td>{item.start_time}-{item.end_time} ({item.hours} jam)</td>
                                     <td>{rupiah(item.amount)}</td>
-                                    <td><OvertimeDetail item={item} /></td>
+                                    <td><OvertimeDetail item={item} />
+                                        {item.attachment_url ? <><br /><a href={item.attachment_url} target="_blank" rel="noreferrer">{item.attachment_name ?? 'Lampiran'}</a></> : null}
+                                    </td>
                                     <td><Actions kind="overtime" item={item} /></td>
                                 </tr>
                             ))}

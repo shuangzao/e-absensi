@@ -15,6 +15,8 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.databinding.FragmentNotificationBinding
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
 import app.nezha.absensi.mobile.ui.common.setTextLoading
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -54,6 +56,14 @@ import kotlinx.coroutines.launch
                             binding.markRead.setTextLoading(busy)
                     }
                 }
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg, success = false)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
                 viewModel.state.collect { ui ->
                     if (_binding == null) return@collect
                     binding.swipe.isRefreshing = false
@@ -65,13 +75,17 @@ import kotlinx.coroutines.launch
                         is UiState.Success -> {
                             binding.skeleton.root.isVisible = false
                             adapter.submit(ui.data)
-                            binding.empty.root.isVisible = ui.data.isEmpty()
+                            if (ui.data.isEmpty()) binding.empty.showEmptyState(
+                                "Belum ada notifikasi",
+                                "Info absensi, pengajuan, dan gaji akan tampil di sini.")
+                            else binding.empty.hideEmptyState()
                         }
                         is UiState.Error -> {
                             binding.skeleton.root.isVisible = false
-                            binding.empty.root.isVisible = true
-                            binding.empty.emptyTitle.text = "Gagal memuat notifikasi"
-                            binding.empty.emptySub.text = ui.message
+                            adapter.submit(emptyList())
+                            binding.empty.showEmptyState(
+                                "Gagal memuat notifikasi", ui.message,
+                                isError = true) { viewModel.refresh() }
                         }
                     }
                 }

@@ -114,8 +114,16 @@ import kotlinx.coroutines.launch
         before?.let { dash ->
             val today = dash.today ?: TodayAttendance()
             _state.value = UiState.Success(dash.copy(today = if (start)
-                today.copy(breakStart = Format.isoNow(), breakEnd = null, onBreak = true)
-            else today.copy(breakEnd = Format.isoNow(), onBreak = false)))
+                today.copy(breakStart = Format.isoNow(), breakEnd = null,
+                    breakMinutes = null, onBreak = true)
+            else {
+                val end = Format.isoNow()
+                // Optimistic durasi langsung terisi (termasuk lewat
+                // tengah malam), bukan kosong menunggu refresh server.
+                today.copy(breakEnd = end, onBreak = false,
+                    breakMinutes = Format.minutesBetween(today.breakStart, end)
+                        ?: today.breakMinutes)
+            }))
         }
         viewModelScope.launch {
             runCatching {
@@ -142,17 +150,27 @@ import kotlinx.coroutines.launch
         val before = (_state.value as? UiState.Success)?.data
         before?.let { dash ->
             val today = dash.today ?: TodayAttendance()
+            val approval = if (!outsideReason.isNullOrBlank()) "pending"
+                else today.approvalStatus
             _state.value = UiState.Success(dash.copy(today = if (checkIn)
-                today.copy(checkIn = Format.isoNow())
-            else today.copy(checkOut = Format.isoNow())))
+                today.copy(checkIn = Format.isoNow(),
+                    approvalStatus = approval, outsideReason = outsideReason
+                        ?: today.outsideReason)
+            else today.copy(checkOut = Format.isoNow(),
+                approvalStatus = approval, outsideReason = outsideReason
+                    ?: today.outsideReason)))
         }
         viewModelScope.launch {
             runCatching {
                 if (checkIn) repo.checkIn(fix, selfie, note, faceTemplate, outsideReason)
                 else repo.checkOut(fix, selfie, note, faceTemplate, outsideReason)
             }.onSuccess {
-                _message.value =
-                    (if (checkIn) "Absen masuk tercatat" else "Absen pulang tercatat") to true
+                _message.value = (when {
+                    !outsideReason.isNullOrBlank() ->
+                        "Absen terkirim, MENUNGGU PERSETUJUAN ATASAN (belum final)"
+                    checkIn -> "Absen masuk tercatat"
+                    else -> "Absen pulang tercatat"
+                }) to outsideReason.isNullOrBlank()
                 onDone(); refresh()
             }.onFailure { e ->
                 // Antrean offline: status optimistic dipertahankan karena

@@ -18,10 +18,26 @@
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="8dp" android:text="Belum absen hari ini"
         android:textColor="@color/on_accent" android:textSize="17sp"
-        android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+        android:textStyle="bold" android:maxLines="3" android:ellipsize="end"/>
     <TextView android:id="@+id/widgetShift"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="3dp" android:text="Shift belum diketahui"
         android:textColor="#CCCCCC" android:textSize="13sp"
         android:maxLines="1" android:ellipsize="end"/>
+    <LinearLayout android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+        <TextView android:id="@+id/widgetAttendanceButton"
+            android:layout_width="0dp" android:layout_height="42dp"
+            android:layout_weight="1" android:gravity="center"
+            android:background="@drawable/bg_chip" android:text="Absen Masuk"
+            android:textColor="@color/text" android:textSize="14sp"
+            android:textStyle="bold"/>
+        <TextView android:id="@+id/widgetBreakButton"
+            android:layout_width="0dp" android:layout_height="42dp"
+            android:layout_weight="1" android:layout_marginStart="8dp"
+            android:gravity="center" android:background="@drawable/bg_chip"
+            android:text="Istirahat" android:textColor="@color/text"
+            android:textSize="14sp" android:textStyle="bold"/>
+    </LinearLayout>
 </LinearLayout>

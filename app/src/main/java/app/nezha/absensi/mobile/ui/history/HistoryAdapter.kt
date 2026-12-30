@@ -9,7 +9,9 @@ import app.nezha.absensi.mobile.data.model.AttendanceRecord
 import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.databinding.ItemAttendanceBinding
 
-class HistoryAdapter : RecyclerView.Adapter<HistoryAdapter.Holder>() {
+class HistoryAdapter(
+    private val onClick: (AttendanceRecord, android.view.View, Int) -> Unit = { _, _, _ -> }
+) : RecyclerView.Adapter<HistoryAdapter.Holder>() {
     private var items: List<AttendanceRecord> = emptyList()
     fun submit(list: List<AttendanceRecord>) { items = list; notifyDataSetChanged() }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(
@@ -45,6 +47,18 @@ class HistoryAdapter : RecyclerView.Adapter<HistoryAdapter.Holder>() {
             "absent", "alpha" -> R.drawable.ic3d_absent
             else -> R.drawable.ic3d_check
         })
+        val badge = Format.approvalBadgeShort(item.approvalStatus)
+        b.approvalBadge.isVisible = badge != null
+        b.approvalBadge.text = badge
+        // Durasi istirahat selalu berteks jujur, tidak kosong.
+        if (!item.breakStart.isNullOrBlank() && !item.breakEnd.isNullOrBlank()) {
+            b.breakLine.text = "Istirahat ${Format.timeOf(item.breakStart)}–" +
+                "${Format.timeOf(item.breakEnd)} · " +
+                Format.breakDurationText(breakMinutes, item.breakStart, item.breakEnd)
+        }
+        b.root.setOnClickListener { view ->
+            Anim.press(view); onClick(item, view, position)
+        }
         Anim.enter(b.root, (position.coerceAtMost(8) * 40).toLong())
     }
     class Holder(val binding: ItemAttendanceBinding) :

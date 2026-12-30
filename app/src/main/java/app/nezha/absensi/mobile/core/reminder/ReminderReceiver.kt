@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.data.AppPrefs
 import app.nezha.absensi.mobile.ui.MainActivity
+import app.nezha.absensi.mobile.ui.common.NotificationIcons
 
 /** Menampilkan notifikasi pengingat absen, lalu menjadwalkan besok. */
 class ReminderReceiver : BroadcastReceiver() {
@@ -55,10 +56,14 @@ class ReminderReceiver : BroadcastReceiver() {
             context, 7200,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_WIDGET_ACTION,
+                    MainActivity.ACTION_ATTENDANCE)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_bell)
+            .setSmallIcon(NotificationIcons.system(
+                if (kind == ReminderScheduler.KIND_OUT) "reminder_out"
+                else "reminder_in"))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

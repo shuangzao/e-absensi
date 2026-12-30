@@ -7,6 +7,8 @@ function HolidayForm({ holiday, onDone }) {
         date: holiday?.date ?? '',
         name: holiday?.name ?? '',
         description: holiday?.description ?? '',
+        letter_name: holiday?.letter_name ?? '',
+        letter_url: holiday?.letter_url ?? '',
     });
     const submit = (e) => {
         e.preventDefault();
@@ -29,6 +31,16 @@ function HolidayForm({ holiday, onDone }) {
                 <label>Keterangan</label>
                 <input value={form.data.description}
                     onChange={(e) => form.setData('description', e.target.value)} />
+            </div>
+            <div className="field">
+                <label>Nama surat keterangan</label>
+                <input value={form.data.letter_name}
+                    onChange={(e) => form.setData('letter_name', e.target.value)} />
+            </div>
+            <div className="field">
+                <label>Tautan surat (kosongkan untuk menghapus)</label>
+                <input value={form.data.letter_url}
+                    onChange={(e) => form.setData('letter_url', e.target.value)} />
             </div>
             <div className="row-actions">
                 <button type="submit" className="btn small" disabled={form.processing}>
@@ -63,7 +75,9 @@ export default function Holidays({ month, holidays }) {
                                 <tr key={holiday.id}>
                                     <td>{holiday.date}</td>
                                     <td><strong>{holiday.name}</strong></td>
-                                    <td>{holiday.description || '-'}</td>
+                                    <td>{holiday.description || '-'}
+                                        {holiday.letter_url ? <><br /><a href={holiday.letter_url} target="_blank" rel="noreferrer">{holiday.letter_name ?? 'Surat keterangan'}</a></> : null}
+                                    </td>
                                     <td>
                                         <div className="row-actions">
                                             <button type="button" className="btn ghost small"

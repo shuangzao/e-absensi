@@ -25,6 +25,7 @@ import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.QueueSheet
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.bindAvatar
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import com.google.gson.JsonArray
@@ -71,7 +72,13 @@ import kotlinx.coroutines.launch
         }
         binding.refreshLocation.setOnClickListener { Anim.press(it); refreshLocation() }
         binding.attendanceButton.setOnClickListener { Anim.press(it); startAttendance() }
-        binding.breakButton.setOnClickListener { Anim.press(it); toggleBreak() }
+        binding.breakSlide.onSlideComplete = { toggleBreak() }
+        binding.breakSlide.setLabel("Geser untuk mulai istirahat")
+        binding.officeCard.setOnClickListener {
+            Anim.press(it)
+            (activity as? MainActivity)?.openOfficeMap(
+                lastFix?.lat, lastFix?.lng, it)
+        }
         binding.quickLeave.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openRequest(leave = true) }
         binding.quickOvertime.setOnClickListener {
@@ -160,6 +167,9 @@ import kotlinx.coroutines.launch
                     viewModel.message.collect { msg ->
                         if (msg != null && _binding != null) {
                             AppToast.show(binding.root, msg.first, success = msg.second)
+                            // Gagal kirim: sheet konfirmasi tetap terbuka
+                            // dengan error, bisa diperbaiki dan kirim ulang.
+                            if (!msg.second) attendanceSheet?.showError(msg.first)
                             viewModel.clearMessage()
                         }
                     }
@@ -183,10 +193,10 @@ import kotlinx.coroutines.launch
                         if (_binding != null) {
                             if (submitting) {
                                 binding.attendanceButton.setLoading(true)
-                                binding.breakButton.setLoading(true, "Memproses…")
+    binding.breakSlide.setSlideLoading(true)
                             } else {
                                 binding.attendanceButton.setLoading(false)
-                                binding.breakButton.setLoading(false)
+binding.breakSlide.setSlideLoading(false)
                                 dashboard?.let { render(it) }
                             }
                         }
@@ -199,7 +209,7 @@ import kotlinx.coroutines.launch
         dashboard = dash
         val user = dash.user
         binding.greeting.text = "Halo, ${user?.name?.substringBefore(" ") ?: "kamu"}"
-        binding.avatar.text = Format.initial(user?.name)
+        bindAvatar(binding.avatarImage, binding.avatar, user?.name, user?.avatarUrl)
         binding.bellBadge.isVisible = dash.unreadNotifications > 0
         val today = dash.today
         val checkedIn = !today?.checkIn.isNullOrBlank()
@@ -233,6 +243,14 @@ import kotlinx.coroutines.launch
         if (dash.isHoliday) binding.holidayText.text =
             "Hari ini libur" + (dash.holidayName?.let { " · $it" } ?: "") +
                 ". Absen di hari libur wajib disertai alasan."
+        // Validasi luar jam: badge + penjelasan belum final yang eksplisit.
+        val approvalBadge = Format.approvalBadge(today?.approvalStatus)
+        binding.approvalBox.isVisible = approvalBadge != null
+        if (approvalBadge != null) {
+            binding.approvalBadge.text = approvalBadge
+            binding.approvalExplain.text =
+                Format.approvalExplain(today?.approvalStatus, today?.outsideReason)
+        }
         val canApprove = user?.canApprove == true
         binding.quickApproval.isVisible = canApprove
         binding.approvalCard.isVisible = canApprove && dash.pendingApprovals > 0
@@ -246,7 +264,7 @@ import kotlinx.coroutines.launch
         updateGeofenceLine()
         if (viewModel.submitting.value) {
             binding.attendanceButton.setLoading(true)
-            binding.breakButton.setLoading(true, "Memproses…")
+binding.breakSlide.setSlideLoading(true)
         }
     }
     private fun breakButtonEnabled(): Boolean {
@@ -268,7 +286,8 @@ import kotlinx.coroutines.launch
             onBreak -> "Sedang istirahat sejak ${Format.timeOf(today?.breakStart)}"
             !today?.breakStart.isNullOrBlank() && !today?.breakEnd.isNullOrBlank() ->
                 "Istirahat ${Format.timeOf(today?.breakStart)}–${Format.timeOf(today?.breakEnd)}" +
-                    (breakMinutes?.let { " · ${Format.duration(it)}" } ?: "")
+                    " · " + Format.breakDurationText(breakMinutes,
+                        today?.breakStart, today?.breakEnd)
             checkedOut -> "Hari kerja selesai"
             checkedIn -> "Belum istirahat hari ini"
             else -> "Absen masuk dulu untuk mulai istirahat"
@@ -276,13 +295,16 @@ import kotlinx.coroutines.launch
         binding.breakTimer.text = when {
             onBreak && breakStartMillis != null ->
                 Format.elapsedClock(breakStartMillis!!)
-            breakMinutes != null -> Format.duration(breakMinutes)
+            onBreak -> "Berjalan"
+            !today?.breakStart.isNullOrBlank() ->
+                Format.breakDurationText(breakMinutes,
+                    today?.breakStart, today?.breakEnd)
             else -> "––:––"
         }
-        binding.breakButton.text =
-            if (onBreak) "Selesai Istirahat" else "Mulai Istirahat"
-        val enabled = breakButtonEnabled()
-        binding.breakButton.isEnabled = enabled
+        binding.breakSlide.setLabel(
+            if (onBreak) "Geser untuk selesai istirahat"
+            else "Geser untuk mulai istirahat")
+        binding.breakSlide.isEnabled = breakButtonEnabled()
         binding.breakCard.alpha = if (checkedIn) 1f else 0.75f
     }
     private fun toggleBreak() {
@@ -449,6 +471,47 @@ import kotlinx.coroutines.launch
         super.onResume()
         viewModel.refreshQueue()
         if (viewModel.queue.value.first > 0) viewModel.syncQueue()
+        handleWidgetAction()
+    }
+    /**
+     * Aksi cepat widget: membuka alur yang benar di Home (absen =
+     * alur GPS+selfie+konfirmasi, istirahat = slide terkonfirmasi),
+     * tidak pernah absen diam-diam dari widget.
+     */
+    fun handleWidgetAction() {
+        val action = (activity as? MainActivity)?.consumeWidgetAction() ?: return
+        if (_binding == null) return
+        when (action) {
+            MainActivity.ACTION_ATTENDANCE -> {
+                val today = dashboard?.today
+                when {
+                    dashboard == null -> AppToast.show(binding.root,
+                        "Memuat status hari ini dulu, lalu ketuk Absen Masuk/Pulang")
+                    !today?.checkOut.isNullOrBlank() -> AppToast.show(binding.root,
+                        "Sudah absen pulang hari ini. Sampai jumpa besok!")
+                    else -> startAttendance()
+                }
+            }
+            MainActivity.ACTION_BREAK -> {
+                val today = dashboard?.today
+                when {
+                    dashboard == null -> AppToast.show(binding.root,
+                        "Memuat status hari ini dulu, lalu geser tombol istirahat")
+                    today?.checkIn.isNullOrBlank() -> AppToast.show(binding.root,
+                        "Absen masuk dulu sebelum istirahat", success = false)
+                    !today?.checkOut.isNullOrBlank() -> AppToast.show(binding.root,
+                        "Sudah absen pulang hari ini", success = false)
+                    else -> {
+                        // Sorot slide istirahat; user tetap menggeser sendiri.
+                        Anim.pop(binding.breakCard)
+                        AppToast.show(binding.root,
+                            if (today?.isOnBreak == true)
+                                "Geser untuk selesai istirahat"
+                            else "Geser untuk mulai istirahat")
+                    }
+                }
+            }
+        }
     }
     override fun onDestroyView() {
         clockJob?.cancel(); shimmer?.cancel(); dotPulse?.cancel()

@@ -16,7 +16,12 @@ import app.nezha.absensi.mobile.data.model.AttendanceRecord
 import app.nezha.absensi.mobile.databinding.FragmentHistoryBinding
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.Chips
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
+import app.nezha.absensi.mobile.ui.detail.DetailFragment
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -24,7 +29,9 @@ import kotlinx.coroutines.launch
     private var _binding: FragmentHistoryBinding? = null
     private val binding get() = _binding!!
     private val viewModel: HistoryViewModel by viewModels()
-    private val adapter = HistoryAdapter()
+    private val adapter = HistoryAdapter { item, view, position ->
+        openDetail(item, view, position)
+    }
     private var all: List<AttendanceRecord> = emptyList()
     private var filter = 0
     private var shimmer: android.animation.ObjectAnimator? = null
@@ -45,6 +52,14 @@ import kotlinx.coroutines.launch
         binding.empty.emptySub.text = "Catatan absen masuk dan pulang akan tampil di sini."
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg, success = false)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
                 viewModel.state.collect { ui ->
                     if (_binding == null) return@collect
                     binding.swipe.isRefreshing = false
@@ -59,10 +74,10 @@ import kotlinx.coroutines.launch
                         }
                         is UiState.Error -> {
                             binding.skeleton.root.isVisible = false
-                            binding.empty.root.isVisible = true
-                            binding.empty.emptyTitle.text = "Gagal memuat riwayat"
-                            binding.empty.emptySub.text = ui.message
-                            AppToast.show(binding.root, ui.message, success = false)
+                            adapter.submit(emptyList())
+                            binding.empty.showEmptyState(
+                                "Gagal memuat riwayat", ui.message,
+                                isError = true) { viewModel.refresh() }
                         }
                     }
                 }
@@ -81,11 +96,55 @@ import kotlinx.coroutines.launch
             else -> all
         }
         adapter.submit(filtered)
-        binding.empty.root.isVisible = filtered.isEmpty()
-        if (filtered.isEmpty() && all.isNotEmpty()) {
-            binding.empty.emptyTitle.text = "Tidak ada data untuk filter ini"
-            binding.empty.emptySub.text = "Coba pilih filter lain."
+        when {
+            filtered.isNotEmpty() -> binding.empty.hideEmptyState()
+            all.isNotEmpty() -> binding.empty.showEmptyState(
+                "Tidak ada data untuk filter ini", "Coba pilih filter lain.")
+            else -> binding.empty.showEmptyState(
+                "Belum ada riwayat",
+                "Catatan absen masuk dan pulang akan tampil di sini.")
         }
+    }
+    private fun openDetail(item: AttendanceRecord, view: View, position: Int) {
+        val transition = "detail_attendance_${item.id}_$position"
+        val breakMinutes = item.breakMinutes
+            ?: Format.minutesBetween(item.breakStart, item.breakEnd)
+        val detail = DetailFragment.newInstance(
+            transitionName = transition,
+            kind = "DETAIL ABSEN",
+            icon = when (item.status?.lowercase()) {
+                "late", "telat", "terlambat" -> R.drawable.ic3d_late
+                "leave", "izin", "cuti", "sick", "sakit" -> R.drawable.ic3d_leave
+                "absent", "alpha" -> R.drawable.ic3d_absent
+                else -> R.drawable.ic3d_check
+            },
+            title = Format.dateLong(item.date ?: item.checkIn),
+            subtitle = "Masuk ${Format.timeOf(item.checkIn)} · " +
+                "Pulang ${Format.timeOf(item.checkOut)}",
+            badge = Format.approvalBadge(item.approvalStatus)
+                ?: Format.statusLabel(item.status),
+            explain = Format.approvalExplain(item.approvalStatus, item.outsideReason),
+            rows = listOf(
+                "Status" to Format.statusLabel(item.status),
+                "Absen masuk" to item.checkIn?.let {
+                    "${Format.dateShort(it)} · ${Format.timeOf(it)}" },
+                "Absen pulang" to item.checkOut?.let {
+                    "${Format.dateShort(it)} · ${Format.timeOf(it)}" },
+                "Durasi kerja" to item.workMinutes?.let { Format.duration(it) },
+                "Keterlambatan" to item.lateMinutes?.takeIf { it > 0 }
+                    ?.let { "$it menit" },
+                "Istirahat" to if (item.breakStart.isNullOrBlank()) null else
+                    "${Format.timeOf(item.breakStart)}–" +
+                        "${Format.timeOf(item.breakEnd)} · " +
+                        Format.breakDurationText(breakMinutes,
+                            item.breakStart, item.breakEnd),
+                "Kantor" to item.officeName,
+                "Validasi luar jam" to Format.approvalBadge(item.approvalStatus),
+                "Alasan luar jam" to item.outsideReason,
+                "Catatan" to item.note
+            )
+        )
+        (activity as? MainActivity)?.openDetail(detail, view, transition)
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null

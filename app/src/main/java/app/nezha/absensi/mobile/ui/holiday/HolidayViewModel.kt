@@ -22,7 +22,14 @@ import kotlinx.coroutines.launch
     val month: Calendar = Calendar.getInstance().apply {
         set(Calendar.DAY_OF_MONTH, 1)
     }
-    init { refresh() }
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+    fun clearMessage() { _message.value = null }
+    init {
+        repo.cachedHolidays(monthKey()).takeIf { it.isNotEmpty() }
+            ?.let { _state.value = UiState.Success(it) }
+        refresh()
+    }
     fun monthKey(): String =
         SimpleDateFormat("yyyy-MM", Locale.US).format(month.time)
     fun monthLabel(): String =
@@ -41,8 +48,11 @@ import kotlinx.coroutines.launch
             runCatching { repo.holidays(key) }
                 .onSuccess { if (key == monthKey()) _state.value = UiState.Success(it) }
                 .onFailure { e ->
-                    if (key == monthKey() && _state.value !is UiState.Success)
+                    if (key != monthKey()) return@onFailure
+                    if (_state.value !is UiState.Success)
                         _state.value = UiState.Error(e.userMessage())
+                    else _message.value =
+                        "Gagal memperbarui kalender libur: ${e.userMessage()}"
                 }
         }
     }

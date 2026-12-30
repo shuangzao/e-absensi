@@ -19,12 +19,55 @@ Fitur: jabatan + atasan langsung (role admin/atasan/karyawan, atasan
 approve bawahan langsung saja, ganti wajah admin saja, admin juga
 absen dan terhitung di dashboard/rekap), PIN wajah 6 digit saat
 enroll pertama + ganti wajah pending approval admin, kalender hari
-libur, tukar shift (rekan → atasan/admin → assignment per tanggal),
-absen luar jam kerja wajib alasan+selfie+lokasi yang menjadi lembur
-pending berbukti, tarif lembur gaji/173 jam pertama 1,5x berikutnya
-2x (settings admin + snapshot breakdown), rekap otomatis, dan
-sinkronisasi offline idempoten maks 7 hari. Kontrak lengkap:
-`../docs/API.md`; uji alur: `scripts/flow-test.py`.
+libur (deskripsi + surat keterangan tautan/unggahan), tukar shift
+(rekan → atasan/admin → assignment per tanggal), absen luar jam
+kerja wajib alasan yang tidak final sampai disetujui atasan/admin
+dan menit luar jamnya menjadi lembur pending berbukti, lampiran
+izin/lembur (PDF/DOCX/gambar maks 5 MB), profil karyawan (nomor
+pegawai otomatis `EMP-YYYY-NNNN`, avatar, telepon, alamat, divisi),
+tarif lembur gaji/173 jam pertama 1,5x berikutnya 2x (settings
+admin + snapshot breakdown), rekap otomatis, dan sinkronisasi
+offline idempoten maks 7 hari. Kontrak lengkap: `../docs/API.md`;
+uji alur: `scripts/flow-test.py`.
+
+## Kontrak profil, lampiran, dan approval absensi
+
+- JSON pengguna selalu memuat `employee_number` (otomatis
+  `EMP-YYYY-NNNN`, unik, pengguna lama diisi saat boot),
+  `avatar_url` (null bila belum ada), `phone`, `address`,
+  `division`.
+- `PATCH /api/me` hanya menerima `name`, `phone`, `address`;
+  field lain (role/position/supervisor_id/employee_number/
+  division/gaji/dll) ditolak 422 `field_not_editable`.
+  `POST /api/me/avatar {image_base64, mime}` JPEG/PNG/WebP maks
+  2 MB; berkas dilayani publik di `GET /files/avatars/...`
+  (lampiran di `/files/attachments/...`, surat libur di
+  `/files/letters/...`; direktori `EABSENSI_UPLOAD_DIR`).
+- `POST /api/leave` dan `POST /api/overtime` menerima lampiran
+  opsional `{attachment_name, attachment_mime, attachment_base64}`
+  (PDF/DOCX/JPG/PNG/WebP maks 5 MB, magic bytes dicek); balikan
+  dan daftar memuat `attachment_name` + `attachment_url` +
+  `attachment_mime` (null bila tanpa lampiran).
+- JSON hari libur memuat `description`, `letter_name`,
+  `letter_url`. Admin create/update bisa mengisi `letter_name` +
+  `letter_url` (http/https) atau `letter_base64` + `letter_mime`;
+  `letter_url` kosong menghapus surat, kunci tidak dikirim =
+  pertahankan.
+- Absen masuk terlalu awal (>60 menit sebelum shift), jauh
+  sesudah jam pulang+grace 30 menit, hari libur/weekend, atau
+  pulang lewat jam pulang+grace: wajib `outside_reason`,
+  `approval_status='pending'` (absen normal `'approved'`), tampil
+  di dashboard `today` + riwayat, dan masuk antrean
+  `GET /api/approvals` kind `attendance` untuk atasan bawahan
+  langsung/admin. Putuskan lewat
+  `POST /api/approvals/attendance/{id}/approve|reject`
+  (hasil `approved`/`rejected`). Pending/ditolak tidak dihitung
+  rekap/payroll; disetujui dihitung. Lembur luar jam terkait
+  belum boleh diputuskan sebelum absensinya final, dan ikut
+  ditolak bila absensinya ditolak.
+- Notifikasi selalu memuat `type` salah satu dari `attendance`,
+  `leave`, `overtime`, `shift_swap`, `face`, `approval`,
+  `system`.
 
 ## Port publik khusus
 
@@ -96,10 +139,11 @@ istirahat. Jendela istirahat baku diatur per shift di panel admin.
 
 Enroll wajah pertama wajib PIN 6 digit (hash); ganti wajah wajib PIN
 benar dan menunggu approval admin dengan wajah lama tetap aktif.
-Absen terlalu awal (>60 menit sebelum shift), hari libur/weekend,
-atau pulang lewat jam pulang+grace 30 menit wajib alasan; menit luar
-jam menjadi lembur pending `source=outside_hours` berbukti selfie +
-lokasi. Mode offline `POST /api/attendance/sync` idempoten per
+Absen terlalu awal (>60 menit sebelum shift), jauh sesudah jam
+pulang, hari libur/weekend, atau pulang lewat jam pulang+grace 30
+menit wajib alasan dan tidak final (`approval_status='pending'`)
+sampai atasan/admin menyetujui; menit luar jam menjadi lembur
+pending `source=outside_hours` berbukti selfie + lokasi. Mode offline `POST /api/attendance/sync` idempoten per
 `client_event_id`, recorded_at maks 7 hari, semua validasi tetap.
 
 ## Login Google

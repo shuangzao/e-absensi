@@ -20,8 +20,19 @@ pub fn conn() -> Connection {
         let _ = std::fs::create_dir_all(parent);
     }
     let c = Connection::open(&path).expect("buka database");
+    // WAL + synchronous NORMAL: baca tidak memblokir tulis dan
+    // sebaliknya, aman untuk beban absensi harian. Cache 8 MB,
+    // mmap 64 MB, tabel sementara di memori: cukup untuk VPS kecil
+    // tanpa mengorbankan ketahanan (WAL tetap di disk).
     let _ = c.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
+        "PRAGMA journal_mode=WAL;
+         PRAGMA synchronous=NORMAL;
+         PRAGMA foreign_keys=ON;
+         PRAGMA busy_timeout=5000;
+         PRAGMA cache_size=-8000;
+         PRAGMA temp_store=MEMORY;
+         PRAGMA mmap_size=67108864;
+         PRAGMA wal_autocheckpoint=1000;",
     );
     c
 }
@@ -37,6 +48,9 @@ pub fn init() {
     }
     *done = true;
     let _ = std::fs::create_dir_all(selfie_dir());
+    for kind in ["avatars", "attachments", "letters"] {
+        let _ = std::fs::create_dir_all(crate::services::files::upload_dir().join(kind));
+    }
     let c = conn();
     c.execute_batch(
         "
@@ -69,6 +83,11 @@ pub fn init() {
           google_sub TEXT,
           role TEXT NOT NULL DEFAULT 'karyawan',
           position TEXT NOT NULL DEFAULT 'Karyawan',
+          employee_number TEXT,
+          avatar_path TEXT,
+          phone TEXT NOT NULL DEFAULT '',
+          address TEXT NOT NULL DEFAULT '',
+          division TEXT NOT NULL DEFAULT '',
           office_id INTEGER REFERENCES offices(id),
           shift_id INTEGER REFERENCES shifts(id),
           base_salary INTEGER NOT NULL DEFAULT 5000000,
@@ -104,6 +123,8 @@ pub fn init() {
           selfie_out_path TEXT, selfie_out_hash TEXT,
           break_start_at TEXT, break_end_at TEXT,
           break_minutes INTEGER NOT NULL DEFAULT 0,
+          approval_status TEXT NOT NULL DEFAULT 'approved',
+          reviewed_by INTEGER, reviewed_at TEXT, review_note TEXT,
           device_id TEXT,
           face_score REAL,
           face_verified INTEGER NOT NULL DEFAULT 0,
@@ -119,6 +140,7 @@ pub fn init() {
           end_date TEXT NOT NULL,
           reason TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT 'pending',
+          attachment_name TEXT, attachment_path TEXT, attachment_mime TEXT,
           reviewed_by INTEGER, reviewed_at TEXT, review_note TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
@@ -133,6 +155,7 @@ pub fn init() {
           reason TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT 'pending',
           amount INTEGER NOT NULL DEFAULT 0,
+          attachment_name TEXT, attachment_path TEXT, attachment_mime TEXT,
           reviewed_by INTEGER, reviewed_at TEXT, review_note TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
@@ -142,7 +165,7 @@ pub fn init() {
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           title TEXT NOT NULL,
           body TEXT NOT NULL DEFAULT '',
-          type TEXT NOT NULL DEFAULT 'info',
+          type TEXT NOT NULL DEFAULT 'system',
           is_read INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
@@ -165,6 +188,7 @@ pub fn init() {
           date TEXT NOT NULL UNIQUE,
           name TEXT NOT NULL,
           description TEXT NOT NULL DEFAULT '',
+          letter_name TEXT, letter_url TEXT, letter_path TEXT,
           created_by INTEGER,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
@@ -278,6 +302,29 @@ pub fn init() {
         ("overtimes", "next_hours", "REAL NOT NULL DEFAULT 0"),
         ("overtimes", "first_amount", "INTEGER NOT NULL DEFAULT 0"),
         ("overtimes", "next_amount", "INTEGER NOT NULL DEFAULT 0"),
+        // Profil karyawan: nomor pegawai otomatis, avatar, kontak, divisi.
+        ("users", "employee_number", "TEXT"),
+        ("users", "avatar_path", "TEXT"),
+        ("users", "phone", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "address", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "division", "TEXT NOT NULL DEFAULT ''"),
+        // Lampiran pengajuan izin/cuti dan lembur.
+        ("leave_requests", "attachment_name", "TEXT"),
+        ("leave_requests", "attachment_path", "TEXT"),
+        ("leave_requests", "attachment_mime", "TEXT"),
+        ("overtimes", "attachment_name", "TEXT"),
+        ("overtimes", "attachment_path", "TEXT"),
+        ("overtimes", "attachment_mime", "TEXT"),
+        // Surat keterangan hari libur.
+        ("holidays", "letter_name", "TEXT"),
+        ("holidays", "letter_url", "TEXT"),
+        ("holidays", "letter_path", "TEXT"),
+        // Absen luar jam tidak final sampai diputuskan atasan/admin.
+        // Baris lama bawaan 'approved' (sudah final & terhitung).
+        ("attendances", "approval_status", "TEXT NOT NULL DEFAULT 'approved'"),
+        ("attendances", "reviewed_by", "INTEGER"),
+        ("attendances", "reviewed_at", "TEXT"),
+        ("attendances", "review_note", "TEXT"),
     ] {
         add_column_if_missing(&c, table, column, ddl);
     }
@@ -287,11 +334,49 @@ pub fn init() {
         "
         CREATE UNIQUE INDEX IF NOT EXISTS overtimes_outside_attendance_unique
           ON overtimes(attendance_id) WHERE source='outside_hours' AND attendance_id IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS users_employee_number_unique
+          ON users(employee_number) WHERE employee_number IS NOT NULL;
         CREATE INDEX IF NOT EXISTS users_supervisor_idx ON users(supervisor_id);
+        CREATE INDEX IF NOT EXISTS users_role_idx ON users(role);
+        CREATE INDEX IF NOT EXISTS users_office_idx ON users(office_id);
+        CREATE INDEX IF NOT EXISTS users_shift_idx ON users(shift_id);
         CREATE INDEX IF NOT EXISTS holidays_date_idx ON holidays(date);
         CREATE INDEX IF NOT EXISTS face_change_user_status_idx
           ON face_change_requests(user_id,status);
+        CREATE INDEX IF NOT EXISTS face_change_status_idx
+          ON face_change_requests(status,id);
         CREATE INDEX IF NOT EXISTS shift_swaps_status_idx ON shift_swaps(status);
+        CREATE INDEX IF NOT EXISTS shift_swaps_requester_status_idx
+          ON shift_swaps(requester_id,status);
+        CREATE INDEX IF NOT EXISTS shift_swaps_target_status_idx
+          ON shift_swaps(target_user_id,status);
+        -- Kolom yang sering difilter dashboard/approval/rekap/laporan.
+        CREATE INDEX IF NOT EXISTS attendances_user_date_idx
+          ON attendances(user_id,date);
+        CREATE INDEX IF NOT EXISTS attendances_date_approval_idx
+          ON attendances(date,approval_status);
+        CREATE INDEX IF NOT EXISTS attendances_approval_date_idx
+          ON attendances(approval_status,date);
+        CREATE INDEX IF NOT EXISTS attendances_user_approval_date_idx
+          ON attendances(user_id,approval_status,date);
+        CREATE INDEX IF NOT EXISTS leave_user_status_idx
+          ON leave_requests(user_id,status);
+        CREATE INDEX IF NOT EXISTS leave_status_dates_idx
+          ON leave_requests(status,start_date,end_date);
+        CREATE INDEX IF NOT EXISTS leave_user_dates_idx
+          ON leave_requests(user_id,start_date,end_date);
+        CREATE INDEX IF NOT EXISTS overtimes_user_status_date_idx
+          ON overtimes(user_id,status,date);
+        CREATE INDEX IF NOT EXISTS overtimes_status_date_idx
+          ON overtimes(status,date);
+        CREATE INDEX IF NOT EXISTS overtimes_attendance_idx
+          ON overtimes(attendance_id);
+        CREATE INDEX IF NOT EXISTS notifications_user_read_idx
+          ON notifications(user_id,is_read,id);
+        CREATE INDEX IF NOT EXISTS tokens_user_idx ON tokens(user_id);
+        -- Type notifikasi lama di luar kontrak dipetakan ke 'system'.
+        UPDATE notifications SET type='system'
+          WHERE type NOT IN ('attendance','leave','overtime','shift_swap','face','approval','system');
         INSERT OR IGNORE INTO app_settings(key,value,created_at,updated_at) VALUES
           ('overtime_divisor','173',datetime('now'),datetime('now')),
           ('overtime_first_multiplier','1.5',datetime('now'),datetime('now')),
@@ -311,6 +396,82 @@ pub fn init() {
     )
     .expect("seed defaults");
     seed_admin(&c);
+    // Pengguna lama yang belum punya nomor pegawai diisi sekarang
+    // (urut id, tahun dari created_at) agar formatnya seragam.
+    backfill_employee_numbers(&c);
+    let _ = c.execute_batch("PRAGMA optimize;");
+}
+
+/// Nomor pegawai standar `EMP-YYYY-NNNN`: YYYY tahun akun dibuat,
+/// NNNN urutan per tahun. Mengembalikan nomor yang tersimpan
+/// (yang sudah ada tidak pernah diubah).
+pub fn ensure_employee_number(c: &Connection, user_id: i64) -> Option<String> {
+    let (existing, created_at): (Option<String>, Option<String>) = c
+        .query_row(
+            "SELECT employee_number,created_at FROM users WHERE id=?1",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok()?;
+    if let Some(number) = existing.filter(|v| !v.trim().is_empty()) {
+        return Some(number);
+    }
+    let year = created_at
+        .as_deref()
+        .and_then(|v| v.get(..4))
+        .filter(|y| y.chars().all(|ch| ch.is_ascii_digit()))
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::services::clock::now_wib().0[..4].to_string());
+    // Indeks unik menjaga tabrakan antar proses; coba ulang dengan
+    // urutan berikutnya bila nomor yang dihitung sudah diambil.
+    for _ in 0..50 {
+        let prefix = format!("EMP-{year}-");
+        let max_seq: i64 = c
+            .query_row(
+                "SELECT COALESCE(MAX(CAST(substr(employee_number,10) AS INTEGER)),0)
+                 FROM users WHERE employee_number LIKE ?1",
+                params![format!("{prefix}%")],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let candidate = format!("{prefix}{:04}", max_seq + 1);
+        match c.execute(
+            "UPDATE users SET employee_number=?1 WHERE id=?2
+               AND (employee_number IS NULL OR employee_number='')",
+            params![candidate, user_id],
+        ) {
+            Ok(1) => return Some(candidate),
+            Ok(_) => {
+                // Sudah diisi proses lain; baca yang tersimpan.
+                return c
+                    .query_row(
+                        "SELECT employee_number FROM users WHERE id=?1",
+                        params![user_id],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .ok()
+                    .flatten();
+            }
+            Err(_) => continue,
+        }
+    }
+    None
+}
+
+pub fn backfill_employee_numbers(c: &Connection) {
+    let ids: Vec<i64> = c
+        .prepare(
+            "SELECT id FROM users
+             WHERE employee_number IS NULL OR employee_number='' ORDER BY id ASC",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| r.get::<_, i64>(0))
+                .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        })
+        .unwrap_or_default();
+    for id in ids {
+        ensure_employee_number(c, id);
+    }
 }
 
 fn add_column_if_missing(c: &Connection, table: &str, column: &str, ddl: &str) {
@@ -362,9 +523,10 @@ pub fn default_base_salary() -> i64 {
 pub fn user_by_token(token: &str) -> Option<serde_json::Value> {
     let hash = crate::services::auth::sha256_hex(token);
     let c = conn();
-    c.query_row(
+    let mut user = c.query_row(
         "SELECT u.id,u.name,u.username,u.email,u.role,u.position,u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged,u.supervisor_id,
-                (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=u.id)
+                (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=u.id),
+                u.employee_number,u.avatar_path,u.phone,u.address,u.division
          FROM tokens t JOIN users u ON u.id=t.user_id
          WHERE t.token_hash=?1 AND (t.expires_at IS NULL OR t.expires_at > datetime('now'))",
         params![hash],
@@ -381,17 +543,46 @@ pub fn user_by_token(token: &str) -> Option<serde_json::Value> {
                 "device_flagged": r.get::<_, i64>(10)? == 1,
                 "supervisor_id": r.get::<_, Option<i64>>(11)?,
                 "subordinate_count": subordinate_count,
-                "is_supervisor": subordinate_count > 0 || role == "atasan"
+                "is_supervisor": subordinate_count > 0 || role == "atasan",
+                "employee_number": r.get::<_, Option<String>>(13)?,
+                "avatar_url": crate::services::files::url_of(
+                    "avatars", r.get::<_, Option<String>>(14)?.as_deref()),
+                "phone": r.get::<_, String>(15)?,
+                "address": r.get::<_, String>(16)?,
+                "division": r.get::<_, String>(17)?
             }))
         },
     )
-    .ok()
+    .ok()?;
+    // Akun yang dibuat sebelum nomor pegawai ada (atau lewat jalur
+    // lain) dilengkapi di sini agar JSON pengguna selalu utuh.
+    if user["employee_number"].as_str().is_none_or(|v| v.trim().is_empty()) {
+        let id = user["id"].as_i64().unwrap_or_default();
+        user["employee_number"] = serde_json::json!(ensure_employee_number(&c, id));
+    }
+    Some(user)
+}
+
+/// Type notifikasi kontrak: attendance, leave, overtime,
+/// shift_swap, face, approval, system. Nilai lain (mis. "info"
+/// lama) dipetakan ke "system" agar klien tidak menerima type
+/// di luar kontrak.
+pub fn notification_type(kind: &str) -> &'static str {
+    match kind {
+        "attendance" => "attendance",
+        "leave" => "leave",
+        "overtime" => "overtime",
+        "shift_swap" => "shift_swap",
+        "face" => "face",
+        "approval" => "approval",
+        _ => "system",
+    }
 }
 
 pub fn notify(c: &Connection, user_id: i64, title: &str, body: &str, kind: &str) {
     let _ = c.execute(
         "INSERT INTO notifications(user_id,title,body,type,created_at,updated_at)
          VALUES(?1,?2,?3,?4,datetime('now'),datetime('now'))",
-        params![user_id, title, body, kind],
+        params![user_id, title, body, notification_type(kind)],
     );
 }

@@ -23,6 +23,14 @@
         android:background="@drawable/bg_input" android:hint="Alasan" android:textColor="@color/text" android:textColorHint="@color/faint"
         android:paddingStart="18dp" android:paddingEnd="18dp" android:paddingTop="14dp" android:paddingBottom="14dp"
         android:gravity="top" android:inputType="textMultiLine"/>
+    <FrameLayout android:id="@+id/attachmentBox" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="12dp"/>
+    <TextView android:id="@+id/errorLine" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="14dp"
+        android:background="@drawable/bg_card" android:padding="14dp"
+        android:textColor="@color/live" android:textSize="13sp"
+        android:visibility="gone"/>
+
     <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/submit" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="20dp" android:text="Kirim Pengajuan"
         android:textSize="16sp" android:textStyle="bold" android:textAllCaps="false"/>
 </LinearLayout>

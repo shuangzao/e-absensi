@@ -1,8 +1,15 @@
 package app.nezha.absensi.mobile.ui.holiday
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -12,18 +19,33 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.data.model.Holiday
 import app.nezha.absensi.mobile.databinding.FragmentHolidayBinding
+import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.ActionRows
-import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
+import app.nezha.absensi.mobile.ui.detail.DetailFragment
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Calendar
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
-/** Kalender libur per bulan dari GET api/holidays?month= (ter-cache). */
+/**
+ * Kalender libur interaktif: grid tanggal (Senin-Minggu), tap tanggal,
+ * swipe kiri/kanan ganti bulan, tanda libur/hari ini/dipilih, legenda.
+ * Tap hari libur (grid atau daftar) membuka detail + surat edaran.
+ */
 @AndroidEntryPoint class HolidayFragment : Fragment() {
     private var _binding: FragmentHolidayBinding? = null
     private val binding get() = _binding!!
     private val viewModel: HolidayViewModel by viewModels()
     private var shimmer: android.animation.ObjectAnimator? = null
+    private var holidays: List<Holiday> = emptyList()
+    private var selectedDay: Int? = null
+    private var swipeStartX = 0f
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
         _binding = FragmentHolidayBinding.inflate(inflater, container, false)
@@ -38,56 +60,260 @@ import kotlinx.coroutines.launch
         binding.swipe.setColorSchemeResources(R.color.accent)
         binding.swipe.setOnRefreshListener { viewModel.refresh() }
         binding.prevMonth.setOnClickListener {
-            Anim.press(it); viewModel.moveMonth(-1); renderMonth()
+            Anim.press(it); moveMonth(-1)
         }
         binding.nextMonth.setOnClickListener {
-            Anim.press(it); viewModel.moveMonth(1); renderMonth()
+            Anim.press(it); moveMonth(1)
         }
+        buildWeekdayHeader()
+        setupSwipe()
         renderMonth()
+        renderGrid()
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg, success = false)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
                 viewModel.state.collect { ui ->
                     if (_binding == null) return@collect
                     binding.swipe.isRefreshing = false
                     when (ui) {
-                        is UiState.Loading -> {
-                            binding.skeleton.root.isVisible = true
-                            binding.rows.isVisible = false
-                            binding.empty.root.isVisible = false
+                        is app.nezha.absensi.mobile.ui.common.UiState.Loading -> {
+                            binding.skeleton.root.isVisible = holidays.isEmpty()
+                            binding.empty.hideEmptyState()
                         }
-                        is UiState.Error -> {
+                        is app.nezha.absensi.mobile.ui.common.UiState.Error -> {
                             binding.skeleton.root.isVisible = false
                             binding.rows.isVisible = false
-                            showEmpty(true, "Gagal memuat kalender libur", ui.message)
+                            binding.empty.showEmptyState(
+                                "Gagal memuat kalender libur", ui.message,
+                                isError = true) { viewModel.refresh() }
                         }
-                        is UiState.Success -> {
+                        is app.nezha.absensi.mobile.ui.common.UiState.Success -> {
                             binding.skeleton.root.isVisible = false
-                            binding.rows.isVisible = true
-                            binding.rows.removeAllViews()
-                            ui.data.forEach { holiday ->
-                                ActionRows.add(
-                                    binding.rows, R.drawable.ic3d_holiday,
-                                    holiday.name,
-                                    Format.dateLong(holiday.date),
-                                    status = holidayTypeLabel(holiday.type))
-                            }
-                            showEmpty(ui.data.isEmpty(),
-                                "Tidak ada hari libur bulan ini",
-                                "Hari libur dan cuti bersama akan tampil di sini.")
+                            holidays = ui.data
+                            renderGrid()
+                            renderRows(ui.data)
                         }
                     }
                 }
             }
         }
     }
-    private fun renderMonth() { binding.monthLabel.text = viewModel.monthLabel() }
-    private fun showEmpty(empty: Boolean, title: String, sub: String) {
-        binding.empty.root.isVisible = empty
-        if (empty) {
-            binding.empty.emptyTitle.text = title
-            binding.empty.emptySub.text = sub
+
+    private fun moveMonth(delta: Int) {
+        selectedDay = null
+        viewModel.moveMonth(delta)
+        renderMonth()
+        renderGrid()
+        binding.selectedInfo.text =
+            "Ketuk tanggal untuk melihat detail. Geser kiri/kanan untuk ganti bulan."
+    }
+
+    private fun setupSwipe() {
+        binding.calendarBox.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { swipeStartX = event.x; false }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - swipeStartX
+                    if (abs(dx) > dp(72)) {
+                        v.performHapticFeedback(
+                            android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        moveMonth(if (dx < 0) 1 else -1)
+                        true
+                    } else false
+                }
+                else -> false
+            }
         }
     }
+
+    private fun buildWeekdayHeader() {
+        binding.weekdayRow.removeAllViews()
+        listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min").forEach { day ->
+            binding.weekdayRow.addView(TextView(requireContext()).apply {
+                text = day; gravity = Gravity.CENTER; textSize = 12f
+                setTextColor(Color.parseColor("#999999"))
+                setTypeface(typeface, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+    }
+
+    private fun holidayOn(day: Int): Holiday? {
+        val key = "%04d-%02d-%02d".format(
+            viewModel.month.get(Calendar.YEAR),
+            viewModel.month.get(Calendar.MONTH) + 1, day)
+        return holidays.firstOrNull { it.date?.take(10) == key }
+    }
+
+    private fun renderGrid() {
+        if (_binding == null) return
+        val month = viewModel.month
+        val first = (month.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        // Senin = kolom 0.
+        val offset = (first.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        val daysInMonth = first.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val today = Calendar.getInstance()
+        val isCurrentMonth = today.get(Calendar.YEAR) == month.get(Calendar.YEAR) &&
+            today.get(Calendar.MONTH) == month.get(Calendar.MONTH)
+        val todayDay = if (isCurrentMonth) today.get(Calendar.DAY_OF_MONTH) else -1
+        binding.calendarGrid.removeAllViews()
+        var day = 1
+        var cellIndex = 0
+        while (day <= daysInMonth) {
+            val row = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            repeat(7) {
+                val cellDay = if (cellIndex < offset || day > daysInMonth) null else day
+                row.addView(dayCell(cellDay, todayDay))
+                if (cellDay != null) day++
+                cellIndex++
+            }
+            binding.calendarGrid.addView(row)
+        }
+    }
+
+    private fun dayCell(day: Int?, todayDay: Int): View {
+        val cell = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
+        }
+        if (day == null) return cell
+        val holiday = holidayOn(day)
+        val isToday = day == todayDay
+        val isSelected = day == selectedDay
+        val circle = TextView(requireContext()).apply {
+            text = day.toString(); gravity = Gravity.CENTER; textSize = 15f
+            setTypeface(typeface, if (holiday != null || isToday)
+                Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(when {
+                isSelected -> Color.WHITE
+                holiday != null -> Color.parseColor("#FF3040")
+                isToday -> Color.parseColor("#1FA855")
+                else -> Color.BLACK
+            })
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                when {
+                    isSelected -> setColor(Color.BLACK)
+                    holiday != null -> {
+                        setColor(Color.parseColor("#FFE9EC"))
+                        setStroke(dp(1), Color.parseColor("#FF3040"))
+                    }
+                    isToday -> {
+                        setColor(Color.parseColor("#E6F6EC"))
+                        setStroke(dp(1), Color.parseColor("#1FA855"))
+                    }
+                    else -> setColor(Color.TRANSPARENT)
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        }
+        cell.addView(circle)
+        // Titik penanda libur di bawah angka.
+        cell.addView(View(requireContext()).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply {
+                topMargin = dp(2)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(when {
+                    holiday != null -> Color.parseColor("#FF3040")
+                    isToday -> Color.parseColor("#1FA855")
+                    else -> Color.TRANSPARENT
+                })
+            }
+        })
+        cell.isClickable = true
+        cell.isFocusable = true
+        cell.contentDescription = buildString {
+            append("Tanggal $day ${viewModel.monthLabel()}")
+            if (isToday) append(", hari ini")
+            if (holiday != null) append(", libur: ${holiday.name}")
+        }
+        cell.setOnClickListener { view ->
+            Anim.press(view)
+            selectedDay = day
+            renderGrid()
+            if (holiday != null) {
+                binding.selectedInfo.text =
+                    "${Format.dateLong(holiday.date)} · ${holiday.name}"
+                openDetail(holiday, view)
+            } else {
+                val cal = (viewModel.month.clone() as Calendar).apply {
+                    set(Calendar.DAY_OF_MONTH, day)
+                }
+                binding.selectedInfo.text =
+                    "${Format.dateLong(Format.dateIso(cal))} · " +
+                        "tidak ada hari libur pada tanggal ini."
+            }
+        }
+        return cell
+    }
+
+    private fun renderRows(list: List<Holiday>) {
+        binding.rows.isVisible = true
+        binding.rows.removeAllViews()
+        list.forEachIndexed { index, holiday ->
+            ActionRows.add(
+                binding.rows, R.drawable.ic3d_holiday,
+                holiday.name,
+                listOf(Format.dateLong(holiday.date),
+                    holiday.description,
+                    holiday.letterName?.let { "Surat: $it" })
+                    .filter { !it.isNullOrBlank() }.joinToString(" · "),
+                status = holidayTypeLabel(holiday.type),
+                onClick = { /* diganti di bawah dengan view sumber */ })
+            val row = binding.rows.getChildAt(binding.rows.childCount - 1)
+            row.setOnClickListener { view ->
+                Anim.press(view); openDetail(holiday, view, index)
+            }
+        }
+        if (list.isEmpty()) binding.empty.showEmptyState(
+            "Tidak ada hari libur bulan ini",
+            "Hari libur dan cuti bersama akan tampil di sini.")
+        else binding.empty.hideEmptyState()
+    }
+
+    private fun openDetail(holiday: Holiday, source: View, index: Int = 0) {
+        val transition = "detail_holiday_${holiday.id}_${holiday.date}_$index"
+        val detail = DetailFragment.newInstance(
+            transitionName = transition,
+            kind = "DETAIL LIBUR",
+            icon = R.drawable.ic3d_holiday,
+            title = holiday.name,
+            subtitle = Format.dateLong(holiday.date),
+            badge = holidayTypeLabel(holiday.type),
+            explain = holiday.description,
+            rows = listOf(
+                "Tanggal" to Format.dateLong(holiday.date),
+                "Jenis" to holidayTypeLabel(holiday.type),
+                "Keterangan" to holiday.description,
+                "Surat edaran" to (holiday.letterName
+                    ?: if (!holiday.letterUrl.isNullOrBlank())
+                        "Tersedia" else "Tidak ada surat edaran")
+            ),
+            actionLabel = if (!holiday.letterUrl.isNullOrBlank())
+                "Buka Surat Edaran" else null,
+            actionUrl = holiday.letterUrl,
+            actionSub = holiday.letterName?.let {
+                "$it · dibuka di aplikasi/browser untuk diunduh" }
+        )
+        (activity as? MainActivity)?.openDetail(detail, source, transition)
+    }
+
+    private fun renderMonth() { binding.monthLabel.text = viewModel.monthLabel() }
     private fun holidayTypeLabel(type: String?): String? = when (type?.lowercase()) {
         "national", "nasional" -> "Libur nasional"
         "collective", "cuti_bersama", "bersama" -> "Cuti bersama"
@@ -95,6 +321,7 @@ import kotlinx.coroutines.launch
         null, "" -> null
         else -> type.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
     }
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null
     }

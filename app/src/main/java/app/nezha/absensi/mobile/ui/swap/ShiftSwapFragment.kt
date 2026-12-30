@@ -18,7 +18,11 @@ import app.nezha.absensi.mobile.ui.common.ActionRows
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ConfirmSheet
 import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
+import app.nezha.absensi.mobile.ui.detail.DetailFragment
 import app.nezha.absensi.mobile.ui.common.setLoading
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -67,7 +71,9 @@ import kotlinx.coroutines.launch
                             is UiState.Error -> {
                                 binding.skeleton.root.isVisible = false
                                 binding.rows.isVisible = false
-                                showEmpty(true, "Gagal memuat tukar shift", ui.message)
+                                binding.empty.showEmptyState(
+                                    "Gagal memuat tukar shift", ui.message,
+                                    isError = true) { viewModel.refresh() }
                             }
                             is UiState.Success -> render(ui.data)
                         }
@@ -90,6 +96,9 @@ import kotlinx.coroutines.launch
                             if (msg.second) {
                                 formSheet?.dismiss(); formSheet = null
                                 confirmSheet?.dismiss(); confirmSheet = null
+                            } else {
+                                formSheet?.showError(msg.first)
+                                confirmSheet?.showError(msg.first)
                             }
                             viewModel.clearMessage()
                         }
@@ -118,6 +127,7 @@ import kotlinx.coroutines.launch
                     approveLabel = "Terima", rejectLabel = "Tolak",
                     onApprove = if (pending) ({ confirmRespond(swap, true) }) else null,
                     onReject = if (pending) ({ confirmRespond(swap, false) }) else null)
+                attachDetailClick(swap)
             }
         }
         if (mine.isNotEmpty()) {
@@ -127,10 +137,53 @@ import kotlinx.coroutines.launch
                     binding.rows, R.drawable.ic3d_swap,
                     swap.targetName?.let { "Tukar dengan $it" } ?: "Pengajuan tukar shift",
                     subtitle(swap), status = Format.statusLabel(swap.status))
+                attachDetailClick(swap)
             }
         }
         showEmpty(swaps.isEmpty(), "Belum ada tukar shift",
             "Ketuk Ajukan Tukar Shift untuk membuat permintaan.")
+    }
+    private fun attachDetailClick(swap: ShiftSwap) {
+        val row = binding.rows.getChildAt(binding.rows.childCount - 1) ?: return
+        row.setOnClickListener { view ->
+            Anim.press(view); openDetail(swap, view)
+        }
+    }
+    private fun openDetail(swap: ShiftSwap, source: View) {
+        val transition = "detail_swap_${swap.id}_${swap.incoming}"
+        val detail = DetailFragment.newInstance(
+            transitionName = transition,
+            kind = "DETAIL TUKAR SHIFT",
+            icon = R.drawable.ic3d_swap,
+            title = if (swap.incoming)
+                swap.requesterName?.let { "$it minta tukar shift" }
+                    ?: "Permintaan tukar shift"
+            else swap.targetName?.let { "Tukar dengan $it" }
+                ?: "Pengajuan tukar shift",
+            subtitle = subtitle(swap),
+            badge = Format.statusLabel(swap.status),
+            explain = when (swap.status?.lowercase()) {
+                "pending", "menunggu", "waiting", null, "" ->
+                    if (swap.incoming)
+                        "Permintaan ini menunggu keputusanmu. Ketuk Terima/Tolak pada daftar untuk merespons."
+                    else "Pengajuanmu menunggu respons rekan/atasan dan belum final."
+                "approved", "accepted", "disetujui" ->
+                    "Tukar shift sudah disetujui dan tercatat."
+                "rejected", "ditolak" -> "Tukar shift ditolak."
+                else -> null
+            },
+            rows = listOf(
+                "Arah" to if (swap.incoming) "Permintaan masuk" else "Pengajuan saya",
+                "Peminta" to swap.requesterName,
+                "Rekan tujuan" to swap.targetName,
+                "Tanggal tukar" to swap.date?.let { Format.dateLong(it) },
+                "Alasan" to swap.reason,
+                "Status" to Format.statusLabel(swap.status),
+                "Diajukan" to swap.createdAt?.let {
+                    "${Format.dateShort(it)} · ${Format.timeOf(it)}" }
+            )
+        )
+        (activity as? MainActivity)?.openDetail(detail, source, transition)
     }
     private fun subtitle(swap: ShiftSwap): String = listOf(
         swap.date?.let { Format.dateLong(it) }, swap.reason
@@ -147,11 +200,8 @@ import kotlinx.coroutines.launch
         }.show(parentFragmentManager, "swap-respond")
     }
     private fun showEmpty(empty: Boolean, title: String, sub: String) {
-        binding.empty.root.isVisible = empty
-        if (empty) {
-            binding.empty.emptyTitle.text = title
-            binding.empty.emptySub.text = sub
-        }
+        if (empty) binding.empty.showEmptyState(title, sub)
+        else binding.empty.hideEmptyState()
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null

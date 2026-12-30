@@ -44,6 +44,7 @@ fn outside_reason_required(kind: &str) -> ApiError {
         "holiday" => "Hari ini hari libur. Absen di luar jam kerja wajib disertai alasan.",
         "weekend" => "Hari ini akhir pekan. Absen di luar jam kerja wajib disertai alasan.",
         "early" => "Kamu absen jauh sebelum jam mulai shift. Absen di luar jam kerja wajib disertai alasan.",
+        "after_hours" => "Kamu absen jauh sesudah jam pulang shift. Absen di luar jam kerja wajib disertai alasan.",
         _ => "Absen di luar jam kerja wajib disertai alasan.",
     };
     api_resp(422, json!({
@@ -130,8 +131,9 @@ pub(crate) fn do_check_in(
         "INSERT INTO attendances(user_id,office_id,shift_id,date,check_in_at,
            check_in_lat,check_in_lng,check_in_distance_m,status,late_minutes,
            selfie_in_path,selfie_in_hash,device_id,face_score,face_verified,
-           note,outside_reason,outside_kind,is_outside_hours,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,1,?15,?16,?17,?18,
+           note,outside_reason,outside_kind,is_outside_hours,approval_status,
+           created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,1,?15,?16,?17,?18,?19,
            datetime('now'),datetime('now'))",
         params![user_id, loc.office_id, shift_id, moment.date,
                 format!("{} {}", moment.date, moment.hms),
@@ -140,7 +142,9 @@ pub(crate) fn do_check_in(
                 note,
                 if outside_kind.is_some() { Some(reason.clone()) } else { None },
                 outside_kind,
-                if outside_kind.is_some() { 1 } else { 0 }],
+                if outside_kind.is_some() { 1 } else { 0 },
+                // Luar jam tidak final: menunggu keputusan atasan/admin.
+                if outside_kind.is_some() { "pending" } else { "approved" }],
     );
     match result {
         Ok(_) => {
@@ -148,11 +152,20 @@ pub(crate) fn do_check_in(
             let note = if status == "telat" {
                 format!("Absen masuk tercatat pukul {} WIB (telat {late_minutes} menit).", moment.hms)
             } else if outside_kind.is_some() {
-                format!("Absen masuk di luar jam kerja tercatat pukul {} WIB.", moment.hms)
+                format!("Absen masuk di luar jam kerja tercatat pukul {} WIB dan menunggu persetujuan atasan/admin. Alasan: {reason}", moment.hms)
             } else {
                 format!("Absen masuk tercatat pukul {} WIB.", moment.hms)
             };
-            db::notify(c, user_id, "Absen masuk berhasil", &note, "attendance");
+            db::notify(c, user_id,
+                if outside_kind.is_some() { "Absen masuk menunggu persetujuan" } else { "Absen masuk berhasil" },
+                &note, "attendance");
+            if outside_kind.is_some() {
+                notifications::notify_approvers(c, user_id,
+                    "Absen luar jam menunggu persetujuan",
+                    &format!("{} absen masuk di luar jam kerja pada {} pukul {} WIB. Alasan: {reason}",
+                        user["name"].as_str().unwrap_or("Karyawan"), moment.date, moment.hms),
+                    "attendance", false);
+            }
             Ok(attendance_json(c, id))
         }
         Err(_) => Err(api_resp(409, json!({"message":"Kamu sudah absen masuk hari ini."}))),
@@ -165,7 +178,12 @@ pub async fn check_in(request: Request) -> Response {
     let c = db::conn();
     match do_check_in(&c, &user, &body, &now_moment()) {
         Ok(attendance) => resp(201, json!({
-            "message":"Absen masuk berhasil.", "attendance": attendance })),
+            "message": if attendance["approval_status"].as_str() == Some("pending") {
+                "Absen masuk di luar jam kerja tercatat dan menunggu persetujuan atasan/admin."
+            } else {
+                "Absen masuk berhasil."
+            },
+            "attendance": attendance })),
         Err(r) => r.into_response(),
     }
 }
@@ -181,18 +199,25 @@ struct AttendanceRow {
     shift_id: Option<i64>,
     outside_reason: Option<String>,
     outside_kind: Option<String>,
+    approval_status: String,
+    reviewed_by: Option<i64>,
+    reviewed_at: Option<String>,
+    review_note: Option<String>,
 }
 
 fn attendance_row(c: &rusqlite::Connection, user_id: i64, date: &str) -> Option<AttendanceRow> {
     c.query_row(
         "SELECT id,date,check_in_at,check_out_at,break_start_at,break_end_at,break_minutes,
-                shift_id,outside_reason,outside_kind
+                shift_id,outside_reason,outside_kind,approval_status,
+                reviewed_by,reviewed_at,review_note
          FROM attendances WHERE user_id=?1 AND date=?2",
         params![user_id, date],
         |r| Ok(AttendanceRow {
             id: r.get(0)?, date: r.get(1)?, check_in_at: r.get(2)?, check_out_at: r.get(3)?,
             break_start_at: r.get(4)?, break_end_at: r.get(5)?, break_minutes: r.get(6)?,
             shift_id: r.get(7)?, outside_reason: r.get(8)?, outside_kind: r.get(9)?,
+            approval_status: r.get(10)?, reviewed_by: r.get(11)?,
+            reviewed_at: r.get(12)?, review_note: r.get(13)?,
         }),
     ).ok()
 }
@@ -273,22 +298,55 @@ pub(crate) fn do_check_out(
         if checkout_outside { Some("late_checkout".to_string()) } else { None }
     });
     let outside_reason = if reason.is_empty() { row.outside_reason.clone() } else { Some(reason.clone()) };
+    // Status persetujuan sesudah pulang:
+    // - sudah ditolak: tetap ditolak (tidak dihitung, tanpa lembur);
+    // - pulang luar jam atau masuknya masih pending: pending
+    //   (keputusan lama atas check-in gugur bila pulang luar jam);
+    // - selain itu final (approved).
+    let approval_status = if row.approval_status == "rejected" {
+        "rejected"
+    } else if checkout_outside || row.approval_status == "pending" {
+        "pending"
+    } else {
+        "approved"
+    };
+    let (reviewed_by, reviewed_at, review_note) =
+        if checkout_outside && row.approval_status == "approved" {
+            (None, None, None)
+        } else {
+            (row.reviewed_by, row.reviewed_at.clone(), row.review_note.clone())
+        };
     let _ = c.execute(
         "UPDATE attendances SET check_out_at=?1,check_out_lat=?2,check_out_lng=?3,
            check_out_distance_m=?4,work_minutes=?5,selfie_out_path=?6,selfie_out_hash=?7,
            outside_reason=?8,outside_kind=?9,outside_minutes=?10,is_outside_hours=?11,
-           updated_at=datetime('now') WHERE id=?12",
+           approval_status=?12,reviewed_by=?13,reviewed_at=?14,review_note=?15,
+           updated_at=datetime('now') WHERE id=?16",
         params![format!("{} {}", moment.date, moment.hms), loc.lat, loc.lng, loc.distance_m,
                 work, selfie.0.clone(), selfie.1.clone(), outside_reason, outside_kind, outside_minutes,
-                if outside_minutes > 0 || outside_kind.is_some() { 1 } else { 0 }, row.id],
+                if outside_minutes > 0 || outside_kind.is_some() { 1 } else { 0 },
+                approval_status, reviewed_by, reviewed_at, review_note, row.id],
     );
-    db::notify(c, user_id, "Absen pulang berhasil",
-        &format!("Absen pulang tercatat pukul {} WIB. Total kerja {work} menit.", moment.hms),
+    db::notify(c, user_id,
+        if approval_status == "pending" { "Absen pulang menunggu persetujuan" } else { "Absen pulang berhasil" },
+        &format!("Absen pulang tercatat pukul {} WIB. Total kerja {work} menit.{}",
+            moment.hms,
+            if approval_status == "pending" {
+                " Absensi di luar jam kerja menunggu persetujuan atasan/admin."
+            } else { "" }),
         "attendance");
+    if checkout_outside && approval_status == "pending" {
+        notifications::notify_approvers(c, user_id,
+            "Absen luar jam menunggu persetujuan",
+            &format!("{} absen pulang di luar jam kerja pada {} pukul {} WIB. Alasan: {}",
+                user["name"].as_str().unwrap_or("Karyawan"), row.date, moment.hms,
+                outside_reason.clone().unwrap_or_default()),
+            "attendance", false);
+    }
     // Lembur luar jam pending dengan bukti selfie + lokasi pulang.
     // Indeks unik parsial attendance_id mencegah dobel.
     let mut overtime_outside = json!(null);
-    if outside_minutes > 0 {
+    if outside_minutes > 0 && approval_status != "rejected" {
         let (start_abs, end_abs) = if is_holiday || is_weekend {
             (in_minutes, out_abs)
         } else if checkout_outside && in_minutes >= window.0 - attendance_policy::EARLY_GRACE_MINUTES {
@@ -311,6 +369,9 @@ pub(crate) fn do_check_out(
             evidence_selfie_hash: Some(&selfie.1),
             evidence_lat: Some(loc.lat),
             evidence_lng: Some(loc.lng),
+            attachment_name: None,
+            attachment_path: None,
+            attachment_mime: None,
         }) {
             overtime_outside = overtime_json(c, overtime_id);
             db::notify(c, user_id, "Lembur luar jam diajukan",
@@ -334,7 +395,11 @@ pub async fn check_out(request: Request) -> Response {
     let c = db::conn();
     match do_check_out(&c, &user, &body, &now_moment()) {
         Ok(result) => resp(200, json!({
-            "message":"Absen pulang berhasil.",
+            "message": if result["attendance"]["approval_status"].as_str() == Some("pending") {
+                "Absen pulang di luar jam kerja tercatat dan menunggu persetujuan atasan/admin."
+            } else {
+                "Absen pulang berhasil."
+            },
             "attendance": result["attendance"].clone(),
             "overtime_outside_hours": result["overtime_outside_hours"].clone(),
         })),
@@ -447,13 +512,12 @@ pub async fn attendance_history(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let month = month_param(&request);
+    let (start, end) = month_range(&month);
     let c = db::conn();
-    let ids: Vec<i64> = c.prepare(
-        "SELECT id FROM attendances WHERE user_id=?1 AND substr(date,1,7)=?2 ORDER BY date DESC")
-        .and_then(|mut s| s.query_map(params![user_id, month], |r| r.get(0))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect()))
-        .unwrap_or_default();
-    let history: Vec<Value> = ids.iter().map(|id| attendance_json(&c, *id)).collect();
+    let history = super::presenters::attendances_json(
+        &c,
+        "WHERE a.user_id=?1 AND a.date>=?2 AND a.date<?3 ORDER BY a.date DESC",
+        &[&user_id, &start, &end],
+    );
     resp(200, json!({"month": month, "history": history}))
 }
-

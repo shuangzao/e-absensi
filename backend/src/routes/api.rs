@@ -7,6 +7,10 @@ pub fn routes(route: &mut Router) {
     route.post("/api/auth/login", handlers::login);
     route.post("/api/auth/google", handlers::google_login);
     route.get("/api/me", handlers::me);
+    route.patch("/api/me", handlers::update_me);
+    route.post("/api/me/avatar", handlers::upload_avatar);
+    // Berkas unggahan publik: avatar, lampiran, surat hari libur.
+    route.get("/files/{kind}/{filename}", handlers::serve_file);
     route.get("/api/dashboard", handlers::dashboard);
     route.get("/api/offices", handlers::offices);
     route.get("/api/shifts", handlers::shifts);
@@ -47,6 +51,8 @@ pub fn routes(route: &mut Router) {
     route.post("/api/admin/employees/{id}/reset-face", admin::api_reset_face);
     route.get("/api/admin/attendance", admin::api_attendance);
     route.get("/api/admin/approvals", admin::api_approvals);
+    route.post("/api/admin/attendance/{id}/approve", admin::api_approve_attendance);
+    route.post("/api/admin/attendance/{id}/reject", admin::api_reject_attendance);
     route.post("/api/admin/leave/{id}/approve", admin::api_approve_leave);
     route.post("/api/admin/leave/{id}/reject", admin::api_reject_leave);
     route.post("/api/admin/overtime/{id}/approve", admin::api_approve_overtime);

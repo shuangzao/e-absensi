@@ -10,7 +10,8 @@ use rusqlite::params;
 use serde_json::{Value, json};
 
 use crate::http::handlers::{
-    attendance_json, auth, err_code, office_json, resp, shift_json, user_json,
+    attendances_json, auth, err_code, leaves_json, month_range, office_json, offices_json,
+    overtimes_json, resp, shift_json, shifts_json, user_json, users_json,
 };
 use crate::application::approvals as approvals_app;
 use crate::domain::approval::ApprovalKind;
@@ -60,132 +61,130 @@ pub(crate) fn path_id(request: &Request, segment: usize) -> Option<i64> {
 // ---------- Data bersama halaman & API ----------
 
 pub(crate) fn employees_data(c: &rusqlite::Connection) -> Value {
-    let ids: Vec<i64> = c
-        .prepare("SELECT id FROM users ORDER BY role DESC, name ASC")
-        .and_then(|mut s| {
-            s.query_map([], |r| r.get(0))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    let items: Vec<Value> = ids
-        .iter()
-        .map(|id| {
-            let mut user = user_json(c, *id);
-            if let Some(office_id) = user["office_id"].as_i64() {
-                user["office_name"] = office_json(c, office_id)["name"].clone();
-            }
-            if let Some(shift_id) = user["shift_id"].as_i64() {
-                user["shift_name"] = shift_json(c, shift_id)["name"].clone();
-            }
-            user
-        })
-        .collect();
-    json!(items)
+    // Satu query JOIN (kantor/shift/atasan/status wajah ikut).
+    json!(users_json(c, "role"))
 }
 
 pub(crate) fn attendance_data(c: &rusqlite::Connection, date: &str) -> Value {
-    let ids: Vec<i64> = c
-        .prepare("SELECT id FROM attendances WHERE date=?1 ORDER BY check_in_at ASC")
-        .and_then(|mut s| {
-            s.query_map(params![date], |r| r.get(0))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    let items: Vec<Value> = ids
-        .iter()
-        .map(|id| {
-            let mut att = attendance_json(c, *id);
-            let user_id: i64 = c
-                .query_row("SELECT user_id FROM attendances WHERE id=?1", params![id], |r| {
-                    r.get(0)
-                })
-                .unwrap_or_default();
-            let user = user_json(c, user_id);
-            att["user_id"] = json!(user_id);
-            att["employee_name"] = user["name"].clone();
-            att["position"] = user["position"].clone();
-            att
-        })
-        .collect();
-    json!(items)
+    json!(attendances_json(
+        c,
+        "WHERE a.date=?1 ORDER BY a.check_in_at ASC",
+        &[&date],
+    ))
 }
 
-pub(crate) fn approvals_data(c: &rusqlite::Connection) -> (Value, Value, Value, Value) {
-    let collect = |sql: &str, kind: ApprovalKind| -> Value {
-        let ids: Vec<i64> = c
-            .prepare(sql)
-            .and_then(|mut stmt| {
-                stmt.query_map([], |r| r.get(0))
-                    .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            })
-            .unwrap_or_default();
-        json!(ids.iter().map(|id| approvals_app::item_json(c, kind, *id)).collect::<Vec<_>>())
+/// Approval admin: semua status (pending didahulukan), satu query
+/// per jenis. Urutan tuple: absensi, izin, lembur, tukar, wajah.
+pub(crate) fn approvals_data(c: &rusqlite::Connection) -> (Value, Value, Value, Value, Value) {
+    let attendances = attendances_json(
+        c,
+        "ORDER BY (a.approval_status='pending') DESC, a.id DESC LIMIT 100",
+        &[],
+    );
+    let leaves = leaves_json(
+        c,
+        "ORDER BY (l.status='pending') DESC, l.id DESC LIMIT 100",
+        &[],
+    );
+    let overtimes = overtimes_json(
+        c,
+        "ORDER BY (o.status='pending') DESC, o.id DESC LIMIT 100",
+        &[],
+    );
+    let shift_swaps = crate::application::shift_swaps::shift_swaps_json(
+        c,
+        "ORDER BY (w.status='pending_approval') DESC, w.id DESC LIMIT 100",
+        &[],
+    );
+    let face_changes = approvals_app::face_changes_json(
+        c,
+        "ORDER BY (f.status='pending') DESC, f.id DESC LIMIT 100",
+        &[],
+    );
+    let tag = |items: Vec<Value>, kind: &str| -> Value {
+        json!(items.into_iter().map(|mut item| {
+            item["kind"] = json!(kind);
+            item
+        }).collect::<Vec<_>>())
     };
     (
-        collect("SELECT id FROM leave_requests ORDER BY (status='pending') DESC, id DESC LIMIT 100",
-                ApprovalKind::Leave),
-        collect("SELECT id FROM overtimes ORDER BY (status='pending') DESC, id DESC LIMIT 100",
-                ApprovalKind::Overtime),
-        collect("SELECT id FROM shift_swaps ORDER BY (status='pending_approval') DESC, id DESC LIMIT 100",
-                ApprovalKind::ShiftSwap),
-        collect("SELECT id FROM face_change_requests ORDER BY (status='pending') DESC, id DESC LIMIT 100",
-                ApprovalKind::FaceChange),
+        tag(attendances, "attendance"),
+        tag(leaves, "leave"),
+        tag(overtimes, "overtime"),
+        tag(shift_swaps, "shift-swap"),
+        tag(face_changes, "face-change"),
     )
 }
 
 pub(crate) fn offices_data(c: &rusqlite::Connection) -> Value {
-    let ids: Vec<i64> = c
-        .prepare("SELECT id FROM offices ORDER BY id")
-        .and_then(|mut s| {
-            s.query_map([], |r| r.get(0))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    json!(ids.iter().map(|id| office_json(c, *id)).collect::<Vec<_>>())
+    json!(offices_json(c))
 }
 
 pub(crate) fn shifts_data(c: &rusqlite::Connection) -> Value {
-    let ids: Vec<i64> = c
-        .prepare("SELECT id FROM shifts ORDER BY id")
-        .and_then(|mut s| {
-            s.query_map([], |r| r.get(0))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    json!(ids.iter().map(|id| shift_json(c, *id)).collect::<Vec<_>>())
+    json!(shifts_json(c))
 }
 
 pub(crate) fn dashboard_data(c: &rusqlite::Connection) -> Value {
     let (today, _, _) = clock::now_wib();
     let month = clock::month_wib();
-    let count = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> i64 {
-        c.query_row(sql, p, |r| r.get(0)).unwrap_or(0)
-    };
+    let (month_start, month_end) = month_range(&month);
+    // Satu query gabungan untuk semua statistik. Hadir hari ini
+    // menghitung pending juga (orangnya ada, belum final) tetapi
+    // tidak yang ditolak; hadir bulan ini hanya yang final.
+    let stats = c
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM users),
+               (SELECT COUNT(*) FROM attendances WHERE date=?1
+                  AND check_in_at IS NOT NULL AND approval_status<>'rejected'),
+               (SELECT COUNT(*) FROM attendances WHERE date=?1 AND status='telat'
+                  AND approval_status<>'rejected'),
+               (SELECT COUNT(*) FROM attendances WHERE date=?1
+                  AND break_start_at IS NOT NULL AND break_end_at IS NULL
+                  AND approval_status<>'rejected'),
+               (SELECT COUNT(*) FROM attendances WHERE date=?1
+                  AND check_out_at IS NOT NULL AND approval_status<>'rejected'),
+               (SELECT COUNT(*) FROM leave_requests WHERE status='pending'),
+               (SELECT COUNT(*) FROM overtimes WHERE status='pending'),
+               (SELECT COUNT(*) FROM shift_swaps WHERE status='pending_approval'),
+               (SELECT COUNT(*) FROM face_change_requests WHERE status='pending'),
+               (SELECT COUNT(*) FROM face_templates),
+               (SELECT COUNT(*) FROM users WHERE device_flagged=1),
+               (SELECT COUNT(*) FROM attendances WHERE date>=?2 AND date<?3
+                  AND check_in_at IS NOT NULL AND approval_status='approved'),
+               (SELECT COUNT(*) FROM attendances WHERE approval_status='pending'),
+               (SELECT COUNT(*) FROM attendances WHERE date=?1
+                  AND approval_status='pending')",
+            params![today, month_start, month_end],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?, r.get::<_, i64>(7)?, r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?, r.get::<_, i64>(10)?, r.get::<_, i64>(11)?,
+                    r.get::<_, i64>(12)?, r.get::<_, i64>(13)?,
+                ))
+            },
+        )
+        .unwrap_or((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
     json!({
         "date": today,
         "month": month,
-        "total_employees": count("SELECT COUNT(*) FROM users", &[]),
-        "total_users": count("SELECT COUNT(*) FROM users", &[]),
-        "present_today": count(
-            "SELECT COUNT(*) FROM attendances WHERE date=?1 AND check_in_at IS NOT NULL", &[&today]),
-        "late_today": count(
-            "SELECT COUNT(*) FROM attendances WHERE date=?1 AND status='telat'", &[&today]),
-        "on_break_now": count(
-            "SELECT COUNT(*) FROM attendances WHERE date=?1 AND break_start_at IS NOT NULL AND break_end_at IS NULL",
-            &[&today]),
-        "checked_out_today": count(
-            "SELECT COUNT(*) FROM attendances WHERE date=?1 AND check_out_at IS NOT NULL", &[&today]),
-        "pending_leave": count("SELECT COUNT(*) FROM leave_requests WHERE status='pending'", &[]),
-        "pending_overtime": count("SELECT COUNT(*) FROM overtimes WHERE status='pending'", &[]),
-        "pending_shift_swap": count(
-            "SELECT COUNT(*) FROM shift_swaps WHERE status='pending_approval'", &[]),
-        "pending_face_change": count(
-            "SELECT COUNT(*) FROM face_change_requests WHERE status='pending'", &[]),
-        "face_enrolled": count("SELECT COUNT(*) FROM face_templates", &[]),
-        "device_flagged": count("SELECT COUNT(*) FROM users WHERE device_flagged=1", &[]),
-        "present_month": count(
-            "SELECT COUNT(*) FROM attendances WHERE substr(date,1,7)=?1 AND check_in_at IS NOT NULL",
-            &[&month]),
+        "total_employees": stats.0,
+        "total_users": stats.0,
+        "present_today": stats.1,
+        "late_today": stats.2,
+        "on_break_now": stats.3,
+        "checked_out_today": stats.4,
+        "pending_leave": stats.5,
+        "pending_overtime": stats.6,
+        "pending_shift_swap": stats.7,
+        "pending_face_change": stats.8,
+        "face_enrolled": stats.9,
+        "device_flagged": stats.10,
+        "present_month": stats.11,
+        "pending_attendance": stats.12,
+        "pending_attendance_today": stats.13,
     })
 }
 
@@ -198,6 +197,7 @@ pub(crate) fn report_data(c: &rusqlite::Connection, month: &str) -> Value {
 
 pub(crate) fn kind_of_table(table: &str) -> ApprovalKind {
     match table {
+        "attendances" => ApprovalKind::Attendance,
         "overtimes" => ApprovalKind::Overtime,
         "shift_swaps" => ApprovalKind::ShiftSwap,
         "face_change_requests" => ApprovalKind::FaceChange,
@@ -298,6 +298,18 @@ pub(crate) fn update_employee(c: &rusqlite::Connection, id: i64, body: &Value) -
     let base_salary = body["base_salary"].as_i64()
         .filter(|v| *v >= 0)
         .unwrap_or_else(|| current["base_salary"].as_i64().unwrap_or_default());
+    // Divisi/kontak: kunci hadir = ubah (termasuk dikosongkan).
+    let text_field = |key: &str, max_len: usize| -> Option<String> {
+        if body.get(key).is_some() {
+            Some(body[key].as_str().map(str::trim)
+                .filter(|v| v.len() <= max_len).unwrap_or_default().to_string())
+        } else {
+            current[key].as_str().map(str::to_string)
+        }
+    };
+    let division = text_field("division", 100).unwrap_or_default();
+    let phone = text_field("phone", 32).unwrap_or_default();
+    let address = text_field("address", 500).unwrap_or_default();
     // Atasan: kunci hadir = ubah (null/kosong = tanpa atasan), tidak
     // hadir = pertahankan. Atasan harus ada, bukan diri sendiri, dan
     // tidak membentuk siklus rantai atasan.
@@ -314,21 +326,22 @@ pub(crate) fn update_employee(c: &rusqlite::Connection, id: i64, body: &Value) -
                 if !exists {
                     return Err(err_code(422, "validation", "Atasan tidak ditemukan."));
                 }
-                let mut cursor = Some(supervisor_id);
-                for _ in 0..100 {
-                    match cursor {
-                        Some(current_id) if current_id == id => {
-                            return Err(err_code(422, "validation",
-                                "Atasan itu membentuk siklus rantai atasan."));
-                        }
-                        Some(current_id) => {
-                            cursor = c.query_row(
-                                "SELECT supervisor_id FROM users WHERE id=?1",
-                                params![current_id], |r| r.get::<_, Option<i64>>(0))
-                                .ok().flatten();
-                        }
-                        None => break,
-                    }
+                // Siklus rantai atasan dicek satu query rekursif.
+                let cycle: bool = c.query_row(
+                    "WITH RECURSIVE chain(id, supervisor_id, depth) AS (
+                       SELECT id, supervisor_id, 0 FROM users WHERE id=?1
+                       UNION ALL
+                       SELECT u.id, u.supervisor_id, chain.depth + 1
+                       FROM users u JOIN chain ON u.id = chain.supervisor_id
+                       WHERE chain.depth < 100
+                     )
+                     SELECT COUNT(*) FROM chain WHERE id=?2",
+                    params![supervisor_id, id],
+                    |r| r.get::<_, i64>(0),
+                ).map(|n| n > 0).unwrap_or(false);
+                if cycle {
+                    return Err(err_code(422, "validation",
+                        "Atasan itu membentuk siklus rantai atasan."));
                 }
                 Some(supervisor_id)
             }
@@ -339,8 +352,10 @@ pub(crate) fn update_employee(c: &rusqlite::Connection, id: i64, body: &Value) -
     };
     let _ = c.execute(
         "UPDATE users SET name=?1,position=?2,role=?3,office_id=?4,shift_id=?5,
-         base_salary=?6,supervisor_id=?7,updated_at=datetime('now') WHERE id=?8",
-        params![name, position, role, office_id, shift_id, base_salary, supervisor_id, id]);
+         base_salary=?6,supervisor_id=?7,division=?8,phone=?9,address=?10,
+         updated_at=datetime('now') WHERE id=?11",
+        params![name, position, role, office_id, shift_id, base_salary, supervisor_id,
+                division, phone, address, id]);
     Ok(user_json(c, id))
 }
 

@@ -1,4 +1,5 @@
-//! Handler pengajuan izin/cuti dan lembur manual.
+//! Handler pengajuan izin/cuti dan lembur manual, termasuk
+//! lampiran opsional (PDF/DOCX/gambar, maks 5 MB).
 
 use laravel::prelude::*;
 use rusqlite::params;
@@ -7,25 +8,116 @@ use serde_json::{Value, json};
 use super::common::*;
 use crate::application::overtime as overtime_app;
 use crate::infrastructure::notifications;
-use crate::services::{clock, db};
+use crate::services::{clock, db, files};
+
+pub(crate) struct SavedAttachment {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) mime: String,
+}
+
+/// Lampiran opsional dari body `{attachment_name, attachment_mime,
+/// attachment_base64}`. Tanpa ketiganya = None (tetap jalan);
+/// sebagian terisi tanpa base64 = 422. Berkas disimpan lebih dulu;
+/// pemanggil menghapusnya bila insert gagal.
+pub(crate) fn attachment_from_body(
+    body: &Value,
+    owner_id: i64,
+) -> Result<Option<SavedAttachment>, Response> {
+    let base64 = body["attachment_base64"].as_str().filter(|v| !v.trim().is_empty());
+    let name = body["attachment_name"].as_str().filter(|v| !v.trim().is_empty());
+    let mime = body["attachment_mime"].as_str().filter(|v| !v.trim().is_empty());
+    if base64.is_none() && name.is_none() && mime.is_none() {
+        return Ok(None);
+    }
+    let Some(base64) = base64 else {
+        return Err(err_code(422, "attachment_invalid",
+            "Lampiran wajib menyertakan attachment_base64."));
+    };
+    let decoded = files::decode_upload(
+        base64,
+        mime,
+        files::MAX_ATTACHMENT_BYTES,
+        &["pdf", "docx", "jpg", "png", "webp"],
+    )
+    .map_err(|message| err_code(422, "attachment_invalid", &message))?;
+    let display_name = files::sanitize_attachment_name(name, decoded.ext)
+        .map_err(|message| err_code(422, "attachment_invalid", &message))?;
+    let Some(path) = files::save_upload(
+        "attachments",
+        &format!("user-{owner_id}"),
+        &decoded.bytes,
+        decoded.ext,
+    ) else {
+        return Err(err_code(500, "server_error", "Lampiran gagal disimpan di server."));
+    };
+    Ok(Some(SavedAttachment {
+        name: display_name,
+        path,
+        mime: decoded.mime.to_string(),
+    }))
+}
+
+fn attachment_fields(
+    name: Option<String>,
+    path: Option<String>,
+    mime: Option<String>,
+) -> (Value, Value, Value) {
+    (
+        json!(name),
+        json!(files::url_of("attachments", path.as_deref())),
+        json!(mime),
+    )
+}
 
 // ---------- Izin / cuti ----------
 
+const LEAVE_SELECT: &str = "SELECT l.id,l.type,l.start_date,l.end_date,l.reason,l.status,
+        l.created_at,l.reviewed_by,l.reviewed_at,l.review_note,l.user_id,
+        l.attachment_name,l.attachment_path,l.attachment_mime,u.name
+     FROM leave_requests l JOIN users u ON u.id=l.user_id";
+
+fn leave_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let (attachment_name, attachment_url, attachment_mime) = attachment_fields(
+        r.get::<_, Option<String>>(11)?,
+        r.get::<_, Option<String>>(12)?,
+        r.get::<_, Option<String>>(13)?,
+    );
+    Ok(json!({
+        "id":r.get::<_,i64>(0)?,"type":r.get::<_,String>(1)?,
+        "start_date":r.get::<_,String>(2)?,"end_date":r.get::<_,String>(3)?,
+        "reason":r.get::<_,String>(4)?,"status":r.get::<_,String>(5)?,
+        "created_at":r.get::<_,Option<String>>(6)?,
+        "reviewed_by":r.get::<_,Option<i64>>(7)?,
+        "reviewed_at":r.get::<_,Option<String>>(8)?,
+        "review_note":r.get::<_,Option<String>>(9)?,
+        "user_id":r.get::<_,i64>(10)?,
+        "attachment_name":attachment_name,
+        "attachment_url":attachment_url,
+        "attachment_mime":attachment_mime,
+        "employee_name":r.get::<_,String>(14)?
+    }))
+}
+
 pub(crate) fn leave_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(
-        "SELECT id,type,start_date,end_date,reason,status,created_at,reviewed_by,reviewed_at,review_note,user_id FROM leave_requests WHERE id=?1",
-        params![id],
-        |r| Ok(json!({
-            "id":r.get::<_,i64>(0)?,"type":r.get::<_,String>(1)?,
-            "start_date":r.get::<_,String>(2)?,"end_date":r.get::<_,String>(3)?,
-            "reason":r.get::<_,String>(4)?,"status":r.get::<_,String>(5)?,
-            "created_at":r.get::<_,Option<String>>(6)?,
-            "reviewed_by":r.get::<_,Option<i64>>(7)?,
-            "reviewed_at":r.get::<_,Option<String>>(8)?,
-            "review_note":r.get::<_,Option<String>>(9)?,
-            "user_id":r.get::<_,i64>(10)?
-        })),
-    ).unwrap_or_else(|_| json!(null))
+    c.query_row(&format!("{LEAVE_SELECT} WHERE l.id=?1"), params![id], leave_from_row)
+        .unwrap_or_else(|_| json!(null))
+}
+
+/// Daftar izin satu query; `where_order` potongan SQL internal tetap.
+pub(crate) fn leaves_json(
+    c: &rusqlite::Connection,
+    where_order: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Vec<Value> {
+    let sql = format!("{LEAVE_SELECT} {where_order}");
+    match c.prepare(&sql) {
+        Ok(mut stmt) => stmt
+            .query_map(params, leave_from_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub async fn create_leave(request: Request) -> Response {
@@ -53,10 +145,19 @@ pub async fn create_leave(request: Request) -> Response {
     if overlap > 0 {
         return resp(409, json!({"message":"Sudah ada pengajuan izin/cuti pada tanggal tersebut."}));
     }
+    let attachment = match attachment_from_body(&body, user_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let (att_name, att_path, att_mime) = match &attachment {
+        Some(a) => (Some(a.name.as_str()), Some(a.path.as_str()), Some(a.mime.as_str())),
+        None => (None, None, None),
+    };
     match c.execute(
-        "INSERT INTO leave_requests(user_id,type,start_date,end_date,reason,status,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,'pending',datetime('now'),datetime('now'))",
-        params![user_id, kind, start, end, reason],
+        "INSERT INTO leave_requests(user_id,type,start_date,end_date,reason,status,
+           attachment_name,attachment_path,attachment_mime,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8,datetime('now'),datetime('now'))",
+        params![user_id, kind, start, end, reason, att_name, att_path, att_mime],
     ) {
         Ok(_) => {
             let id = c.last_insert_rowid();
@@ -68,7 +169,12 @@ pub async fn create_leave(request: Request) -> Response {
                 "leave", false);
             resp(201, json!({"message":"Pengajuan izin/cuti terkirim.","leave":leave_json(&c, id)}))
         }
-        Err(_) => resp(500, json!({"message":"Pengajuan gagal disimpan."})),
+        Err(_) => {
+            if let Some(a) = &attachment {
+                files::delete_upload("attachments", &a.path);
+            }
+            resp(500, json!({"message":"Pengajuan gagal disimpan."}))
+        }
     }
 }
 
@@ -76,70 +182,94 @@ pub async fn list_leave(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let ids: Vec<i64> = c.prepare(
-        "SELECT id FROM leave_requests WHERE user_id=?1 ORDER BY id DESC LIMIT 100")
-        .and_then(|mut s| s.query_map(params![user_id], |r| r.get(0))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect()))
-        .unwrap_or_default();
-    let items: Vec<Value> = ids.iter().map(|id| leave_json(&c, *id)).collect();
+    let items = leaves_json(&c, "WHERE l.user_id=?1 ORDER BY l.id DESC LIMIT 100", &[&user_id]);
     resp(200, json!({"leave_requests": items.clone(), "leaves": items}))
 }
 
 // ---------- Lembur ----------
 
-pub(crate) fn overtime_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(
-        "SELECT id,date,start_time,end_time,hours,reason,status,amount,created_at,reviewed_by,reviewed_at,review_note,user_id,
-                source,attendance_id,minutes,evidence_selfie_path,evidence_selfie_hash,evidence_lat,evidence_lng,
-                base_salary_snapshot,rate_divisor,first_multiplier,next_multiplier,hourly_rate,
-                first_hours,next_hours,first_amount,next_amount
-         FROM overtimes WHERE id=?1",
-        params![id],
-        |r| {
-            let amount = r.get::<_, i64>(7)?;
-            let first_amount = r.get::<_, i64>(27)?;
-            let next_amount = r.get::<_, i64>(28)?;
-            Ok(json!({
-                "id":r.get::<_,i64>(0)?,"date":r.get::<_,String>(1)?,
-                "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
-                "hours":r.get::<_,f64>(4)?,"reason":r.get::<_,String>(5)?,
-                "status":r.get::<_,String>(6)?,"amount":amount,
-                "created_at":r.get::<_,Option<String>>(8)?,
-                "reviewed_by":r.get::<_,Option<i64>>(9)?,
-                "reviewed_at":r.get::<_,Option<String>>(10)?,
-                "review_note":r.get::<_,Option<String>>(11)?,
-                "user_id":r.get::<_,i64>(12)?,
-                "source":r.get::<_,String>(13)?,
-                "attendance_id":r.get::<_,Option<i64>>(14)?,
-                "minutes":r.get::<_,i64>(15)?,
-                "evidence":{
-                    "selfie_path":r.get::<_,Option<String>>(16)?,
-                    "selfie_hash":r.get::<_,Option<String>>(17)?,
-                    "latitude":r.get::<_,Option<f64>>(18)?,
-                    "longitude":r.get::<_,Option<f64>>(19)?,
-                    "lat":r.get::<_,Option<f64>>(18)?,
-                    "lng":r.get::<_,Option<f64>>(19)?
-                },
-                "evidence_selfie_path":r.get::<_,Option<String>>(16)?,
-                "evidence_selfie_hash":r.get::<_,Option<String>>(17)?,
-                "evidence_lat":r.get::<_,Option<f64>>(18)?,
-                "evidence_lng":r.get::<_,Option<f64>>(19)?,
-                "breakdown":{
-                    "base_salary":r.get::<_,i64>(20)?,
-                    "divisor":r.get::<_,f64>(21)?,
-                    "first_multiplier":r.get::<_,f64>(22)?,
-                    "next_multiplier":r.get::<_,f64>(23)?,
-                    "hourly_rate":r.get::<_,f64>(24)?,
-                    "first_hours":r.get::<_,f64>(25)?,
-                    "next_hours":r.get::<_,f64>(26)?,
-                    "first_amount":first_amount,
-                    "next_amount":next_amount,
-                    "amount":amount,
-                    "legacy": first_amount + next_amount == 0 && amount > 0
-                }
-            }))
+const OVERTIME_SELECT: &str = "SELECT o.id,o.date,o.start_time,o.end_time,o.hours,o.reason,
+        o.status,o.amount,o.created_at,o.reviewed_by,o.reviewed_at,o.review_note,o.user_id,
+        o.source,o.attendance_id,o.minutes,o.evidence_selfie_path,o.evidence_selfie_hash,
+        o.evidence_lat,o.evidence_lng,
+        o.base_salary_snapshot,o.rate_divisor,o.first_multiplier,o.next_multiplier,o.hourly_rate,
+        o.first_hours,o.next_hours,o.first_amount,o.next_amount,
+        o.attachment_name,o.attachment_path,o.attachment_mime,u.name
+     FROM overtimes o JOIN users u ON u.id=o.user_id";
+
+fn overtime_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let amount = r.get::<_, i64>(7)?;
+    let first_amount = r.get::<_, i64>(27)?;
+    let next_amount = r.get::<_, i64>(28)?;
+    let (attachment_name, attachment_url, attachment_mime) = attachment_fields(
+        r.get::<_, Option<String>>(29)?,
+        r.get::<_, Option<String>>(30)?,
+        r.get::<_, Option<String>>(31)?,
+    );
+    Ok(json!({
+        "id":r.get::<_,i64>(0)?,"date":r.get::<_,String>(1)?,
+        "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
+        "hours":r.get::<_,f64>(4)?,"reason":r.get::<_,String>(5)?,
+        "status":r.get::<_,String>(6)?,"amount":amount,
+        "created_at":r.get::<_,Option<String>>(8)?,
+        "reviewed_by":r.get::<_,Option<i64>>(9)?,
+        "reviewed_at":r.get::<_,Option<String>>(10)?,
+        "review_note":r.get::<_,Option<String>>(11)?,
+        "user_id":r.get::<_,i64>(12)?,
+        "source":r.get::<_,String>(13)?,
+        "attendance_id":r.get::<_,Option<i64>>(14)?,
+        "minutes":r.get::<_,i64>(15)?,
+        "evidence":{
+            "selfie_path":r.get::<_,Option<String>>(16)?,
+            "selfie_hash":r.get::<_,Option<String>>(17)?,
+            "latitude":r.get::<_,Option<f64>>(18)?,
+            "longitude":r.get::<_,Option<f64>>(19)?,
+            "lat":r.get::<_,Option<f64>>(18)?,
+            "lng":r.get::<_,Option<f64>>(19)?
         },
-    ).unwrap_or_else(|_| json!(null))
+        "evidence_selfie_path":r.get::<_,Option<String>>(16)?,
+        "evidence_selfie_hash":r.get::<_,Option<String>>(17)?,
+        "evidence_lat":r.get::<_,Option<f64>>(18)?,
+        "evidence_lng":r.get::<_,Option<f64>>(19)?,
+        "breakdown":{
+            "base_salary":r.get::<_,i64>(20)?,
+            "divisor":r.get::<_,f64>(21)?,
+            "first_multiplier":r.get::<_,f64>(22)?,
+            "next_multiplier":r.get::<_,f64>(23)?,
+            "hourly_rate":r.get::<_,f64>(24)?,
+            "first_hours":r.get::<_,f64>(25)?,
+            "next_hours":r.get::<_,f64>(26)?,
+            "first_amount":first_amount,
+            "next_amount":next_amount,
+            "amount":amount,
+            "legacy": first_amount + next_amount == 0 && amount > 0
+        },
+        "attachment_name":attachment_name,
+        "attachment_url":attachment_url,
+        "attachment_mime":attachment_mime,
+        "employee_name":r.get::<_,String>(32)?
+    }))
+}
+
+pub(crate) fn overtime_json(c: &rusqlite::Connection, id: i64) -> Value {
+    c.query_row(&format!("{OVERTIME_SELECT} WHERE o.id=?1"), params![id], overtime_from_row)
+        .unwrap_or_else(|_| json!(null))
+}
+
+/// Daftar lembur satu query; `where_order` potongan SQL internal tetap.
+pub(crate) fn overtimes_json(
+    c: &rusqlite::Connection,
+    where_order: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Vec<Value> {
+    let sql = format!("{OVERTIME_SELECT} {where_order}");
+    match c.prepare(&sql) {
+        Ok(mut stmt) => stmt
+            .query_map(params, overtime_from_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub async fn create_overtime(request: Request) -> Response {
@@ -166,6 +296,10 @@ pub async fn create_overtime(request: Request) -> Response {
     if reason.is_empty() {
         return resp(422, json!({"message":"Alasan lembur wajib diisi."}));
     }
+    let attachment = match attachment_from_body(&body, user_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
     let c = db::conn();
     match overtime_app::insert_overtime(&c, &overtime_app::NewOvertime {
         user_id,
@@ -180,6 +314,9 @@ pub async fn create_overtime(request: Request) -> Response {
         evidence_selfie_hash: None,
         evidence_lat: None,
         evidence_lng: None,
+        attachment_name: attachment.as_ref().map(|a| a.name.as_str()),
+        attachment_path: attachment.as_ref().map(|a| a.path.as_str()),
+        attachment_mime: attachment.as_ref().map(|a| a.mime.as_str()),
     }) {
         Some(id) => {
             let hours = (minutes as f64 / 60.0 * 100.0).round() / 100.0;
@@ -191,7 +328,12 @@ pub async fn create_overtime(request: Request) -> Response {
                 "overtime", false);
             resp(201, json!({"message":"Pengajuan lembur terkirim.","overtime":overtime_json(&c, id)}))
         }
-        None => resp(500, json!({"message":"Pengajuan lembur gagal disimpan."})),
+        None => {
+            if let Some(a) = &attachment {
+                files::delete_upload("attachments", &a.path);
+            }
+            resp(500, json!({"message":"Pengajuan lembur gagal disimpan."}))
+        }
     }
 }
 
@@ -199,12 +341,6 @@ pub async fn list_overtime(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let ids: Vec<i64> = c.prepare(
-        "SELECT id FROM overtimes WHERE user_id=?1 ORDER BY id DESC LIMIT 100")
-        .and_then(|mut s| s.query_map(params![user_id], |r| r.get(0))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect()))
-        .unwrap_or_default();
-    let items: Vec<Value> = ids.iter().map(|id| overtime_json(&c, *id)).collect();
+    let items = overtimes_json(&c, "WHERE o.user_id=?1 ORDER BY o.id DESC LIMIT 100", &[&user_id]);
     resp(200, json!({"overtimes": items}))
 }
-

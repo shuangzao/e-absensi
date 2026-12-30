@@ -23,7 +23,9 @@ import app.nezha.absensi.mobile.databinding.FragmentProfileBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ConfirmSheet
+import app.nezha.absensi.mobile.data.model.User
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.bindAvatar
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -32,6 +34,10 @@ import kotlinx.coroutines.launch
     private val binding get() = _binding!!
     private val viewModel: ProfileViewModel by viewModels()
     private var shimmer: android.animation.ObjectAnimator? = null
+    private var currentUser: User? = null
+    private var currentOffice: String? = null
+    private var currentShift: String? = null
+    private var editSheet: EditProfileSheet? = null
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()) { granted ->
         if (_binding != null && !granted) AppToast.show(binding.root,
@@ -57,7 +63,22 @@ import kotlinx.coroutines.launch
             Anim.press(it)
             AppToast.show(binding.root, "E-ABSENSI ${BuildConfig.VERSION_NAME}")
         }
-        binding.menuOffice.setOnClickListener { Anim.press(it) }
+        binding.menuEdit.setOnClickListener { Anim.press(it); openEditProfile() }
+        binding.avatarBox.setOnClickListener { Anim.press(it); openEditProfile() }
+        binding.menuPhone.setOnClickListener { Anim.press(it); openEditProfile() }
+        binding.menuAddress.setOnClickListener { Anim.press(it); openEditProfile() }
+        binding.menuEmployee.setOnClickListener {
+            Anim.press(it)
+            AppToast.show(binding.root, "Nomor induk dikelola admin")
+        }
+        binding.menuDivision.setOnClickListener {
+            Anim.press(it)
+            AppToast.show(binding.root, "Divisi dikelola admin")
+        }
+        binding.menuOffice.setOnClickListener {
+            Anim.press(it)
+            (activity as? MainActivity)?.openOfficeMap(null, null, it)
+        }
         binding.menuShift.setOnClickListener { Anim.press(it) }
         binding.menuPosition.setOnClickListener { Anim.press(it) }
         binding.menuSupervisor.setOnClickListener { Anim.press(it) }
@@ -100,6 +121,21 @@ import kotlinx.coroutines.launch
                         }
                     }
                 }
+                launch {
+                    viewModel.saving.collect { saving ->
+                        editSheet?.setSubmitting(saving)
+                    }
+                }
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg.first,
+                                success = msg.second)
+                            if (!msg.second) editSheet?.showError(msg.first)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
                 viewModel.state.collect { ui ->
                     if (_binding == null) return@collect
                     when (ui) {
@@ -114,10 +150,27 @@ import kotlinx.coroutines.launch
                                 Anim.enter(binding.content)
                             }
                             val (user, dash) = ui.data
-                            binding.avatar.text = Format.initial(user.name)
+                            currentUser = user
+                            currentOffice = dash?.office?.name ?: user.officeName
+                            bindAvatar(binding.avatarImage, binding.avatar,
+                                user.name, user.avatarUrl)
+                            binding.employeeLine.isVisible =
+                                !user.employeeNumber.isNullOrBlank()
+                            binding.employeeLine.text =
+                                "No. induk ${user.employeeNumber}"
+                            binding.menuEmployeeSub.text =
+                                user.employeeNumber ?: "–"
+                            binding.menuDivisionSub.text =
+                                user.division ?: "–"
+                            binding.menuPhoneSub.text =
+                                user.phone?.takeIf { it.isNotBlank() }
+                                    ?: "Belum diisi · ketuk untuk edit"
+                            binding.menuAddressSub.text =
+                                user.address?.takeIf { it.isNotBlank() }
+                                    ?: "Belum diisi · ketuk untuk edit"
                             binding.name.text = user.name.ifBlank { "Pengguna" }
                             binding.email.text = user.email.ifBlank { user.username }
-                            binding.roleLine.text = listOf(user.position, user.role)
+                            binding.roleLine.text = listOf(user.position, user.division, user.role)
                                 .filter { !it.isNullOrBlank() }.joinToString(" · ")
                                 .ifBlank { "Karyawan" }
                             binding.menuOfficeSub.text =
@@ -137,6 +190,12 @@ import kotlinx.coroutines.launch
                                 if ((dash?.pendingApprovals ?: 0) > 0)
                                     "${dash?.pendingApprovals} pengajuan menunggu"
                                 else "Pengajuan bawahan"
+                            currentShift = when {
+                                shift?.startTime != null && shift.endTime != null ->
+                                    "${shift.name} · ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}"
+                                shift != null -> shift.name
+                                else -> user.shiftName
+                            }
                             binding.menuShiftSub.text = when {
                                 shift?.startTime != null && shift.endTime != null ->
                                     "${shift.name} · ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}"
@@ -153,6 +212,30 @@ import kotlinx.coroutines.launch
                 }
             }
         }
+    }
+    private fun openEditProfile() {
+        val user = currentUser
+        if (user == null) {
+            AppToast.show(binding.root,
+                "Data profil belum termuat. Coba lagi sebentar.",
+                success = false)
+            viewModel.refresh()
+            return
+        }
+        EditProfileSheet().apply {
+            editSheet = this
+            this.user = user
+            officeName = currentOffice
+            shiftName = currentShift
+            onSave = { name, phone, address, avatarBase64, mime ->
+                viewModel.saveProfile(name, phone, address,
+                    avatarBase64, mime) { success ->
+                    if (success) {
+                        editSheet?.dismiss(); editSheet = null
+                    }
+                }
+            }
+        }.show(parentFragmentManager, "edit-profile")
     }
     /** Toggle pengingat absen: simpan prefs, jadwalkan/batalkan alarm,
      *  minta izin notifikasi saat dinyalakan. */

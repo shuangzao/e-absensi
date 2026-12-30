@@ -13,6 +13,14 @@ pub struct User {
     pub role: String,
     #[default]
     pub position: String,
+    pub employee_number: Option<String>,
+    pub avatar_path: Option<String>,
+    #[default]
+    pub phone: String,
+    #[default]
+    pub address: String,
+    #[default]
+    pub division: String,
     pub office_id: Option<i64>,
     pub shift_id: Option<i64>,
     pub supervisor_id: Option<i64>,

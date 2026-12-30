@@ -17,10 +17,12 @@ import app.nezha.absensi.mobile.ui.common.ActionRows
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ApprovalNoteSheet
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
-/** Persetujuan atasan: izin, lembur, tukar shift, ganti wajah bawahan. */
+/** Persetujuan atasan: validasi absen luar jam, izin, lembur, tukar shift, ganti wajah. */
 @AndroidEntryPoint class ApprovalFragment : Fragment() {
     private var _binding: FragmentApprovalBinding? = null
     private val binding get() = _binding!!
@@ -55,7 +57,9 @@ import kotlinx.coroutines.launch
                             is UiState.Error -> {
                                 binding.skeleton.root.isVisible = false
                                 binding.rows.isVisible = false
-                                showEmpty(true, "Gagal memuat persetujuan", ui.message)
+                                binding.empty.showEmptyState(
+                                    "Gagal memuat persetujuan", ui.message,
+                                    isError = true) { viewModel.refresh() }
                             }
                             is UiState.Success -> render(ui.data)
                         }
@@ -75,6 +79,7 @@ import kotlinx.coroutines.launch
                         if (msg != null && _binding != null) {
                             AppToast.show(binding.root, msg.first, success = msg.second)
                             if (msg.second) { noteSheet?.dismiss(); noteSheet = null }
+                            else noteSheet?.showError(msg.first)
                             viewModel.clearMessage()
                         }
                     }
@@ -87,6 +92,7 @@ import kotlinx.coroutines.launch
         binding.rows.isVisible = true
         binding.rows.removeAllViews()
         val groups = listOf(
+            "attendance" to "Validasi Absen Luar Jam",
             "leave" to "Izin / Cuti", "overtime" to "Lembur",
             "shift-swap" to "Tukar Shift", "face-change" to "Ganti Wajah")
         groups.forEach { (kind, label) ->
@@ -96,7 +102,9 @@ import kotlinx.coroutines.launch
             group.forEach { item ->
                 ActionRows.add(
                     binding.rows, iconFor(kind),
-                    "${item.title} · ${item.employeeName}", item.subtitle,
+                    "${item.title} · ${item.employeeName}",
+                    item.subtitle + if (item.kind == "attendance")
+                        "\nAbsen ini belum final sampai kamu menyetujui." else "",
                     approveLabel = "Setujui", rejectLabel = "Tolak",
                     onApprove = { confirm(item, approve = true) },
                     onReject = { confirm(item, approve = false) })
@@ -120,14 +128,12 @@ import kotlinx.coroutines.launch
         "overtime" -> R.drawable.ic3d_overtime
         "shift-swap" -> R.drawable.ic3d_swap
         "face-change" -> R.drawable.ic3d_face
+        "attendance" -> R.drawable.ic3d_clock
         else -> R.drawable.ic3d_approval
     }
     private fun showEmpty(empty: Boolean, title: String, sub: String) {
-        binding.empty.root.isVisible = empty
-        if (empty) {
-            binding.empty.emptyTitle.text = title
-            binding.empty.emptySub.text = sub
-        }
+        if (empty) binding.empty.showEmptyState(title, sub)
+        else binding.empty.hideEmptyState()
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null

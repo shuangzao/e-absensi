@@ -11,6 +11,9 @@ function EditEmployee({ employee, employees, offices, shifts, onDone }) {
         shift_id: employee.shift_id ?? '',
         supervisor_id: employee.supervisor_id ?? '',
         base_salary: employee.base_salary,
+        division: employee.division ?? '',
+        phone: employee.phone ?? '',
+        address: employee.address ?? '',
     });
     const submit = (e) => {
         e.preventDefault();
@@ -63,6 +66,18 @@ function EditEmployee({ employee, employees, offices, shifts, onDone }) {
                 </select>
             </div>
             <div className="field">
+                <label>Divisi</label>
+                <input value={form.data.division} onChange={(e) => form.setData('division', e.target.value)} />
+            </div>
+            <div className="field">
+                <label>Telepon</label>
+                <input value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} />
+            </div>
+            <div className="field">
+                <label>Alamat</label>
+                <input value={form.data.address} onChange={(e) => form.setData('address', e.target.value)} />
+            </div>
+            <div className="field">
                 <label>Gaji pokok (Rp)</label>
                 <input type="number" min="0" value={form.data.base_salary}
                     onChange={(e) => form.setData('base_salary', Number(e.target.value))} />
@@ -93,6 +108,9 @@ export default function Employees({ employees, offices, shifts }) {
                                 <td>
                                     <strong>{employee.name}</strong><br />
                                     {employee.username} · {employee.position}
+                                    {employee.employee_number ? <> · {employee.employee_number}</> : null}
+                                    {employee.division ? <><br />Divisi: {employee.division}</> : null}
+                                    {employee.phone ? <><br />{employee.phone}</> : null}
                                     {employee.role === 'admin' ? ' · Admin' : ''}
                                     {employee.role === 'atasan' ? ' · Atasan' : ''}
                                     {employee.supervisor

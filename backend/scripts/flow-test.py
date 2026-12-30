@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import calendar as _calendar
+import re
 import datetime as _dt
 
 BASE = sys.argv[1].rstrip('/')
@@ -74,6 +75,18 @@ status, _, body = jcall('POST', '/api/auth/register', {
 check('register', status == 201 and body.get('token'), f'{status} {body}')
 token = body.get('token', '')
 user_id = body.get('user', {}).get('id')
+_emp = body.get('user', {}).get('employee_number') or ''
+check('register employee_number EMP-YYYY-NNNN + field profil',
+      bool(re.fullmatch(r'EMP-\d{4}-\d{4}', _emp))
+      and body.get('user', {}).get('avatar_url') is None
+      and 'phone' in body.get('user', {}) and 'address' in body.get('user', {})
+      and 'division' in body.get('user', {}), f'{status} {body}')
+status, _, body = jcall('GET', '/api/notifications', token=token)
+check('notifikasi selamat datang type system',
+      status == 200 and any(n.get('type') == 'system' for n in body.get('notifications', []))
+      and all(n.get('type') in ('attendance', 'leave', 'overtime', 'shift_swap',
+                                 'face', 'approval', 'system')
+              for n in body.get('notifications', [])), f'{status} {body}')
 
 checkin = {**LOC, 'selfie_base64': JPEG, 'face_template': TEMPLATE, 'device_id': DEVICE,
            'outside_reason': 'Uji absen luar jam kerja', 'note': 'Uji absen luar jam kerja'}
@@ -180,6 +193,81 @@ check('login admin API',
       status == 200 and body.get('user', {}).get('role') == 'admin', f'{status} {body}')
 admin_token = body.get('token', '')
 
+# ---------- Profil: PATCH /me terbatas + avatar ----------
+status, _, body = jcall('PATCH', '/api/me', {
+    'name': 'Pengguna Uji', 'phone': '+62 812-3456-7890',
+    'address': 'Jl. Uji No. 1, Sumedang'}, token)
+check('PATCH /me name/phone/address',
+      status == 200 and body.get('user', {}).get('phone') == '+62 812-3456-7890'
+      and body.get('user', {}).get('address') == 'Jl. Uji No. 1, Sumedang',
+      f'{status} {body}')
+for _field, _value in [('role', 'admin'), ('position', 'Direktur'),
+                       ('supervisor_id', 1), ('employee_number', 'EMP-2000-9999'),
+                       ('division', 'Keuangan'), ('base_salary', 99999999)]:
+    status, _, body = jcall('PATCH', '/api/me', {_field: _value}, token)
+    check(f'PATCH /me tolak field {_field} 422', status == 422, f'{status} {body}')
+status, _, body = jcall('GET', '/api/me', token=token)
+check('PATCH /me field terlarang tidak mengubah data',
+      status == 200 and body.get('user', {}).get('role') == 'karyawan'
+      and body.get('user', {}).get('employee_number') == _emp, f'{status} {body}')
+status, _, body = jcall('POST', '/api/me/avatar',
+                        {'image_base64': JPEG, 'mime': 'image/jpeg'}, token)
+_avatar_url = body.get('avatar_url') or body.get('user', {}).get('avatar_url') or ''
+check('POST /api/me/avatar jpeg',
+      status == 200 and _avatar_url.startswith('/files/avatars/'), f'{status} {body}')
+status, _hdrs, _raw = call('GET', _avatar_url)
+check('avatar_url bisa diakses publik',
+      status == 200 and {k.lower(): v for k, v in _hdrs.items()}.get('content-type', '').startswith('image/jpeg'),
+      f'{status} {_hdrs}')
+status, _, body = jcall('POST', '/api/me/avatar',
+                        {'image_base64': JPEG, 'mime': 'image/png'}, token)
+check('avatar mime tidak cocok ditolak 422', status == 422, f'{status} {body}')
+status, _, body = jcall('POST', '/api/me/avatar',
+                        {'image_base64': base64.b64encode(b'%PDF-1.7').decode(),
+                         'mime': 'application/pdf'}, token)
+check('avatar bukan gambar ditolak 422', status == 422, f'{status} {body}')
+
+# ---------- Lampiran izin/lembur ----------
+PDF = base64.b64encode(b'%PDF-1.7\n% surat uji\n').decode()
+status, _, body = jcall('POST', '/api/leave', {
+    'type': 'sakit', 'start_date': '2027-03-01', 'end_date': '2027-03-01',
+    'reason': 'Sakit dengan surat dokter',
+    'attachment_name': 'surat-dokter.pdf', 'attachment_mime': 'application/pdf',
+    'attachment_base64': PDF}, token)
+_att_url = body.get('leave', {}).get('attachment_url') or ''
+check('izin dengan lampiran pdf',
+      status == 201 and body.get('leave', {}).get('attachment_name') == 'surat-dokter.pdf'
+      and _att_url.startswith('/files/attachments/'), f'{status} {body}')
+status, _hdrs, _raw = call('GET', _att_url)
+check('attachment_url izin bisa diakses',
+      status == 200 and {k.lower(): v for k, v in _hdrs.items()}.get('content-type', '').startswith('application/pdf'),
+      f'{status} {_hdrs}')
+status, _, body = jcall('GET', '/api/leave', token=token)
+check('list izin memuat attachment_name+attachment_url',
+      status == 200 and any(l.get('attachment_url') == _att_url
+                            for l in body.get('leaves', [])), f'{status} {body}')
+status, _, body = jcall('POST', '/api/overtime', {
+    'date': '2027-03-02', 'start_time': '17:00', 'end_time': '18:00',
+    'reason': 'Lembur dengan bukti',
+    'attachment_name': 'bukti.jpg', 'attachment_mime': 'image/jpeg',
+    'attachment_base64': JPEG}, token)
+check('lembur dengan lampiran gambar',
+      status == 201 and body.get('overtime', {}).get('attachment_name') == 'bukti.jpg'
+      and (body.get('overtime', {}).get('attachment_url') or '').startswith('/files/attachments/'),
+      f'{status} {body}')
+status, _, body = jcall('POST', '/api/leave', {
+    'type': 'izin', 'start_date': '2027-03-03', 'end_date': '2027-03-03',
+    'reason': 'Lampiran berbahaya',
+    'attachment_name': 'jahat.exe', 'attachment_mime': 'application/octet-stream',
+    'attachment_base64': base64.b64encode(b'MZ' + b'\x00' * 32).decode()}, token)
+check('lampiran exe ditolak 422', status == 422, f'{status} {body}')
+status, _, body = jcall('POST', '/api/leave', {
+    'type': 'izin', 'start_date': '2027-03-04', 'end_date': '2027-03-04',
+    'reason': 'Tanpa lampiran tetap jalan'}, token)
+check('izin tanpa lampiran tetap jalan + attachment null',
+      status == 201 and body.get('leave', {}).get('attachment_url') is None
+      and body.get('leave', {}).get('attachment_name') is None, f'{status} {body}')
+
 status, _, body = jcall('POST', f'/api/admin/leave/{leave_id}/approve',
                         {'note': 'Disetujui uji'}, admin_token)
 check('admin approve izin', status == 200 and body.get('status') == 'disetujui',
@@ -239,9 +327,12 @@ check('admin ubah role atasan + jabatan',
       and body.get('user', {}).get('position') == 'Kepala Tim', f'{status} {body}')
 status, _, body = jcall('POST', f'/api/admin/employees/{bawahan_id}',
                         {'supervisor_id': atasan_id, 'position': 'Staf Uji',
-                         'base_salary': 5000000}, admin_token)
-check('admin tetapkan atasan bawahan',
-      status == 200 and body.get('user', {}).get('supervisor', {}).get('id') == atasan_id,
+                         'base_salary': 5000000, 'division': 'Operasional'}, admin_token)
+check('admin tetapkan atasan bawahan + divisi',
+      status == 200 and body.get('user', {}).get('supervisor', {}).get('id') == atasan_id
+      and body.get('user', {}).get('division') == 'Operasional'
+      and bool(re.fullmatch(r'EMP-\d{4}-\d{4}',
+                            body.get('user', {}).get('employee_number') or '')),
       f'{status} {body}')
 status, _, body = jcall('POST', f'/api/admin/employees/{atasan_id}',
                         {'supervisor_id': bawahan_id}, admin_token)
@@ -343,9 +434,16 @@ check('enroll ulang dengan PIN baru', status == 201, f'{status} {body}')
 # Kalender libur CRUD + pengaruh ke rekap hari kerja.
 future_holiday = today_wib + _dt.timedelta(days=30)
 status, _, body = jcall('POST', '/api/admin/holidays',
-                        {'date': future_holiday.isoformat(), 'name': 'Libur Uji'},
+                        {'date': future_holiday.isoformat(), 'name': 'Libur Uji',
+                         'description': 'Libur untuk pengujian',
+                         'letter_name': 'SK Libur Uji',
+                         'letter_url': 'https://example.com/sk-libur-uji.pdf'},
                         admin_token)
-check('admin buat hari libur', status == 201, f'{status} {body}')
+check('admin buat hari libur + description + surat tautan',
+      status == 201 and body.get('holiday', {}).get('description') == 'Libur untuk pengujian'
+      and body.get('holiday', {}).get('letter_name') == 'SK Libur Uji'
+      and body.get('holiday', {}).get('letter_url') == 'https://example.com/sk-libur-uji.pdf',
+      f'{status} {body}')
 future_holiday_id = body.get('holiday', {}).get('id')
 status, _, body = jcall('GET', f"/api/holidays?month={future_holiday:%Y-%m}", token=token)
 check('GET holidays per bulan',
@@ -354,9 +452,21 @@ check('GET holidays per bulan',
 status, _, body = jcall('POST', f'/api/admin/holidays/{future_holiday_id}',
                         {'date': future_holiday.isoformat(), 'name': 'Libur Uji Diubah'},
                         admin_token)
-check('admin ubah hari libur',
-      status == 200 and body.get('holiday', {}).get('name') == 'Libur Uji Diubah',
+check('admin ubah hari libur (surat lama dipertahankan)',
+      status == 200 and body.get('holiday', {}).get('name') == 'Libur Uji Diubah'
+      and body.get('holiday', {}).get('letter_url') == 'https://example.com/sk-libur-uji.pdf',
       f'{status} {body}')
+status, _, body = jcall('POST', f'/api/admin/holidays/{future_holiday_id}',
+                        {'date': future_holiday.isoformat(), 'name': 'Libur Uji Diubah',
+                         'letter_name': 'sk-libur.pdf', 'letter_mime': 'application/pdf',
+                         'letter_base64': PDF}, admin_token)
+_letter_url = body.get('holiday', {}).get('letter_url') or ''
+check('admin unggah surat hari libur base64',
+      status == 200 and _letter_url.startswith('/files/letters/')
+      and body.get('holiday', {}).get('letter_name') == 'sk-libur.pdf',
+      f'{status} {body}')
+status, _hdrs, _raw = call('GET', _letter_url)
+check('letter_url unggahan bisa diakses', status == 200, f'{status} {_hdrs}')
 
 month_str = f'{today_wib:%Y-%m}'
 month_weekday = next(
@@ -488,9 +598,10 @@ if now_minutes >= 180:
     status, _, body = jcall('POST', '/api/attendance/check-out',
                             attendance_payload(luar_device, reason='Pekerjaan mendesak'),
                             luar_token)
-    check('check-out luar jam dengan alasan diterima',
+    check('check-out luar jam dengan alasan diterima + pending',
           status == 200
-          and body.get('attendance', {}).get('outside_kind') == 'late_checkout',
+          and body.get('attendance', {}).get('outside_kind') in ('late_checkout', 'after_hours')
+          and body.get('attendance', {}).get('approval_status') == 'pending',
           f'{status} {body}')
     # Lembur luar jam butuh menit kerja nyata di luar jam: buktikan
     # lewat sync kemarin (masuk sebelum jam pulang, pulang 2 jam
@@ -602,6 +713,88 @@ check('offline sync lebih dari 7 hari ditolak',
       status == 200 and body.get('results', [{}])[0].get('code') == 'recorded_at_too_old',
       f'{status} {body}')
 
+# Absen luar jam tidak final: sync kemarin masuk 05:00 (terlalu awal
+# untuk shift Pagi 08:00) pulang 17:00 -> pending + lembur pending.
+def outside_sync_user(label, prefix):
+    tok, uid, device = register_user(label, prefix)
+    enroll_user(tok, device)
+    yday = today_wib - _dt.timedelta(days=1)
+    def ev(kind, hour, minute, ev_suffix):
+        recorded = _dt.datetime(yday.year, yday.month, yday.day, hour, minute, tzinfo=WIB)
+        return {'client_event_id': f'{prefix}-{suffix}-{ev_suffix}', 'kind': kind,
+                'recorded_at': recorded.isoformat(),
+                'lat': -6.8579, 'lng': 107.9203, 'accuracy': 10, 'is_mock': False,
+                'timestamp': int(recorded.timestamp() * 1000),
+                'selfie_base64': JPEG, 'face_template': TEMPLATE,
+                'device_id': device, 'outside_reason': 'Persiapan acara pagi'}
+    st, _, bd = jcall('POST', '/api/attendance/sync',
+                      {'events': [ev('check_in', 5, 0, 'in'),
+                                  ev('check_out', 17, 0, 'out')]}, tok)
+    return tok, uid, st, bd, yday
+
+tolak_token, tolak_id, st, bd, yday = outside_sync_user('Tolak Uji', 'tolak')
+_out = next((r for r in bd.get('results', []) if r.get('kind') == 'check_out'), {})
+check('absen luar jam approval_status pending + outside_reason',
+      st == 200 and _out.get('attendance', {}).get('approval_status') == 'pending'
+      and _out.get('attendance', {}).get('outside_reason') == 'Persiapan acara pagi'
+      and (_out.get('overtime_outside_hours') or {}).get('status') == 'pending',
+      f'{st} {bd}')
+tolak_att_id = _out.get('attendance', {}).get('id')
+tolak_ot_id = (_out.get('overtime_outside_hours') or {}).get('id')
+status, _, body = jcall('GET', f"/api/attendance/history?month={yday:%Y-%m}", token=tolak_token)
+check('history menampilkan absensi pending',
+      status == 200 and any(h.get('id') == tolak_att_id
+                            and h.get('approval_status') == 'pending'
+                            for h in body.get('history', [])), f'{status} {body}')
+status, _, body = jcall('GET', '/api/approvals', token=admin_token)
+check('antrean approvals memuat kind attendance',
+      status == 200 and any(i.get('id') == tolak_att_id and i.get('kind') == 'attendance'
+                            for i in body.get('approvals', []))
+      and any(i.get('id') == tolak_att_id for i in body.get('attendances', [])),
+      f'{status} {body}')
+status, _, body = jcall('POST', f'/api/approvals/overtime/{tolak_ot_id}/approve',
+                        {}, admin_token)
+check('lembur terkait absensi pending belum boleh diputuskan 409',
+      status == 409 and body.get('code') == 'attendance_pending', f'{status} {body}')
+status, _, body = jcall('POST', f'/api/approvals/attendance/{tolak_att_id}/reject',
+                        {'note': 'Tidak terbukti'}, admin_token)
+check('admin tolak absensi luar jam',
+      status == 200 and body.get('status') == 'rejected'
+      and body.get('item', {}).get('approval_status') == 'rejected', f'{status} {body}')
+status, _, body = jcall('GET', '/api/overtime', token=tolak_token)
+check('lembur absensi ditolak ikut ditolak',
+      status == 200 and any(o.get('id') == tolak_ot_id and o.get('status') == 'ditolak'
+                            for o in body.get('overtimes', [])), f'{status} {body}')
+status, _, body = jcall('GET', f"/api/reports/recap?month={yday:%Y-%m}", token=tolak_token)
+check('absensi ditolak tidak dihitung rekap',
+      status == 200 and body.get('recap', {}).get('present_days') == 0
+      and body.get('recap', {}).get('overtime_amount') == 0, f'{status} {body}')
+
+setuju_token, setuju_id, st, bd, yday2 = outside_sync_user('Setuju Uji', 'setuju')
+_out = next((r for r in bd.get('results', []) if r.get('kind') == 'check_out'), {})
+setuju_att_id = _out.get('attendance', {}).get('id')
+setuju_ot_id = (_out.get('overtime_outside_hours') or {}).get('id')
+status, _, body = jcall('GET', f"/api/reports/recap?month={yday2:%Y-%m}", token=setuju_token)
+check('absensi pending belum dihitung rekap',
+      status == 200 and body.get('recap', {}).get('present_days') == 0, f'{status} {body}')
+status, _, body = jcall('POST', f'/api/approvals/attendance/{setuju_att_id}/approve',
+                        {'note': 'Terbukti'}, admin_token)
+check('admin setujui absensi luar jam',
+      status == 200 and body.get('status') == 'approved'
+      and body.get('item', {}).get('approval_status') == 'approved', f'{status} {body}')
+status, _, body = jcall('POST', f'/api/approvals/overtime/{setuju_ot_id}/approve',
+                        {}, admin_token)
+check('lembur bisa disetujui sesudah absensi final',
+      status == 200 and body.get('status') == 'disetujui', f'{status} {body}')
+status, _, body = jcall('GET', f"/api/reports/recap?month={yday2:%Y-%m}", token=setuju_token)
+check('absensi+lembur disetujui dihitung rekap',
+      status == 200 and body.get('recap', {}).get('present_days') == 1
+      and body.get('recap', {}).get('overtime_amount', 0) > 0, f'{status} {body}')
+status, _, body = jcall('GET', '/api/notifications', token=setuju_token)
+check('notifikasi keputusan absensi type attendance',
+      status == 200 and any(n.get('type') == 'attendance' for n in body.get('notifications', [])),
+      f'{status} {body}')
+
 # Rekap + dashboard admin menghitung semua pengguna.
 status, _, body = jcall('GET', f'/api/admin/reports/recap?month={month_str}',
                         token=admin_token)
@@ -626,7 +819,6 @@ check('admin login page HTML Inertia',
       status == 200 and 'data-page' in raw and 'Admin' in raw and 'Login' in raw,
       f'{status} {raw[:200]}')
 # Versi aset dari page object, seperti yang dikirim klien Inertia asli.
-import re
 page_match = re.search(r'data-page="app" type="application/json">(.*?)</script>', raw, re.S)
 inertia_version = ''
 if page_match:
@@ -666,6 +858,13 @@ check('check-out diterima',
       status == 200 and body.get('attendance', {}).get('check_out_at'),
       f'{status} {body}')
 
+# Absensi pengguna pertama mungkin pending (di luar jam saat uji
+# berjalan): setujui dulu agar rekap menghitungnya.
+status, _, body = jcall('GET', '/api/approvals', token=admin_token)
+for _item in body.get('attendances', []):
+    if _item.get('user_id') == user_id:
+        jcall('POST', f"/api/approvals/attendance/{_item.get('id')}/approve",
+              {'note': 'Disetujui uji'}, admin_token)
 status, _, body = jcall('GET', '/api/reports/monthly', token=token)
 check('laporan bulanan ada istirahat',
       status == 200 and 'total_break_minutes' in body, f'{status} {body}')

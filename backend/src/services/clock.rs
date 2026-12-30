@@ -56,6 +56,18 @@ pub fn valid_date(s: &str) -> bool {
     crate::domain::calendar::parse_date(s).is_some()
 }
 
+/// "YYYY-MM" -> (tanggal awal bulan, tanggal awal bulan berikut)
+/// untuk filter rentang yang memakai indeks tanggal.
+pub fn month_range(month: &str) -> (String, String) {
+    let year: i64 = month.get(..4).and_then(|v| v.parse().ok()).unwrap_or(2000);
+    let mon: i64 = month.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let (next_year, next_mon) = if mon >= 12 { (year + 1, 1) } else { (year, mon + 1) };
+    (
+        format!("{year:04}-{mon:02}-01"),
+        format!("{next_year:04}-{next_mon:02}-01"),
+    )
+}
+
 pub fn valid_month(s: &str) -> bool {
     let p: Vec<&str> = s.split('-').collect();
     p.len() == 2

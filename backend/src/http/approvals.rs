@@ -43,7 +43,7 @@ fn decide(request: &Request, approve: bool) -> Response {
     };
     let Some(kind) = ApprovalKind::parse(kind_raw) else {
         return err_code(422, "validation",
-            "Jenis approval harus leave, overtime, shift-swap, atau face-change.");
+            "Jenis approval harus attendance, leave, overtime, shift-swap, atau face-change.");
     };
     let body = body_json(request);
     let note = body["note"].as_str().unwrap_or_default().trim();

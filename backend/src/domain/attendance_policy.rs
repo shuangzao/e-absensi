@@ -1,9 +1,11 @@
 //! Kebijakan absen di luar jam kerja.
 //!
 //! - Check-in terlalu awal (lebih dari `EARLY_GRACE_MINUTES` sebelum
-//!   jam mulai shift), pada hari libur, atau akhir pekan = di luar jam
-//!   kerja: wajib alasan + selfie + lokasi (selfie/lokasi memang selalu
-//!   wajib).
+//!   jam mulai shift), jauh sesudah jam pulang + grace, pada hari
+//!   libur, atau akhir pekan = di luar jam kerja: wajib alasan +
+//!   selfie + lokasi (selfie/lokasi memang selalu wajib), dan
+//!   absensinya tidak final (approval_status pending) sampai
+//!   atasan/admin menyetujui.
 //! - Check-out lewat jam pulang + `CHECKOUT_GRACE_MINUTES` = di luar
 //!   jam kerja: wajib alasan, dan menit luar jamnya menjadi pengajuan
 //!   lembur pending (source=outside_hours) dengan bukti selfie/lokasi.
@@ -55,6 +57,9 @@ pub fn check_in_outside_kind(
     if check_in_min < window.0 - EARLY_GRACE_MINUTES {
         return Some("early");
     }
+    if check_in_min > window.1 + CHECKOUT_GRACE_MINUTES {
+        return Some("after_hours");
+    }
     None
 }
 
@@ -94,6 +99,8 @@ mod tests {
     fn check_in_terlalu_awal_libur_weekend() {
         assert_eq!(check_in_outside_kind(false, false, 6 * 60, PAGI), Some("early"));
         assert_eq!(check_in_outside_kind(false, false, 7 * 60 + 30, PAGI), None);
+        assert_eq!(check_in_outside_kind(false, false, 20 * 60, PAGI), Some("after_hours"));
+        assert_eq!(check_in_outside_kind(false, false, 17 * 60 + 20, PAGI), None);
         assert_eq!(check_in_outside_kind(true, false, 8 * 60, PAGI), Some("holiday"));
         assert_eq!(check_in_outside_kind(false, true, 8 * 60, PAGI), Some("weekend"));
     }

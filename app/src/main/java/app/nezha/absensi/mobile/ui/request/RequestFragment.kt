@@ -19,6 +19,8 @@ import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.Segment
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -47,14 +49,14 @@ import kotlinx.coroutines.launch
             if (leaveMode) {
                 LeaveFormSheet().apply {
                     formSheet = this
-                    onSubmit = { type, start, end, reason ->
-                        viewModel.submitLeave(type, start, end, reason) }
+                    onSubmit = { type, start, end, reason, attachment ->
+                        viewModel.submitLeave(type, start, end, reason, attachment) }
                 }.show(parentFragmentManager, "leave-form")
             } else {
                 OvertimeFormSheet().apply {
                     formSheet = this
-                    onSubmit = { date, start, end, reason ->
-                        viewModel.submitOvertime(date, start, end, reason) }
+                    onSubmit = { date, start, end, reason, attachment ->
+                        viewModel.submitOvertime(date, start, end, reason, attachment) }
                 }.show(parentFragmentManager, "overtime-form")
             }
         }
@@ -91,6 +93,11 @@ import kotlinx.coroutines.launch
                         if (msg != null && _binding != null) {
                             AppToast.show(binding.root, msg.first, success = msg.second)
                             if (msg.second) { formSheet?.dismiss(); formSheet = null }
+                            else {
+                                // Gagal: sheet tetap terbuka + error.
+                                (formSheet as? LeaveFormSheet)?.showError(msg.first)
+                                (formSheet as? OvertimeFormSheet)?.showError(msg.first)
+                            }
                             viewModel.clearMessage()
                         }
                     }
@@ -112,7 +119,9 @@ import kotlinx.coroutines.launch
                         else "${Format.dateShort(item.startDate)} – ${Format.dateShort(item.endDate)}"
                         RequestRow(RequestAdapter.ICON_LEAVE,
                             Format.leaveTypeLabel(item.type),
-                            listOf(range, item.reason).filter { !it.isNullOrBlank() }
+                            listOf(range, item.reason,
+                                item.attachmentName?.let { "Bukti: $it" })
+                                .filter { !it.isNullOrBlank() }
                                 .joinToString(" · "),
                             item.status)
                     })
@@ -132,7 +141,8 @@ import kotlinx.coroutines.launch
                         RequestRow(RequestAdapter.ICON_OVERTIME,
                             "Lembur ${Format.dateShort(item.date)}",
                             "${Format.timeOf(item.startTime)} – ${Format.timeOf(item.endTime)}$hours" +
-                                (item.reason?.let { " · $it" } ?: ""),
+                                (item.reason?.let { " · $it" } ?: "") +
+                                (item.attachmentName?.let { " · Bukti: $it" } ?: ""),
                             item.status)
                     })
                     showEmpty(ui.data.isEmpty(),
@@ -148,15 +158,14 @@ import kotlinx.coroutines.launch
         binding.empty.root.isVisible = false
     }
     private fun showEmpty(empty: Boolean, title: String, sub: String) {
-        binding.empty.root.isVisible = empty
-        if (empty) {
-            binding.empty.emptyTitle.text = title
-            binding.empty.emptySub.text = sub
-        }
+        if (empty) binding.empty.showEmptyState(title, sub)
+        else binding.empty.hideEmptyState()
     }
     private fun showError(message: String) {
         binding.skeleton.root.isVisible = false
-        showEmpty(true, "Gagal memuat pengajuan", message)
+        adapter.submit(emptyList())
+        binding.empty.showEmptyState("Gagal memuat pengajuan", message,
+            isError = true) { viewModel.refresh() }
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null

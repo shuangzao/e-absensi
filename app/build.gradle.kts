@@ -4,7 +4,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "app.nezha.absensi.mobile"
-        minSdk = 26; targetSdk = 35; versionCode = 5; versionName = "0.1.4"
+        minSdk = 26; targetSdk = 35; versionCode = 6; versionName = "0.1.5"
         // APK universal: satu file untuk HP 32-bit (armeabi-v7a) dan 64-bit.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         buildConfigField("String", "API_BASE", "\"http://109.123.235.168:8082/\"")
@@ -52,5 +52,7 @@ dependencies {
     implementation(libs.androidx.camera.core); implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle); implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.face.detection)
+    implementation(libs.osmdroid.android); implementation(libs.coil)
+    implementation(libs.work.runtime.ktx)
     testImplementation(libs.junit)
 }

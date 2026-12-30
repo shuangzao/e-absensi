@@ -3,6 +3,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalKind {
+    Attendance,
     Leave,
     Overtime,
     ShiftSwap,
@@ -12,6 +13,7 @@ pub enum ApprovalKind {
 impl ApprovalKind {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_lowercase().as_str() {
+            "attendance" | "absensi" | "absen" => Some(Self::Attendance),
             "leave" | "izin" | "cuti" => Some(Self::Leave),
             "overtime" | "lembur" => Some(Self::Overtime),
             "shift-swap" | "shift_swap" | "shiftswap" | "tukar-shift" => Some(Self::ShiftSwap),
@@ -22,6 +24,7 @@ impl ApprovalKind {
 
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Attendance => "attendance",
             Self::Leave => "leave",
             Self::Overtime => "overtime",
             Self::ShiftSwap => "shift-swap",
@@ -31,6 +34,7 @@ impl ApprovalKind {
 
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Attendance => "absensi luar jam",
             Self::Leave => "izin/cuti",
             Self::Overtime => "lembur",
             Self::ShiftSwap => "tukar shift",

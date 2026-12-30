@@ -10,23 +10,43 @@ import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.BottomSheetOvertimeBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.setLoading
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import app.nezha.absensi.mobile.data.model.Attachment
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.AttachmentField
 import java.util.Calendar
 
 /** Form sheet pengajuan lembur: tanggal, jam mulai/selesai, alasan. */
 class OvertimeFormSheet : AppSheet() {
-    var onSubmit: ((date: String, start: String, end: String, reason: String) -> Unit)? = null
+    var onSubmit: ((date: String, start: String, end: String, reason: String, attachment: Attachment?) -> Unit)? = null
     private var _binding: BottomSheetOvertimeBinding? = null
     private val binding get() = _binding!!
     private var date: Calendar? = null
     private var startTime: String? = null
     private var endTime: String? = null
+    private lateinit var attachmentField: AttachmentField
+    private val picker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && _binding != null) attachmentField.attach(uri)
+    }
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _binding = BottomSheetOvertimeBinding.inflate(inflater, container, false)
         return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
+        attachmentField = AttachmentField(requireContext()).apply {
+            bindScope(viewLifecycleOwner.lifecycleScope)
+            onPickRequested = {
+                picker.launch(arrayOf("image/*", "application/pdf",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/msword"))
+            }
+            setOnLongClickListener { clear(); true }
+        }
+        binding.attachmentBox.addView(attachmentField)
         binding.date.setOnClickListener {
             Anim.press(it)
             val cal = date ?: Calendar.getInstance()
@@ -54,9 +74,14 @@ class OvertimeFormSheet : AppSheet() {
                     AppToast.show(binding.root, "Pilih jam mulai dan selesai", success = false)
                 reason.isBlank() ->
                     AppToast.show(binding.root, "Alasan wajib diisi", success = false)
+                attachmentField.preparing ->
+                    AppToast.show(binding.root,
+                        "Tunggu bukti selesai disiapkan dulu ya", success = false)
                 else -> {
+                    binding.errorLine.isVisible = false
                     setSubmitting(true)
-                    onSubmit?.invoke(Format.dateIso(date!!), startTime!!, endTime!!, reason)
+                    onSubmit?.invoke(Format.dateIso(date!!), startTime!!,
+                        endTime!!, reason, attachmentField.attachment)
                 }
             }
         }
@@ -67,8 +92,18 @@ class OvertimeFormSheet : AppSheet() {
         }, hour, minute, true).show()
     }
     fun setSubmitting(submitting: Boolean) {
+        isCancelable = !submitting
         _binding?.submit?.setLoading(submitting)
-        _binding?.root?.isEnabled = !submitting
+        if (::attachmentField.isInitialized)
+            attachmentField.setSending(submitting)
+        if (!submitting) _binding?.submit?.text = "Kirim Pengajuan"
+    }
+    fun showError(message: String) {
+        setSubmitting(false)
+        _binding?.errorLine?.apply {
+            text = "Gagal terkirim: $message Periksa lalu ketuk Kirim lagi."
+            isVisible = true
+        }
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
 }

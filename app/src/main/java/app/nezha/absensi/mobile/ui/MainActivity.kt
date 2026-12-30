@@ -7,8 +7,13 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.fragment.app.DialogFragment
+import com.google.android.material.transition.MaterialContainerTransform
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -30,7 +35,9 @@ import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import app.nezha.absensi.mobile.ui.history.HistoryFragment
 import app.nezha.absensi.mobile.ui.holiday.HolidayFragment
+import app.nezha.absensi.mobile.ui.detail.DetailFragment
 import app.nezha.absensi.mobile.ui.home.HomeFragment
+import app.nezha.absensi.mobile.ui.map.OfficeMapFragment
 import app.nezha.absensi.mobile.ui.notification.NotificationFragment
 import app.nezha.absensi.mobile.ui.profile.ProfileFragment
 import app.nezha.absensi.mobile.ui.report.ReportFragment
@@ -47,6 +54,12 @@ import retrofit2.HttpException
     @Inject lateinit var repo: Repository
     private lateinit var binding: ActivityMainBinding
     private var currentTab = -1
+    /** Riwayat tab untuk back pintar (tab sebelumnya, lalu Home). */
+    private val tabHistory = mutableListOf<Int>()
+    private var lastBackAt = 0L
+    /** Aksi dari widget: "attendance" / "break", dikonsumsi Home. */
+    var pendingWidgetAction: String? = null
+        private set
     private var authenticated = false
     @Volatile private var gateChecking = true
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -73,7 +86,67 @@ import retrofit2.HttpException
         }
         Updater.cleanupInstalled(this)
         registerNetworkSync()
+        handleWidgetIntent(intent)
+        setupBackNavigation()
         checkAuth()
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetIntent(intent)
+        if (authenticated && pendingWidgetAction != null) {
+            // Widget diketuk saat app terbuka: ke Home lalu jalankan aksi
+            // yang benar (bukan absen diam-diam; Home membuka alurnya).
+            val home = supportFragmentManager.findFragmentById(R.id.container)
+                as? HomeFragment
+            if (home != null && currentTab == 0) home.handleWidgetAction()
+            else selectTab(0, force = true)
+        }
+    }
+    private fun handleWidgetIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_WIDGET_ACTION)
+        if (!action.isNullOrBlank()) pendingWidgetAction = action
+    }
+    fun consumeWidgetAction(): String? {
+        val action = pendingWidgetAction
+        pendingWidgetAction = null
+        return action
+    }
+    /**
+     * Navigasi back pintar, berurutan:
+     * sheet terbuka > halaman sekunder > tab non-Home kembali ke tab
+     * sebelumnya/Home > double-back untuk keluar. Tidak pernah langsung
+     * menutup app dari statistik/lainnya (tab mana pun).
+     */
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val sheet = supportFragmentManager.fragments
+                        .filterIsInstance<DialogFragment>()
+                        .lastOrNull { it.isVisible }
+                    when {
+                        sheet != null -> sheet.dismiss()
+                        supportFragmentManager.backStackEntryCount > 0 ->
+                            supportFragmentManager.popBackStack()
+                        authenticated && currentTab > 0 -> {
+                            val previous = tabHistory.lastOrNull { it != currentTab }
+                            tabHistory.clear()
+                            selectTab(previous ?: 0, force = true, fromBack = true)
+                        }
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBackAt < 2_000) finish()
+                            else {
+                                lastBackAt = now
+                                Toast.makeText(this@MainActivity,
+                                    "Tekan sekali lagi untuk keluar",
+                                    Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            })
     }
     override fun onResume() {
         super.onResume()
@@ -167,6 +240,7 @@ import retrofit2.HttpException
     }
     private fun enterApp() {
         authenticated = true
+        tabHistory.clear()
         gateChecking = false
         binding.gate.isVisible = false
         binding.bottomNav.isVisible = true
@@ -259,6 +333,13 @@ import retrofit2.HttpException
         })
     }
     fun openHolidays() = openSecondary(HolidayFragment())
+    /** Detail (absen/libur/tukar shift) dgn shared element transition. */
+    fun openDetail(fragment: DetailFragment, shared: View?, transitionName: String) =
+        openSecondary(fragment, shared, transitionName)
+    /** Peta semua kantor dari kartu lokasi Home. */
+    fun openOfficeMap(lat: Double?, lng: Double?, shared: View? = null) =
+        openSecondary(OfficeMapFragment.newInstance(lat, lng), shared,
+            if (shared != null) "office_map_card" else null)
     fun openShiftSwaps() = openSecondary(ShiftSwapFragment())
     fun openApprovals() = openSecondary(ApprovalFragment())
     /** Kamera selfie absen dengan deteksi wajah real-time. */
@@ -289,7 +370,20 @@ import retrofit2.HttpException
                 R.anim.fade_in, R.anim.slide_out_right)
         if (shared != null && name != null) {
             shared.transitionName = name
+            // MaterialContainerTransform: kartu sumber membesar jadi
+            // halaman detail/peta (dan menyusut lagi saat back).
+            fragment.sharedElementEnterTransition = MaterialContainerTransform().apply {
+                duration = 380
+                scrimColor = android.graphics.Color.TRANSPARENT
+                setAllContainerColors(android.graphics.Color.WHITE)
+            }
+            fragment.sharedElementReturnTransition = MaterialContainerTransform().apply {
+                duration = 320
+                scrimColor = android.graphics.Color.TRANSPARENT
+                setAllContainerColors(android.graphics.Color.WHITE)
+            }
             tx.addSharedElement(shared, name)
+            tx.setReorderingAllowed(true)
         }
         tx.replace(R.id.container, fragment).addToBackStack("secondary").commit()
     }
@@ -300,9 +394,15 @@ import retrofit2.HttpException
         }
     }
     private fun selectTab(tab: Int, force: Boolean = false,
-                          fragmentOverride: Fragment? = null) {
+                          fragmentOverride: Fragment? = null,
+                          fromBack: Boolean = false) {
         if (!authenticated) { showAuth(); return }
         if (tab == currentTab && !force) return
+        if (!fromBack && currentTab >= 0 && currentTab != tab) {
+            tabHistory.remove(tab)
+            tabHistory.add(currentTab)
+            if (tabHistory.size > 8) tabHistory.removeAt(0)
+        }
         currentTab = tab
         supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
         binding.bottomNav.isVisible = true
@@ -331,6 +431,11 @@ import retrofit2.HttpException
                 .setInterpolator(android.view.animation.DecelerateInterpolator())
                 .start()
         }
+    }
+    companion object {
+        const val EXTRA_WIDGET_ACTION = "open_action"
+        const val ACTION_ATTENDANCE = "attendance"
+        const val ACTION_BREAK = "break"
     }
     private fun replace(fragment: Fragment, animate: Boolean) {
         val tx = supportFragmentManager.beginTransaction()

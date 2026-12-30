@@ -23,6 +23,9 @@ pub async fn register(request: Request) -> Response {
     let password = body["password"].as_str().unwrap_or_default();
     let email = body["email"].as_str().map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty());
     let position = body["position"].as_str().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("Karyawan");
+    let phone = body["phone"].as_str().map(str::trim).filter(|v| v.len() <= 32).unwrap_or("");
+    let address = body["address"].as_str().map(str::trim).filter(|v| v.len() <= 500).unwrap_or("");
+    let division = body["division"].as_str().map(str::trim).filter(|v| v.len() <= 100).unwrap_or("");
     if name.is_empty()
         || username.len() < 3
         || !username.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
@@ -40,27 +43,31 @@ pub async fn register(request: Request) -> Response {
     }
     let c = db::conn();
     // Kantor & shift bawaan: yang pertama (seed). office_id/shift_id
-    // eksplisit dari body dihormati bila ada di database.
-    let office_id = body["office_id"].as_i64().filter(|id| {
-        c.query_row("SELECT COUNT(*) FROM offices WHERE id=?1", params![id], |r| r.get::<_, i64>(0))
-            .map(|n| n > 0).unwrap_or(false)
-    }).or_else(|| c.query_row("SELECT id FROM offices ORDER BY id LIMIT 1", [], |r| r.get(0)).ok());
-    let shift_id = body["shift_id"].as_i64().filter(|id| {
-        c.query_row("SELECT COUNT(*) FROM shifts WHERE id=?1", params![id], |r| r.get::<_, i64>(0))
-            .map(|n| n > 0).unwrap_or(false)
-    }).or_else(|| c.query_row("SELECT id FROM shifts ORDER BY id LIMIT 1", [], |r| r.get(0)).ok());
+    // eksplisit dari body dihormati bila ada di database. Satu query.
+    let (office_id, shift_id) = c
+        .query_row(
+            "SELECT
+               COALESCE((SELECT id FROM offices WHERE id=?1),
+                        (SELECT id FROM offices ORDER BY id LIMIT 1)),
+               COALESCE((SELECT id FROM shifts WHERE id=?2),
+                        (SELECT id FROM shifts ORDER BY id LIMIT 1))",
+            params![body["office_id"].as_i64(), body["shift_id"].as_i64()],
+            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
+        )
+        .unwrap_or((None, None));
     let hash = authsvc::hash_password(password);
     match c.execute(
-        "INSERT INTO users(name,username,email,password_hash,role,position,office_id,shift_id,base_salary,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,'karyawan',?5,?6,?7,?8,datetime('now'),datetime('now'))",
-        params![name, username, email, hash, position, office_id, shift_id, db::default_base_salary()],
+        "INSERT INTO users(name,username,email,password_hash,role,position,phone,address,division,office_id,shift_id,base_salary,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,'karyawan',?5,?6,?7,?8,?9,?10,?11,datetime('now'),datetime('now'))",
+        params![name, username, email, hash, position, phone, address, division, office_id, shift_id, db::default_base_salary()],
     ) {
         Ok(_) => {
             let id = c.last_insert_rowid();
+            db::ensure_employee_number(&c, id);
             let device = device_id_from(&body);
             bind_or_flag_device(&c, id, device.as_deref());
             db::notify(&c, id, "Selamat datang di E-Absensi",
-                "Akun kamu sudah aktif. Daftarkan wajah dulu, lalu absen masuk saat tiba di kantor.", "info");
+                "Akun kamu sudah aktif. Daftarkan wajah dulu, lalu absen masuk saat tiba di kantor.", "system");
             resp(201, json!({"token":issue_token_device(&c, id, device.as_deref()),"user":user_json(&c, id)}))
         }
         Err(_) => resp(409, json!({"message":"Username atau email sudah dipakai."})),
@@ -154,14 +161,17 @@ pub async fn google_login(request: Request) -> Response {
                 .chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '.')
                 .collect::<String>().to_lowercase();
             let base = if base.len() < 3 { format!("{base}user") } else { base };
+            // Username yang sudah dipakai dengan awalan sama, satu query.
+            let taken: std::collections::HashSet<String> = c
+                .prepare("SELECT username FROM users WHERE username LIKE ?1")
+                .and_then(|mut stmt| {
+                    stmt.query_map(params![format!("{base}%")], |r| r.get::<_, String>(0))
+                        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+                })
+                .unwrap_or_default();
             let mut username = base.clone();
             let mut suffix = 1;
-            loop {
-                let taken: bool = c.query_row(
-                    "SELECT COUNT(*) FROM users WHERE username=?1",
-                    params![username], |r| r.get::<_, i64>(0))
-                    .map(|n| n > 0).unwrap_or(false);
-                if !taken { break; }
+            while taken.contains(&username) {
                 suffix += 1;
                 username = format!("{base}{suffix}");
             }
@@ -174,8 +184,9 @@ pub async fn google_login(request: Request) -> Response {
                 params![name, username, email, unusable, sub, db::default_base_salary()]) {
                 Ok(_) => {
                     let id = c.last_insert_rowid();
+                    db::ensure_employee_number(&c, id);
                     db::notify(&c, id, "Selamat datang di E-Absensi",
-                        "Akun Google kamu sudah terhubung.", "info");
+                        "Akun Google kamu sudah terhubung.", "system");
                     id
                 }
                 Err(_) => return resp(409, json!({"message":"Akun Google gagal dibuat."})),
@@ -216,11 +227,7 @@ pub async fn offices(request: Request) -> Response {
         return unauthorized();
     }
     let c = db::conn();
-    let ids: Vec<i64> = c.prepare("SELECT id FROM offices ORDER BY id")
-        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(|r| r.ok()).collect()))
-        .unwrap_or_default();
-    let offices: Vec<Value> = ids.iter().map(|id| office_json(&c, *id)).collect();
-    resp(200, json!({"offices": offices}))
+    resp(200, json!({"offices": offices_json(&c)}))
 }
 
 pub async fn shifts(request: Request) -> Response {
@@ -228,10 +235,5 @@ pub async fn shifts(request: Request) -> Response {
         return unauthorized();
     }
     let c = db::conn();
-    let ids: Vec<i64> = c.prepare("SELECT id FROM shifts ORDER BY id")
-        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(|r| r.ok()).collect()))
-        .unwrap_or_default();
-    let shifts: Vec<Value> = ids.iter().map(|id| shift_json(&c, *id)).collect();
-    resp(200, json!({"shifts": shifts}))
+    resp(200, json!({"shifts": shifts_json(&c)}))
 }
-

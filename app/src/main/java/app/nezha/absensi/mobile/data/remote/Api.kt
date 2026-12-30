@@ -3,6 +3,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -13,6 +14,10 @@ interface Api {
     @POST("api/auth/login") suspend fun login(@Body body: JsonObject): JsonElement
     @POST("api/auth/google") suspend fun google(@Body body: JsonObject): JsonElement
     @GET("api/me") suspend fun me(): JsonElement
+    /** Edit profil sendiri: hanya {name,phone,address}. */
+    @PATCH("api/me") suspend fun updateMe(@Body body: JsonObject): JsonElement
+    /** Unggah avatar: {image_base64,mime}. */
+    @POST("api/me/avatar") suspend fun uploadAvatar(@Body body: JsonObject): JsonElement
     @GET("api/dashboard") suspend fun dashboard(): JsonElement
     @GET("api/offices") suspend fun offices(): JsonElement
     @GET("api/shifts") suspend fun shifts(): JsonElement

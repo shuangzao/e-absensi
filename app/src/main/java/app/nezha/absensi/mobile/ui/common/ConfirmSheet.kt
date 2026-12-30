@@ -4,6 +4,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import app.nezha.absensi.mobile.core.animation.Anim
+import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.databinding.BottomSheetConfirmBinding
 
 /** Sheet konfirmasi modal (pengganti AlertDialog), mis. keluar akun. */
@@ -27,8 +28,18 @@ class ConfirmSheet : AppSheet() {
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }
     }
     fun setSubmitting(submitting: Boolean) {
+        isCancelable = !submitting
         _binding?.confirm?.setLoading(submitting, "Memproses…")
         _binding?.cancel?.isEnabled = !submitting
+        if (!submitting && _binding != null)
+            binding.confirm.text = arguments?.getString("confirm") ?: "Ya"
+    }
+    fun showError(message: String) {
+        setSubmitting(false)
+        _binding?.errorLine?.apply {
+            text = "Gagal: $message Coba lagi ya."
+            isVisible = true
+        }
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
     companion object {

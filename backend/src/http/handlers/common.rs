@@ -133,93 +133,165 @@ pub(crate) fn issue_token_device(c: &rusqlite::Connection, user_id: i64, device:
     token
 }
 
+/// Satu query untuk JSON pengguna (termasuk atasan, kantor, shift,
+/// jumlah bawahan, status wajah) — dipakai satuan maupun daftar
+/// agar daftar karyawan tidak menjadi N+1.
+const USER_SELECT: &str = "SELECT u.id,u.name,u.username,u.email,u.role,u.position,
+        u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged,
+        ft.id IS NOT NULL,u.supervisor_id,COALESCE(sub.cnt,0),
+        ft.pin_hash IS NOT NULL,COALESCE(pfc.cnt,0) > 0,
+        u.employee_number,u.avatar_path,u.phone,u.address,u.division,
+        sup.id,sup.name,sup.username,sup.position,sup.role,
+        sup.employee_number,sup.avatar_path,o.name,s.name
+     FROM users u
+     LEFT JOIN face_templates ft ON ft.user_id=u.id
+     LEFT JOIN (SELECT supervisor_id,COUNT(*) AS cnt FROM users
+                WHERE supervisor_id IS NOT NULL GROUP BY supervisor_id) sub
+       ON sub.supervisor_id=u.id
+     LEFT JOIN (SELECT user_id,COUNT(*) AS cnt FROM face_change_requests
+                WHERE status='pending' GROUP BY user_id) pfc
+       ON pfc.user_id=u.id
+     LEFT JOIN users sup ON sup.id=u.supervisor_id
+     LEFT JOIN offices o ON o.id=u.office_id
+     LEFT JOIN shifts s ON s.id=u.shift_id";
+
+fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let role = r.get::<_, String>(4)?;
+    let subordinate_count = r.get::<_, i64>(13)?;
+    let supervisor = match r.get::<_, Option<i64>>(21)? {
+        Some(id) => json!({
+            "id": id,
+            "name": r.get::<_, Option<String>>(22)?,
+            "username": r.get::<_, Option<String>>(23)?,
+            "position": r.get::<_, Option<String>>(24)?,
+            "role": r.get::<_, Option<String>>(25)?,
+            "employee_number": r.get::<_, Option<String>>(26)?,
+            "avatar_url": crate::services::files::url_of(
+                "avatars", r.get::<_, Option<String>>(27)?.as_deref())
+        }),
+        None => json!(null),
+    };
+    Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+        "username":r.get::<_,String>(2)?,"email":r.get::<_,Option<String>>(3)?,
+        "role":role.clone(),"position":r.get::<_,String>(5)?,
+        "office_id":r.get::<_,Option<i64>>(6)?,"shift_id":r.get::<_,Option<i64>>(7)?,
+        "base_salary":r.get::<_,i64>(8)?,
+        "device_bound":r.get::<_,Option<String>>(9)?.is_some(),
+        "device_flagged":r.get::<_,i64>(10)?==1,
+        "face_enrolled":r.get::<_,i64>(11)?==1,
+        "supervisor_id":r.get::<_,Option<i64>>(12)?,
+        "subordinate_count":subordinate_count,
+        "is_supervisor":subordinate_count > 0 || role == "atasan",
+        "face_pin_set":r.get::<_,i64>(14)?==1,
+        "pending_face_change":r.get::<_,i64>(15)?==1,
+        "employee_number":r.get::<_,Option<String>>(16)?,
+        "avatar_url":crate::services::files::url_of(
+            "avatars", r.get::<_,Option<String>>(17)?.as_deref()),
+        "phone":r.get::<_,String>(18)?,
+        "address":r.get::<_,String>(19)?,
+        "division":r.get::<_,String>(20)?,
+        "supervisor_name":supervisor["name"].clone(),
+        "supervisor":supervisor,
+        "office_name":r.get::<_,Option<String>>(28)?,
+        "shift_name":r.get::<_,Option<String>>(29)?
+    }))
+}
+
 pub(crate) fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
-    let row = c.query_row(
-        "SELECT id,name,username,email,role,position,office_id,shift_id,base_salary,device_id,device_flagged,
-                EXISTS(SELECT 1 FROM face_templates WHERE user_id=users.id),supervisor_id,
-                (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=users.id),
-                EXISTS(SELECT 1 FROM face_templates WHERE user_id=users.id AND pin_hash IS NOT NULL),
-                EXISTS(SELECT 1 FROM face_change_requests WHERE user_id=users.id AND status='pending')
-         FROM users WHERE id=?1",
+    db::ensure_employee_number(c, id);
+    c.query_row(
+        &format!("{USER_SELECT} WHERE u.id=?1"),
         params![id],
-        |r| {
-            let role = r.get::<_, String>(4)?;
-            let subordinate_count = r.get::<_, i64>(13)?;
-            Ok(json!({
-                "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-                "username":r.get::<_,String>(2)?,"email":r.get::<_,Option<String>>(3)?,
-                "role":role.clone(),"position":r.get::<_,String>(5)?,
-                "office_id":r.get::<_,Option<i64>>(6)?,"shift_id":r.get::<_,Option<i64>>(7)?,
-                "base_salary":r.get::<_,i64>(8)?,
-                "device_bound":r.get::<_,Option<String>>(9)?.is_some(),
-                "device_flagged":r.get::<_,i64>(10)?==1,
-                "face_enrolled":r.get::<_,i64>(11)?==1,
-                "supervisor_id":r.get::<_,Option<i64>>(12)?,
-                "subordinate_count":subordinate_count,
-                "is_supervisor":subordinate_count > 0 || role == "atasan",
-                "face_pin_set":r.get::<_,i64>(14)?==1,
-                "pending_face_change":r.get::<_,i64>(15)?==1
-            }))
-        },
-    );
-    match row {
-        Ok(mut user) => {
-            user["supervisor_name"] = match user["supervisor_id"].as_i64() {
-                Some(supervisor_id) => c.query_row(
-                    "SELECT name FROM users WHERE id=?1", params![supervisor_id],
-                    |r| r.get::<_, String>(0)).map(|n| json!(n)).unwrap_or(json!(null)),
-                None => json!(null),
-            };
-            user["supervisor"] = match user["supervisor_id"].as_i64() {
-                Some(supervisor_id) => c.query_row(
-                    "SELECT id,name,username,position,role FROM users WHERE id=?1",
-                    params![supervisor_id],
-                    |r| Ok(json!({
-                        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-                        "username":r.get::<_,String>(2)?,"position":r.get::<_,String>(3)?,
-                        "role":r.get::<_,String>(4)?
-                    })),
-                ).unwrap_or(json!(null)),
-                None => json!(null),
-            };
-            user
-        }
-        Err(_) => json!(null),
+        user_from_row,
+    )
+    .unwrap_or_else(|_| json!(null))
+}
+
+/// Semua pengguna dalam satu query. `order` hanya dari daftar putih
+/// internal (bukan masukan pengguna).
+pub(crate) fn users_json(c: &rusqlite::Connection, order: &str) -> Vec<Value> {
+    db::backfill_employee_numbers(c);
+    let order = match order {
+        "name" => "u.name ASC",
+        _ => "u.role DESC, u.name ASC",
+    };
+    let sql = format!("{USER_SELECT} ORDER BY {order}");
+    match c.prepare(&sql) {
+        Ok(mut stmt) => stmt
+            .query_map([], user_from_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
     }
+}
+
+fn office_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+        "address":r.get::<_,String>(2)?,"latitude":r.get::<_,f64>(3)?,"lat":r.get::<_,f64>(3)?,
+        "longitude":r.get::<_,f64>(4)?,"lng":r.get::<_,f64>(4)?,
+        "radius_m":r.get::<_,i64>(5)?,"radius":r.get::<_,i64>(5)?
+    }))
 }
 
 pub(crate) fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
         "SELECT id,name,address,latitude,longitude,radius_m FROM offices WHERE id=?1",
         params![id],
-        |r| {
-            Ok(json!({
-                "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-                "address":r.get::<_,String>(2)?,"latitude":r.get::<_,f64>(3)?,"lat":r.get::<_,f64>(3)?,
-                "longitude":r.get::<_,f64>(4)?,"lng":r.get::<_,f64>(4)?,
-                "radius_m":r.get::<_,i64>(5)?,"radius":r.get::<_,i64>(5)?
-            }))
-        },
+        office_from_row,
     )
     .unwrap_or_else(|_| json!(null))
+}
+
+pub(crate) fn offices_json(c: &rusqlite::Connection) -> Vec<Value> {
+    match c.prepare(
+        "SELECT id,name,address,latitude,longitude,radius_m FROM offices ORDER BY id",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map([], office_from_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn shift_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+        "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
+        "late_tolerance_minutes":r.get::<_,i64>(4)?,
+        "break_start_time":r.get::<_,String>(5)?,
+        "break_end_time":r.get::<_,String>(6)?,
+        "break_duration_minutes":r.get::<_,i64>(7)?
+    }))
 }
 
 pub(crate) fn shift_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
         "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts WHERE id=?1",
         params![id],
-        |r| {
-            Ok(json!({
-                "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-                "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
-                "late_tolerance_minutes":r.get::<_,i64>(4)?,
-                "break_start_time":r.get::<_,String>(5)?,
-                "break_end_time":r.get::<_,String>(6)?,
-                "break_duration_minutes":r.get::<_,i64>(7)?
-            }))
-        },
+        shift_from_row,
     )
     .unwrap_or_else(|_| json!(null))
+}
+
+pub(crate) fn shifts_json(c: &rusqlite::Connection) -> Vec<Value> {
+    match c.prepare(
+        "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts ORDER BY id",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map([], shift_from_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Rentang tanggal [awal, awal bulan berikut) untuk filter bulan
+/// yang bisa memakai indeks (pengganti substr(date,1,7)=?).
+pub(crate) fn month_range(month: &str) -> (String, String) {
+    crate::services::clock::month_range(month)
 }
 
 pub(crate) fn query_param(request: &Request, key: &str) -> Option<String> {

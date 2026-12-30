@@ -16,7 +16,10 @@ import app.nezha.absensi.mobile.databinding.FragmentReportBinding
 import app.nezha.absensi.mobile.databinding.ItemRowBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.Segment
+import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.showEmptyState
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -46,6 +49,14 @@ import kotlinx.coroutines.launch
                 launch { viewModel.report.collect { render() } }
                 launch { viewModel.payroll.collect { render() } }
                 launch { viewModel.recap.collect { render() } }
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg, success = false)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
             }
         }
     }
@@ -63,7 +74,7 @@ import kotlinx.coroutines.launch
     private fun renderReport() {
         when (val ui = viewModel.report.value) {
             is UiState.Loading -> showSkeleton()
-            is UiState.Error -> showEmpty("Gagal memuat laporan", ui.message)
+            is UiState.Error -> showError("Gagal memuat laporan", ui.message)
             is UiState.Success -> {
                 val r = ui.data
                 val recap = viewModel.recap.value
@@ -96,7 +107,7 @@ import kotlinx.coroutines.launch
     private fun renderPayroll() {
         when (val ui = viewModel.payroll.value) {
             is UiState.Loading -> showSkeleton()
-            is UiState.Error -> showEmpty("Gagal memuat payroll", ui.message)
+            is UiState.Error -> showError("Gagal memuat payroll", ui.message)
             is UiState.Success -> {
                 val p = ui.data
                 if (p == null) {
@@ -138,11 +149,11 @@ import kotlinx.coroutines.launch
     private fun showSkeleton() {
         binding.skeleton.root.isVisible = true
         binding.content.isVisible = false
-        binding.empty.root.isVisible = false
+        binding.empty.hideEmptyState()
     }
     private fun showContent() {
         binding.skeleton.root.isVisible = false
-        binding.empty.root.isVisible = false
+        binding.empty.hideEmptyState()
         if (!binding.content.isVisible) {
             binding.content.isVisible = true
             Anim.enter(binding.content)
@@ -151,9 +162,14 @@ import kotlinx.coroutines.launch
     private fun showEmpty(title: String, sub: String) {
         binding.skeleton.root.isVisible = false
         binding.content.isVisible = false
-        binding.empty.root.isVisible = true
-        binding.empty.emptyTitle.text = title
-        binding.empty.emptySub.text = sub
+        binding.empty.showEmptyState(title, sub)
+    }
+    private fun showError(title: String, sub: String) {
+        binding.skeleton.root.isVisible = false
+        binding.content.isVisible = false
+        binding.empty.showEmptyState(title, sub, isError = true) {
+            viewModel.refresh()
+        }
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null

@@ -35,6 +35,15 @@ object AppPrefs {
         statusDate(context) == today() && prefs(context).getBoolean("is_holiday", false)
     fun holidayName(context: Context): String? =
         if (isHoliday(context)) prefs(context).getString("holiday_name", null) else null
+    /** Status istirahat tersimpan untuk widget (bertahan ganti hari shift malam:
+     *  istirahat mulai sebelum tengah malam tetap terbaca sesudahnya). */
+    fun onBreak(context: Context): Boolean =
+        prefs(context).getBoolean("on_break", false)
+    fun breakStart(context: Context): String? =
+        prefs(context).getString("break_start", null)
+    fun approvalStatus(context: Context): String? =
+        if (statusDate(context) == today())
+            prefs(context).getString("approval_status", null) else null
     private fun statusDate(context: Context): String? =
         prefs(context).getString("status_date", null)
     fun today(): String =
@@ -53,15 +62,24 @@ object AppPrefs {
         edit.putString("check_out", dash.today?.checkOut)
         edit.putBoolean("is_holiday", dash.isHoliday)
         edit.putString("holiday_name", dash.holidayName)
+        edit.putBoolean("on_break", dash.today?.isOnBreak == true)
+        edit.putString("break_start",
+            if (dash.today?.isOnBreak == true) dash.today?.breakStart else null)
+        edit.putString("approval_status", dash.today?.approvalStatus)
         edit.apply()
     }
     /** Teks status untuk widget. */
     fun statusText(context: Context): String = when {
+        onBreak(context) -> "Sedang istirahat" +
+            (breakStart(context)?.let { " sejak ${Format.timeOf(it)}" } ?: "")
         isHoliday(context) -> "Libur" + (holidayName(context)?.let { " · $it" } ?: "")
         !checkOut(context).isNullOrBlank() -> "Selesai · pulang ${Format.timeOf(checkOut(context))}"
         !checkIn(context).isNullOrBlank() -> "Sudah masuk ${Format.timeOf(checkIn(context))}"
         else -> "Belum absen hari ini"
-    }
+    } +
+        // Validasi luar jam belum final harus terlihat juga di widget.
+        (Format.approvalBadge(approvalStatus(context))
+            ?.let { "\n$it (belum final)" } ?: "")
     fun shiftText(context: Context): String {
         val start = shiftStart(context); val end = shiftEnd(context)
         val name = shiftName(context)

@@ -28,6 +28,7 @@ import app.nezha.absensi.mobile.core.camera.SelfieCapture
 import app.nezha.absensi.mobile.core.face.FaceTemplate
 import app.nezha.absensi.mobile.databinding.FragmentFaceCameraBinding
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.PinSheet
 import app.nezha.absensi.mobile.ui.common.setLoading
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -71,6 +72,10 @@ import kotlinx.coroutines.launch
     /** true = wajah sudah terdaftar (ganti wajah wajib PIN lama). */
     private var isChange = false
     private var pendingChange = false
+    /** PIN dari PinSheet (tidak lagi inline); null = belum diisi. */
+    private var pin: String? = null
+    private var guideAnimator: android.animation.ObjectAnimator? = null
+    private var scanAnimator: android.animation.ObjectAnimator? = null
 
     private val cameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()) { granted ->
@@ -125,6 +130,10 @@ import kotlinx.coroutines.launch
             else parentFragmentManager.popBackStack()
         }
         binding.capture.setOnClickListener { Anim.press(it); capture() }
+        binding.pinBox.setOnClickListener {
+            if (mode == Mode.ENROLL && !pendingChange) openPinSheet()
+        }
+        startGuideAnimation()
         observeEnroll()
         ensureCameraPermission()
     }
@@ -141,8 +150,7 @@ import kotlinx.coroutines.launch
                 binding.pinHint.text =
                     "Wajah lama tetap aktif sampai admin menyetujui. " +
                     "Kamu tidak perlu mengirim ulang."
-                binding.pinInput.isVisible = false
-                binding.pinConfirm.isVisible = false
+                binding.pinAction.isVisible = false
                 binding.capture.text = "Menunggu Persetujuan Admin"
             }
             isChange -> {
@@ -152,8 +160,9 @@ import kotlinx.coroutines.launch
                 binding.pinHint.text =
                     "Ganti wajah wajib PIN 6 digit dan menunggu persetujuan " +
                     "admin. Wajah lama tetap aktif sampai disetujui."
-                binding.pinInput.isVisible = true
-                binding.pinConfirm.isVisible = false
+                binding.pinAction.isVisible = true
+                binding.pinAction.text = if (pin == null)
+                    "Masukkan PIN 6 digit ›" else "PIN terisi · ketuk untuk ubah ›"
                 binding.capture.text = "Kirim Ganti Wajah"
             }
             else -> {
@@ -161,8 +170,9 @@ import kotlinx.coroutines.launch
                 binding.pinHint.text =
                     "PIN ini wajib dipakai bila nanti kamu mengganti wajah. " +
                     "Simpan baik-baik, jangan dibagikan."
-                binding.pinInput.isVisible = true
-                binding.pinConfirm.isVisible = true
+                binding.pinAction.isVisible = true
+                binding.pinAction.text = if (pin == null)
+                    "Buat PIN 6 digit ›" else "PIN terisi · ketuk untuk ubah ›"
                 binding.capture.text = "Daftarkan Wajah Saya"
             }
         }
@@ -180,22 +190,26 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    /** PIN valid yang akan dikirim, atau null + pesan bila belum benar. */
-    private fun validPin(): String? {
-        if (mode != Mode.ENROLL) return null
-        val pin = binding.pinInput.text.toString().trim()
-        if (pin.length != 6 || !pin.all { it.isDigit() }) {
-            AppToast.show(binding.root,
-                if (isChange) "Masukkan PIN wajah 6 digit dulu"
-                else "Buat PIN 6 digit dulu ya", success = false)
-            return null
-        }
-        if (!isChange && pin != binding.pinConfirm.text.toString().trim()) {
-            AppToast.show(binding.root,
-                "PIN dan ulangannya tidak sama", success = false)
-            return null
-        }
-        return pin
+    /**
+     * Sheet PIN reusable: buat+konfirmasi untuk daftar pertama,
+     * masukkan PIN lama untuk ganti wajah. Salah/tidak sama shake
+     * di dalam sheet; PIN ditolak server membuka sheet lagi dgn shake.
+     */
+    private fun openPinSheet(initialError: String? = null,
+                             thenCapture: Boolean = false) {
+        PinSheet().apply {
+            createMode = !isChange
+            sheetTitle = if (isChange) "PIN Wajah" else "Buat PIN Wajah"
+            sheetSubtitle = if (isChange)
+                "Masukkan PIN 6 digit yang kamu buat saat daftar wajah."
+            else "PIN ini wajib dipakai bila nanti kamu mengganti wajah."
+            this.initialError = initialError
+            onPinConfirmed = { confirmed ->
+                pin = confirmed
+                renderPinUi()
+                if (thenCapture) capture()
+            }
+        }.show(parentFragmentManager, "pin-sheet")
     }
     private fun observeEnroll() {
         if (mode != Mode.ENROLL) return
@@ -230,8 +244,13 @@ import kotlinx.coroutines.launch
                             capturing = false
                             binding.capture.setLoading(false)
                             AppToast.show(binding.root, state.message, success = false)
+                            val pinWrong = state.message.contains("pin", true)
+                            if (pinWrong) pin = null
                             renderPinUi()
                             viewModel.resetEnroll()
+                            if (pinWrong && _binding != null)
+                                openPinSheet(initialError =
+                                    "PIN salah. Coba masukkan lagi ya.")
                         }
                         FaceViewModel.EnrollState.Idle -> Unit
                     }
@@ -310,6 +329,9 @@ import kotlinx.coroutines.launch
                         if (result.ok) R.drawable.bg_dot_green
                         else R.drawable.bg_dot_gray)
                     binding.guide.alpha = if (result.ok) 1f else 0.55f
+                    binding.scanLine.alpha = if (result.ok) 0.25f else 0.85f
+                    if (result.ok) guideAnimator?.pause()
+                    else guideAnimator?.resume()
                     refreshCaptureButton()
                 }
             }
@@ -333,7 +355,12 @@ import kotlinx.coroutines.launch
                 success = false)
             return
         }
-        val pin = if (mode == Mode.ENROLL) validPin() ?: return else null
+        if (mode == Mode.ENROLL && pin == null) {
+            // PIN dulu lewat sheet, lalu foto diambil otomatis.
+            openPinSheet(thenCapture = true)
+            return
+        }
+        val pin = if (mode == Mode.ENROLL) pin else null
         val assessment = latest
         val template = assessment?.template
         if (assessment?.ok != true || template == null) {
@@ -376,7 +403,34 @@ import kotlinx.coroutines.launch
             })
     }
 
+    /** Guide bernapas + garis pindai naik-turun; berhenti saat wajah pas. */
+    private fun startGuideAnimation() {
+        guideAnimator?.cancel(); scanAnimator?.cancel()
+        guideAnimator = android.animation.ObjectAnimator.ofFloat(
+            binding.guideBox, View.SCALE_X, 1f, 1.035f).apply {
+            duration = 1400
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            start()
+        }
+        binding.guideBox.post {
+            if (_binding == null) return@post
+            val travel = (binding.guideBox.height - dp(24)).toFloat()
+            scanAnimator = android.animation.ObjectAnimator.ofFloat(
+                binding.scanLine, View.TRANSLATION_Y, dp(12).toFloat(), travel).apply {
+                duration = 1800
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+                start()
+            }
+        }
+    }
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density).toInt()
     override fun onDestroyView() {
+        guideAnimator?.cancel(); scanAnimator?.cancel()
         detector?.close(); detector = null
         analysisExecutor.shutdown()
         super.onDestroyView(); _binding = null

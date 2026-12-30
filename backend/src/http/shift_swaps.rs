@@ -25,17 +25,11 @@ pub async fn list(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let ids: Vec<i64> = c
-        .prepare(
-            "SELECT id FROM shift_swaps WHERE requester_id=?1 OR target_user_id=?1
-             ORDER BY id DESC LIMIT 100",
-        )
-        .and_then(|mut s| {
-            s.query_map(params![user_id], |r| r.get(0))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    let items: Vec<_> = ids.iter().map(|id| shift_swaps::shift_swap_json(&c, *id)).collect();
+    let items = shift_swaps::shift_swaps_json(
+        &c,
+        "WHERE w.requester_id=?1 OR w.target_user_id=?1 ORDER BY w.id DESC LIMIT 100",
+        &[&user_id],
+    );
     // Assignment hasil tukar yang sudah disetujui (shift efektif per tanggal).
     let mut assignments = Vec::new();
     if let Ok(mut stmt) = c.prepare(
@@ -62,7 +56,8 @@ pub async fn colleagues(request: Request) -> Response {
     let c = db::conn();
     let mut items = Vec::new();
     if let Ok(mut stmt) = c.prepare(
-        "SELECT u.id,u.name,u.position,u.role,s.name FROM users u
+        "SELECT u.id,u.name,u.position,u.role,s.name,u.employee_number,u.avatar_path,u.division
+         FROM users u
          LEFT JOIN shifts s ON s.id=u.shift_id WHERE u.id<>?1 ORDER BY u.name ASC LIMIT 200",
     ) {
         if let Ok(rows) = stmt.query_map(params![user_id], |r| {
@@ -70,6 +65,10 @@ pub async fn colleagues(request: Request) -> Response {
                 "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?,
                 "position": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?,
                 "shift_name": r.get::<_, Option<String>>(4)?,
+                "employee_number": r.get::<_, Option<String>>(5)?,
+                "avatar_url": crate::services::files::url_of(
+                    "avatars", r.get::<_, Option<String>>(6)?.as_deref()),
+                "division": r.get::<_, String>(7)?,
             }))
         }) {
             items = rows.filter_map(|r| r.ok()).collect();

@@ -30,6 +30,11 @@ pub struct Attendance {
     pub break_end_at: Option<Timestamp>,
     #[default]
     pub break_minutes: i64,
+    #[default]
+    pub approval_status: String,
+    pub reviewed_by: Option<i64>,
+    pub reviewed_at: Option<Timestamp>,
+    pub review_note: Option<String>,
     pub device_id: Option<String>,
     pub face_score: Option<f64>,
     #[default]

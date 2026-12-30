@@ -2,6 +2,7 @@ package app.nezha.absensi.mobile.ui.request
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nezha.absensi.mobile.data.Repository
+import app.nezha.absensi.mobile.data.model.Attachment
 import app.nezha.absensi.mobile.data.model.LeaveRequest
 import app.nezha.absensi.mobile.data.model.OvertimeRequest
 import app.nezha.absensi.mobile.ui.common.UiState
@@ -36,6 +37,8 @@ import kotlinx.coroutines.launch
                 .onFailure { e ->
                     if (_leaves.value !is UiState.Success)
                         _leaves.value = UiState.Error(e.userMessage())
+                    else _message.value =
+                        "Gagal memperbarui izin/cuti: ${e.userMessage()}" to false
                 }
         }
         viewModelScope.launch {
@@ -44,20 +47,24 @@ import kotlinx.coroutines.launch
                 .onFailure { e ->
                     if (_overtimes.value !is UiState.Success)
                         _overtimes.value = UiState.Error(e.userMessage())
+                    else _message.value =
+                        "Gagal memperbarui lembur: ${e.userMessage()}" to false
                 }
         }
     }
-    fun submitLeave(type: String, start: String, end: String, reason: String) {
+    fun submitLeave(type: String, start: String, end: String, reason: String,
+                    attachment: Attachment? = null) {
         if (_submitting.value) return
         _submitting.value = true
         // Optimistic: pengajuan langsung tampil di daftar tanpa refresh;
         // dicabut lagi bila server menolak, diganti data server saat refresh.
         val temp = LeaveRequest(id = -System.currentTimeMillis(), type = type,
-            startDate = start, endDate = end, reason = reason, status = "pending")
+            startDate = start, endDate = end, reason = reason, status = "pending",
+            attachmentName = attachment?.name)
         val before = (_leaves.value as? UiState.Success)?.data ?: emptyList()
         _leaves.value = UiState.Success(listOf(temp) + before)
         viewModelScope.launch {
-            runCatching { repo.createLeave(type, start, end, reason) }
+            runCatching { repo.createLeave(type, start, end, reason, attachment) }
                 .onSuccess {
                     _message.value = "Pengajuan izin/cuti terkirim" to true; refresh()
                 }
@@ -68,15 +75,17 @@ import kotlinx.coroutines.launch
             _submitting.value = false
         }
     }
-    fun submitOvertime(date: String, start: String, end: String, reason: String) {
+    fun submitOvertime(date: String, start: String, end: String, reason: String,
+                       attachment: Attachment? = null) {
         if (_submitting.value) return
         _submitting.value = true
         val temp = OvertimeRequest(id = -System.currentTimeMillis(), date = date,
-            startTime = start, endTime = end, reason = reason, status = "pending")
+            startTime = start, endTime = end, reason = reason, status = "pending",
+            attachmentName = attachment?.name)
         val before = (_overtimes.value as? UiState.Success)?.data ?: emptyList()
         _overtimes.value = UiState.Success(listOf(temp) + before)
         viewModelScope.launch {
-            runCatching { repo.createOvertime(date, start, end, reason) }
+            runCatching { repo.createOvertime(date, start, end, reason, attachment) }
                 .onSuccess {
                     _message.value = "Pengajuan lembur terkirim" to true; refresh()
                 }

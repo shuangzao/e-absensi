@@ -23,6 +23,9 @@ import kotlinx.coroutines.launch
     val payroll: StateFlow<UiState<Payroll?>> = _payroll
     private val _recap = MutableStateFlow<Recap?>(null)
     val recap: StateFlow<Recap?> = _recap
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+    fun clearMessage() { _message.value = null }
     fun currentMonth(): String =
         SimpleDateFormat("yyyy-MM", Locale.US).format(Calendar.getInstance().time)
     init {
@@ -35,7 +38,13 @@ import kotlinx.coroutines.launch
         viewModelScope.launch {
             runCatching { repo.recap(currentMonth()) }
                 .onSuccess { _recap.value = it }
-            // Rekap gagal: laporan bulanan di bawah tetap jadi cadangan.
+                .onFailure { e ->
+                    // Rekap gagal: laporan bulanan tetap cadangan, tapi
+                    // kegagalan tetap bersinyal bila cache tampil.
+                    if (_recap.value != null)
+                        _message.value =
+                            "Gagal memperbarui rekap: ${e.userMessage()}"
+                }
         }
         viewModelScope.launch {
             runCatching { repo.monthlyReport() }
@@ -43,6 +52,8 @@ import kotlinx.coroutines.launch
                 .onFailure { e ->
                     if (_report.value !is UiState.Success)
                         _report.value = UiState.Error(e.userMessage())
+                    else _message.value =
+                        "Gagal memperbarui laporan: ${e.userMessage()}"
                 }
         }
         viewModelScope.launch {
@@ -51,6 +62,8 @@ import kotlinx.coroutines.launch
                 .onFailure { e ->
                     if (_payroll.value !is UiState.Success)
                         _payroll.value = UiState.Error(e.userMessage())
+                    else _message.value =
+                        "Gagal memperbarui payroll: ${e.userMessage()}"
                 }
         }
     }

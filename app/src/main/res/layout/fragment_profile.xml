@@ -9,13 +9,20 @@
         <LinearLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp"
                 android:orientation="horizontal" android:gravity="center_vertical">
-                <TextView android:id="@+id/avatar" android:layout_width="64dp" android:layout_height="64dp" android:background="@drawable/bg_avatar"
-                    android:gravity="center" android:text="E" android:textColor="@color/on_accent" android:textSize="26sp" android:textStyle="bold"/>
+                <FrameLayout android:id="@+id/avatarBox" android:layout_width="64dp" android:layout_height="64dp"
+                    android:contentDescription="Ganti foto profil">
+                    <TextView android:id="@+id/avatar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_avatar"
+                        android:gravity="center" android:text="E" android:textColor="@color/on_accent" android:textSize="26sp" android:textStyle="bold"/>
+                    <ImageView android:id="@+id/avatarImage" android:layout_width="match_parent" android:layout_height="match_parent"
+                        android:scaleType="centerCrop" android:contentDescription="Foto profil" android:visibility="gone"/>
+                </FrameLayout>
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="14dp" android:orientation="vertical">
                     <TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:textColor="@color/text" android:textSize="20sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
                     <TextView android:id="@+id/email" android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:textColor="@color/muted" android:textSize="14sp" android:maxLines="1" android:ellipsize="end"/>
+                    <TextView android:id="@+id/employeeLine" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp" android:textColor="@color/muted" android:textSize="13sp" android:visibility="gone"/>
                     <TextView android:id="@+id/roleLine" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
                         android:textColor="@color/muted" android:textSize="13sp"/>
                 </LinearLayout>
@@ -49,6 +56,42 @@
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
                         <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Atasan" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
                         <TextView android:id="@+id/menuSupervisorSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="–" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
+                </LinearLayout>
+            <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="68dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuEmployee" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic3d_info" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Nomor Induk" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/menuEmployeeSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="–" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
+                </LinearLayout><View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="68dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuDivision" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic3d_building" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Divisi" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/menuDivisionSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="–" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
+                </LinearLayout><View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="68dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuPhone" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic3d_person" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Telepon" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/menuPhoneSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="–" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
+                </LinearLayout><View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="68dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuAddress" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic3d_info" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Alamat" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/menuAddressSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="–" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
+                </LinearLayout><View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="68dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuEdit" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic3d_person" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Edit Profil" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/menuEditSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Nama, telepon, alamat, foto" android:textColor="@color/muted" android:textSize="13sp"/>
                     </LinearLayout>
                     <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
                 </LinearLayout>

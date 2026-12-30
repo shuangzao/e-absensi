@@ -7,6 +7,7 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.AppNotification
 import app.nezha.absensi.mobile.databinding.ItemNotificationBinding
+import app.nezha.absensi.mobile.ui.common.NotificationIcons
 
 class NotificationAdapter : RecyclerView.Adapter<NotificationAdapter.Holder>() {
     private var items: List<AppNotification> = emptyList()
@@ -16,6 +17,8 @@ class NotificationAdapter : RecyclerView.Adapter<NotificationAdapter.Holder>() {
     override fun getItemCount() = items.size
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
+        holder.binding.icon.setImageResource(
+            NotificationIcons.inApp(item.type, item.title))
         holder.binding.title.text = item.title
         holder.binding.body.text = item.body
         holder.binding.body.isVisible = item.body.isNotBlank()

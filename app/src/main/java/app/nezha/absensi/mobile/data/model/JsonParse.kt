@@ -91,7 +91,14 @@ object JsonParse {
                 ?: o.child("supervisor", "atasan")?.str("name"),
             subordinateCount = o.long(
                 "subordinate_count", "subordinates_count", "bawahan_count") ?: 0,
-            isSupervisor = o.bool("is_supervisor", "supervisor", "is_atasan") ?: false
+            isSupervisor = o.bool("is_supervisor", "supervisor", "is_atasan") ?: false,
+            employeeNumber = o.str("employee_number", "employee_no", "nip", "nik",
+                "nomor_induk", "no_induk") ?: o.long("employee_number")?.toString(),
+            avatarUrl = o.str("avatar_url", "avatar", "photo_url", "profile_photo_url"),
+            phone = o.str("phone", "phone_number", "telepon", "no_hp", "whatsapp"),
+            address = o.str("address", "alamat"),
+            division = o.child("division", "divisi", "department")?.str("name")
+                ?: o.str("division", "division_name", "divisi", "department")
         )
     }
     fun office(o: JsonObject?): Office? {
@@ -126,7 +133,10 @@ object JsonParse {
             breakStart = o.str("break_start", "break_started_at", "break_in", "istirahat_mulai"),
             breakEnd = o.str("break_end", "break_ended_at", "break_out", "istirahat_selesai"),
             breakMinutes = o.long("break_minutes", "break_duration_minutes", "durasi_istirahat"),
-            onBreak = o.bool("on_break", "is_on_break", "sedang_istirahat") ?: false
+            onBreak = o.bool("on_break", "is_on_break", "sedang_istirahat") ?: false,
+            approvalStatus = o.str("approval_status", "validation_status"),
+            outsideReason = o.str("outside_reason", "outside_hours_reason",
+                "alasan_luar_jam")
         )
     }
     fun summary(o: JsonObject?): Summary {
@@ -170,7 +180,10 @@ object JsonParse {
         officeName = o.child("office")?.str("name") ?: o.str("office_name"),
         breakStart = o.str("break_start", "break_started_at", "break_in", "istirahat_mulai"),
         breakEnd = o.str("break_end", "break_ended_at", "break_out", "istirahat_selesai"),
-        breakMinutes = o.long("break_minutes", "break_duration_minutes", "durasi_istirahat")
+        breakMinutes = o.long("break_minutes", "break_duration_minutes", "durasi_istirahat"),
+        approvalStatus = o.str("approval_status", "validation_status"),
+        outsideReason = o.str("outside_reason", "outside_hours_reason",
+            "alasan_luar_jam")
     )
     /** {enrolled|registered|has_face: bool, enrolled_at} boleh terbungkus data/face. */
     fun faceStatus(root: JsonElement?): FaceStatus {
@@ -201,7 +214,9 @@ object JsonParse {
         endDate = o.str("end_date", "to_date", "tanggal_selesai"),
         reason = o.str("reason", "alasan", "note"),
         status = o.str("status"),
-        createdAt = o.str("created_at")
+        createdAt = o.str("created_at"),
+        attachmentName = o.str("attachment_name", "attachment"),
+        attachmentUrl = o.str("attachment_url", "attachment_path")
     )
     fun overtime(o: JsonObject): OvertimeRequest = OvertimeRequest(
         id = o.long("id") ?: 0,
@@ -211,7 +226,9 @@ object JsonParse {
         hours = o.double("hours", "total_hours", "duration_hours", "jam"),
         reason = o.str("reason", "alasan", "note"),
         status = o.str("status"),
-        createdAt = o.str("created_at")
+        createdAt = o.str("created_at"),
+        attachmentName = o.str("attachment_name", "attachment"),
+        attachmentUrl = o.str("attachment_url", "attachment_path")
     )
     fun payroll(o: JsonObject?): Payroll? {
         if (o == null) return null
@@ -255,14 +272,18 @@ object JsonParse {
         title = o.str("title", "judul") ?: "Notifikasi",
         body = o.str("body", "message", "isi", "description") ?: "",
         createdAt = o.str("created_at", "time"),
-        read = o.bool("read", "is_read") ?: (o.str("read_at") != null)
+        read = o.bool("read", "is_read") ?: (o.str("read_at") != null),
+        type = o.str("type", "kind", "category", "jenis")
     )
 
     fun holiday(o: JsonObject): Holiday = Holiday(
         id = o.long("id") ?: 0,
         date = o.str("date", "tanggal", "holiday_date"),
         name = o.str("name", "nama", "title") ?: "Hari libur",
-        type = o.str("type", "jenis", "kind")
+        type = o.str("type", "jenis", "kind"),
+        description = o.str("description", "deskripsi", "note", "keterangan"),
+        letterName = o.str("letter_name", "surat_name", "document_name"),
+        letterUrl = o.str("letter_url", "surat_url", "document_url", "attachment_url")
     )
     fun colleague(o: JsonObject): Colleague = Colleague(
         id = o.long("id", "employee_id", "user_id") ?: 0,
@@ -301,7 +322,8 @@ object JsonParse {
                 item.str("end_date")).distinct().joinToString(" – ")
             items += ApprovalItem("leave", item.long("id") ?: 0, nameOf(item),
                 "Izin / Cuti",
-                listOf(range, item.str("reason", "alasan"))
+                listOf(range, item.str("reason", "alasan"),
+                    item.str("attachment_name")?.let { "Bukti: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
                 item.str("status"))
         }
@@ -311,7 +333,8 @@ object JsonParse {
                 listOf(item.str("date", "tanggal"),
                     listOfNotNull(item.str("start_time"), item.str("end_time"))
                         .joinToString("–").ifBlank { null },
-                    item.str("reason", "alasan"))
+                    item.str("reason", "alasan"),
+                    item.str("attachment_name")?.let { "Bukti: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
                 item.str("status"))
         }
@@ -323,6 +346,21 @@ object JsonParse {
                     target?.let { "dengan $it" }, item.str("reason", "alasan"))
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
                 item.str("status"))
+        }
+        array(data, "attendance", "attendances", "attendance_validations",
+            "outside_hours", "validations").forEach { item ->
+            val times = listOfNotNull(
+                item.str("date", "tanggal"),
+                item.str("check_in", "checked_in_at")?.let { "masuk $it" },
+                item.str("check_out", "checked_out_at")?.let { "pulang $it" })
+                .joinToString(" · ")
+            items += ApprovalItem("attendance", item.long("id") ?: 0, nameOf(item),
+                "Validasi Absen Luar Jam",
+                listOf(times.ifBlank { null },
+                    item.str("outside_reason", "outside_hours_reason", "reason",
+                        "alasan")?.let { "Alasan: $it" })
+                    .filter { !it.isNullOrBlank() }.joinToString(" · "),
+                item.str("approval_status", "status") ?: "pending")
         }
         array(data, "face_changes", "face-changes", "face").forEach { item ->
             items += ApprovalItem("face-change", item.long("id") ?: 0, nameOf(item),

@@ -18,36 +18,21 @@ pub fn err(status: u16, code: &str, message: &str) -> (u16, Value) {
 /// Shift efektif pengguna pada tanggal: assignment tukar shift bila
 /// ada, selain itu shift bawaan pengguna.
 pub fn effective_shift_id(c: &Connection, user_id: i64, date: &str) -> Option<i64> {
+    // Assignment tanggal itu bila ada, selain itu shift bawaan: satu query.
     c.query_row(
-        "SELECT shift_id FROM shift_assignments WHERE user_id=?1 AND date=?2",
+        "SELECT COALESCE(
+           (SELECT shift_id FROM shift_assignments WHERE user_id=?1 AND date=?2),
+           (SELECT shift_id FROM users WHERE id=?1))",
         params![user_id, date],
-        |r| r.get(0),
+        |r| r.get::<_, Option<i64>>(0),
     )
     .ok()
-    .or_else(|| {
-        c.query_row("SELECT shift_id FROM users WHERE id=?1", params![user_id], |r| {
-            r.get::<_, Option<i64>>(0)
-        })
-        .ok()
-        .flatten()
-    })
+    .flatten()
 }
 
 fn user_name(c: &Connection, id: i64) -> String {
     c.query_row("SELECT name FROM users WHERE id=?1", params![id], |r| r.get(0))
         .unwrap_or_default()
-}
-
-fn shift_name(c: &Connection, id: Option<i64>) -> Value {
-    match id {
-        Some(id) => c
-            .query_row("SELECT name FROM shifts WHERE id=?1", params![id], |r| {
-                r.get::<_, String>(0)
-            })
-            .map(Value::String)
-            .unwrap_or(Value::Null),
-        None => Value::Null,
-    }
 }
 
 pub fn status_label(status: &str) -> &'static str {
@@ -61,39 +46,66 @@ pub fn status_label(status: &str) -> &'static str {
     }
 }
 
+const SHIFT_SWAP_SELECT: &str = "SELECT w.id,w.requester_id,w.target_user_id,w.date,
+        w.requester_shift_id,w.target_shift_id,w.reason,w.status,
+        w.target_responded_at,w.reviewed_by,w.reviewed_at,w.review_note,w.created_at,
+        req.name,tgt.name,rs.name,ts.name
+     FROM shift_swaps w
+     JOIN users req ON req.id=w.requester_id
+     JOIN users tgt ON tgt.id=w.target_user_id
+     LEFT JOIN shifts rs ON rs.id=w.requester_shift_id
+     LEFT JOIN shifts ts ON ts.id=w.target_shift_id";
+
+fn shift_swap_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let status = r.get::<_, String>(7)?;
+    Ok(json!({
+        "id": r.get::<_, i64>(0)?,
+        "kind": "shift-swap",
+        "requester_id": r.get::<_, i64>(1)?,
+        "user_id": r.get::<_, i64>(1)?,
+        "requester_name": r.get::<_, String>(13)?,
+        "employee_name": r.get::<_, String>(13)?,
+        "target_user_id": r.get::<_, i64>(2)?,
+        "target_name": r.get::<_, String>(14)?,
+        "date": r.get::<_, String>(3)?,
+        "requester_shift_id": r.get::<_, Option<i64>>(4)?,
+        "requester_shift_name": r.get::<_, Option<String>>(15)?,
+        "target_shift_id": r.get::<_, Option<i64>>(5)?,
+        "target_shift_name": r.get::<_, Option<String>>(16)?,
+        "reason": r.get::<_, String>(6)?,
+        "status": status,
+        "status_label": status_label(&r.get::<_, String>(7)?),
+        "target_responded_at": r.get::<_, Option<String>>(8)?,
+        "reviewed_by": r.get::<_, Option<i64>>(9)?,
+        "reviewed_at": r.get::<_, Option<String>>(10)?,
+        "review_note": r.get::<_, Option<String>>(11)?,
+        "created_at": r.get::<_, Option<String>>(12)?,
+    }))
+}
+
 pub fn shift_swap_json(c: &Connection, id: i64) -> Value {
     c.query_row(
-        "SELECT id,requester_id,target_user_id,date,requester_shift_id,target_shift_id,
-                reason,status,target_responded_at,reviewed_by,reviewed_at,review_note,created_at
-         FROM shift_swaps WHERE id=?1",
+        &format!("{SHIFT_SWAP_SELECT} WHERE w.id=?1"),
         params![id],
-        |r| {
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?,
-                "kind": "shift-swap",
-                "requester_id": r.get::<_, i64>(1)?,
-                "user_id": r.get::<_, i64>(1)?,
-                "requester_name": user_name(c, r.get::<_, i64>(1)?),
-                "employee_name": user_name(c, r.get::<_, i64>(1)?),
-                "target_user_id": r.get::<_, i64>(2)?,
-                "target_name": user_name(c, r.get::<_, i64>(2)?),
-                "date": r.get::<_, String>(3)?,
-                "requester_shift_id": r.get::<_, Option<i64>>(4)?,
-                "requester_shift_name": shift_name(c, r.get::<_, Option<i64>>(4)?),
-                "target_shift_id": r.get::<_, Option<i64>>(5)?,
-                "target_shift_name": shift_name(c, r.get::<_, Option<i64>>(5)?),
-                "reason": r.get::<_, String>(6)?,
-                "status": r.get::<_, String>(7)?,
-                "status_label": status_label(&r.get::<_, String>(7)?),
-                "target_responded_at": r.get::<_, Option<String>>(8)?,
-                "reviewed_by": r.get::<_, Option<i64>>(9)?,
-                "reviewed_at": r.get::<_, Option<String>>(10)?,
-                "review_note": r.get::<_, Option<String>>(11)?,
-                "created_at": r.get::<_, Option<String>>(12)?,
-            }))
-        },
+        shift_swap_from_row,
     )
     .unwrap_or_else(|_| json!(null))
+}
+
+/// Daftar tukar shift satu query; `where_order` potongan SQL internal tetap.
+pub fn shift_swaps_json(
+    c: &Connection,
+    where_order: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Vec<Value> {
+    let sql = format!("{SHIFT_SWAP_SELECT} {where_order}");
+    match c.prepare(&sql) {
+        Ok(mut stmt) => stmt
+            .query_map(params, shift_swap_from_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub fn create(c: &Connection, requester_id: i64, body: &Value) -> AppResult {

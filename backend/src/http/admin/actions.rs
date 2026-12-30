@@ -150,7 +150,7 @@ pub async fn reset_device(request: Request) -> Response {
             "UPDATE users SET device_id=NULL,device_bound_at=NULL,device_flagged=0,
              updated_at=datetime('now') WHERE id=?1", params![id]);
         db::notify(&c, id, "Ikatan perangkat direset",
-            "Admin mereset ikatan perangkat akun kamu. Login dari HP baru untuk mengikat ulang.", "device");
+            "Admin mereset ikatan perangkat akun kamu. Login dari HP baru untuk mengikat ulang.", "system");
         flash("Ikatan perangkat direset. Karyawan bisa mengikat HP baru.");
     }
     redirect("/admin/employees")
@@ -235,3 +235,10 @@ pub async fn reject_face_change(request: Request) -> Response {
     review_action(&request, "face_change_requests", false)
 }
 
+
+pub async fn approve_attendance(request: Request) -> Response {
+    review_action(&request, "attendances", true)
+}
+pub async fn reject_attendance(request: Request) -> Response {
+    review_action(&request, "attendances", false)
+}

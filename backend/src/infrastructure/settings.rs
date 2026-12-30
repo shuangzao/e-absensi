@@ -10,21 +10,28 @@ pub const KEY_DIVISOR: &str = "overtime_divisor";
 pub const KEY_FIRST: &str = "overtime_first_multiplier";
 pub const KEY_NEXT: &str = "overtime_next_multiplier";
 
-fn get_f64(c: &Connection, key: &str) -> Option<f64> {
-    c.query_row("SELECT value FROM app_settings WHERE key=?1", params![key], |r| {
-        r.get::<_, String>(0)
-    })
-    .ok()
-    .and_then(|v| v.trim().parse::<f64>().ok())
-}
-
 pub fn overtime_rates(c: &Connection) -> OvertimeRates {
     let d = OvertimeRates::default();
-    let rates = OvertimeRates {
-        divisor: get_f64(c, KEY_DIVISOR).unwrap_or(d.divisor),
-        first_multiplier: get_f64(c, KEY_FIRST).unwrap_or(d.first_multiplier),
-        next_multiplier: get_f64(c, KEY_NEXT).unwrap_or(d.next_multiplier),
-    };
+    // Tiga kunci dalam satu query.
+    let mut rates = d.clone();
+    if let Ok(mut stmt) = c.prepare(
+        "SELECT key,value FROM app_settings WHERE key IN (?1,?2,?3)",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![KEY_DIVISOR, KEY_FIRST, KEY_NEXT], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }) {
+            for (key, value) in rows.filter_map(|r| r.ok()) {
+                if let Ok(parsed) = value.trim().parse::<f64>() {
+                    match key.as_str() {
+                        KEY_DIVISOR => rates.divisor = parsed,
+                        KEY_FIRST => rates.first_multiplier = parsed,
+                        KEY_NEXT => rates.next_multiplier = parsed,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     if rates.is_valid() { rates } else { d }
 }
 
