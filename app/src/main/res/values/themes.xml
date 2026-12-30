@@ -25,8 +25,6 @@
         <item name="strokeWidth">0dp</item>
         <item name="elevation">0dp</item>
         <item name="android:stateListAnimator">@null</item>
-        <item name="insetTop">0dp</item>
-        <item name="insetBottom">0dp</item>
         <item name="rippleColor">#33FFFFFF</item>
     </style>
     <!-- Tombol outline: transparan, teks hitam, garis hairline. -->
@@ -38,8 +36,6 @@
         <item name="cornerRadius">999dp</item>
         <item name="elevation">0dp</item>
         <item name="android:stateListAnimator">@null</item>
-        <item name="insetTop">0dp</item>
-        <item name="insetBottom">0dp</item>
         <item name="rippleColor">#1A000000</item>
     </style>
     <style name="Widget.Absensi.Button.Outline.Danger" parent="Widget.Absensi.Button.Outline">
