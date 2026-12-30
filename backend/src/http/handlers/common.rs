@@ -1,0 +1,239 @@
+use laravel::prelude::*;
+use rusqlite::params;
+use serde_json::{Value, json};
+
+use crate::services::{auth as authsvc, clock, db};
+
+pub(crate) fn resp(status: u16, body: Value) -> Response {
+    Response::new(Json(body)).with_status(status)
+}
+
+pub(crate) fn body_json(request: &Request) -> Value {
+    request
+        .content()
+        .and_then(|b| serde_json::from_slice(b).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Guard Bearer: token acak 256-bit, yang disimpan hanya hash-nya,
+/// kedaluwarsa 30 hari (dicek di db::user_by_token).
+pub(crate) fn auth(request: &Request) -> Option<Value> {
+    request
+        .bearer_token()
+        .map(str::trim)
+        .filter(|v| v.len() >= 32)
+        .and_then(db::user_by_token)
+}
+
+pub(crate) fn unauthorized() -> Response {
+    resp(401, json!({"message":"Masuk dulu."}))
+}
+
+/// Guard API admin (Bearer role admin): 401 belum masuk, 403 bukan admin.
+pub(crate) fn admin_user(request: &Request) -> Result<Value, Response> {
+    match auth(request) {
+        Some(user) if user["role"].as_str() == Some("admin") => Ok(user),
+        Some(_) => Err(err_code(403, "admin_only", "Hanya admin yang boleh mengakses ini.")),
+        None => Err(unauthorized()),
+    }
+}
+
+/// Error terstruktur: `code`/`reason` stabil untuk klien, `message`
+/// bahasa Indonesia untuk ditampilkan apa adanya.
+pub(crate) fn err_code(status: u16, code: &str, message: &str) -> Response {
+    resp(status, json!({"message": message, "code": code, "reason": code}))
+}
+
+/// Error API terstruktur untuk inti absensi bersama (online + offline
+/// sync): handler mengubahnya jadi Response, sync melaporkannya per event.
+#[derive(Clone)]
+pub(crate) struct ApiError {
+    pub(crate) status: u16,
+    pub(crate) body: Value,
+}
+
+impl ApiError {
+    pub(crate) fn into_response(self) -> Response {
+        resp(self.status, self.body)
+    }
+}
+
+pub(crate) fn api_resp(status: u16, body: Value) -> ApiError {
+    ApiError { status, body }
+}
+
+pub(crate) fn api_err_code(status: u16, code: &str, message: &str) -> ApiError {
+    api_resp(status, json!({"message": message, "code": code, "reason": code}))
+}
+
+// ---------- Anti titip absen: ikatan perangkat ----------
+
+pub(crate) fn device_id_from(body: &Value) -> Option<String> {
+    body["device_id"].as_str()
+        .map(str::trim)
+        .filter(|v| v.len() >= 8 && v.len() <= 256)
+        .map(str::to_string)
+}
+
+/// Saat register/login: ikat perangkat pertama; perangkat berbeda
+/// ditandai (device_flagged) tetapi login tetap boleh agar pengguna
+/// bisa melihat status — check-in dari perangkat asing ditolak.
+pub(crate) fn bind_or_flag_device(c: &rusqlite::Connection, user_id: i64, device: Option<&str>) {
+    let Some(device) = device else { return };
+    let bound: Option<Option<String>> = c.query_row(
+        "SELECT device_id FROM users WHERE id=?1", params![user_id], |r| r.get(0)).ok();
+    match bound {
+        Some(None) => {
+            let _ = c.execute(
+                "UPDATE users SET device_id=?1,device_bound_at=datetime('now'),updated_at=datetime('now') WHERE id=?2",
+                params![device, user_id]);
+        }
+        Some(Some(existing)) if existing != device => {
+            let _ = c.execute(
+                "UPDATE users SET device_flagged=1,updated_at=datetime('now') WHERE id=?1",
+                params![user_id]);
+        }
+        _ => {}
+    }
+}
+
+/// Gerbang perangkat untuk absensi. Wajib ada, wajib sama dengan yang
+/// terikat; belum terikat = ikat sekarang (setelah wajah terverifikasi
+/// pemanggil memanggil bind_or_flag_device).
+pub(crate) fn check_device(c: &rusqlite::Connection, user_id: i64, body: &Value) -> Result<String, ApiError> {
+    let Some(device) = device_id_from(body) else {
+        return Err(api_err_code(422, "device_required",
+            "Identitas perangkat wajib dikirim untuk absensi."));
+    };
+    let bound: Option<Option<String>> = c.query_row(
+        "SELECT device_id FROM users WHERE id=?1", params![user_id], |r| r.get(0)).ok();
+    if let Some(Some(existing)) = bound {
+        if existing != device {
+            let _ = c.execute(
+                "UPDATE users SET device_flagged=1,updated_at=datetime('now') WHERE id=?1",
+                params![user_id]);
+            return Err(api_err_code(422, "device_mismatch",
+                "Akun ini terikat ke perangkat lain. Absensi hanya boleh dari perangkat terdaftar; hubungi admin bila ganti HP."));
+        }
+    }
+    Ok(device)
+}
+
+pub(crate) fn issue_token(c: &rusqlite::Connection, user_id: i64) -> String {
+    issue_token_device(c, user_id, None)
+}
+
+pub(crate) fn issue_token_device(c: &rusqlite::Connection, user_id: i64, device: Option<&str>) -> String {
+    let token = authsvc::random_token();
+    let _ = c.execute(
+        "INSERT INTO tokens(token_hash,user_id,device_id,expires_at,created_at,updated_at)
+         VALUES(?1,?2,?3,datetime('now','+30 days'),datetime('now'),datetime('now'))",
+        params![authsvc::sha256_hex(&token), user_id, device],
+    );
+    token
+}
+
+pub(crate) fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
+    let row = c.query_row(
+        "SELECT id,name,username,email,role,position,office_id,shift_id,base_salary,device_id,device_flagged,
+                EXISTS(SELECT 1 FROM face_templates WHERE user_id=users.id),supervisor_id,
+                (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=users.id),
+                EXISTS(SELECT 1 FROM face_templates WHERE user_id=users.id AND pin_hash IS NOT NULL),
+                EXISTS(SELECT 1 FROM face_change_requests WHERE user_id=users.id AND status='pending')
+         FROM users WHERE id=?1",
+        params![id],
+        |r| {
+            let role = r.get::<_, String>(4)?;
+            let subordinate_count = r.get::<_, i64>(13)?;
+            Ok(json!({
+                "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+                "username":r.get::<_,String>(2)?,"email":r.get::<_,Option<String>>(3)?,
+                "role":role.clone(),"position":r.get::<_,String>(5)?,
+                "office_id":r.get::<_,Option<i64>>(6)?,"shift_id":r.get::<_,Option<i64>>(7)?,
+                "base_salary":r.get::<_,i64>(8)?,
+                "device_bound":r.get::<_,Option<String>>(9)?.is_some(),
+                "device_flagged":r.get::<_,i64>(10)?==1,
+                "face_enrolled":r.get::<_,i64>(11)?==1,
+                "supervisor_id":r.get::<_,Option<i64>>(12)?,
+                "subordinate_count":subordinate_count,
+                "is_supervisor":subordinate_count > 0 || role == "atasan",
+                "face_pin_set":r.get::<_,i64>(14)?==1,
+                "pending_face_change":r.get::<_,i64>(15)?==1
+            }))
+        },
+    );
+    match row {
+        Ok(mut user) => {
+            user["supervisor_name"] = match user["supervisor_id"].as_i64() {
+                Some(supervisor_id) => c.query_row(
+                    "SELECT name FROM users WHERE id=?1", params![supervisor_id],
+                    |r| r.get::<_, String>(0)).map(|n| json!(n)).unwrap_or(json!(null)),
+                None => json!(null),
+            };
+            user["supervisor"] = match user["supervisor_id"].as_i64() {
+                Some(supervisor_id) => c.query_row(
+                    "SELECT id,name,username,position,role FROM users WHERE id=?1",
+                    params![supervisor_id],
+                    |r| Ok(json!({
+                        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+                        "username":r.get::<_,String>(2)?,"position":r.get::<_,String>(3)?,
+                        "role":r.get::<_,String>(4)?
+                    })),
+                ).unwrap_or(json!(null)),
+                None => json!(null),
+            };
+            user
+        }
+        Err(_) => json!(null),
+    }
+}
+
+pub(crate) fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
+    c.query_row(
+        "SELECT id,name,address,latitude,longitude,radius_m FROM offices WHERE id=?1",
+        params![id],
+        |r| {
+            Ok(json!({
+                "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+                "address":r.get::<_,String>(2)?,"latitude":r.get::<_,f64>(3)?,"lat":r.get::<_,f64>(3)?,
+                "longitude":r.get::<_,f64>(4)?,"lng":r.get::<_,f64>(4)?,
+                "radius_m":r.get::<_,i64>(5)?,"radius":r.get::<_,i64>(5)?
+            }))
+        },
+    )
+    .unwrap_or_else(|_| json!(null))
+}
+
+pub(crate) fn shift_json(c: &rusqlite::Connection, id: i64) -> Value {
+    c.query_row(
+        "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts WHERE id=?1",
+        params![id],
+        |r| {
+            Ok(json!({
+                "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+                "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
+                "late_tolerance_minutes":r.get::<_,i64>(4)?,
+                "break_start_time":r.get::<_,String>(5)?,
+                "break_end_time":r.get::<_,String>(6)?,
+                "break_duration_minutes":r.get::<_,i64>(7)?
+            }))
+        },
+    )
+    .unwrap_or_else(|_| json!(null))
+}
+
+pub(crate) fn query_param(request: &Request, key: &str) -> Option<String> {
+    let url = request.full_url();
+    let query = url.split_once('?')?.1;
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key).then(|| v.to_string())
+    })
+}
+
+pub(crate) fn month_param(request: &Request) -> String {
+    query_param(request, "month")
+        .filter(|m| clock::valid_month(m))
+        .unwrap_or_else(clock::month_wib)
+}
+

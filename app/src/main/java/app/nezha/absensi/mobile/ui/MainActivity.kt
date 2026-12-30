@@ -1,8 +1,17 @@
 package app.nezha.absensi.mobile.ui
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.Bundle
 import android.view.View
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -11,18 +20,22 @@ import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.update.Updater
+import app.nezha.absensi.mobile.data.AppPrefs
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.SessionStore
 import app.nezha.absensi.mobile.databinding.ActivityMainBinding
+import app.nezha.absensi.mobile.ui.approval.ApprovalFragment
 import app.nezha.absensi.mobile.ui.auth.AuthFragment
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import app.nezha.absensi.mobile.ui.history.HistoryFragment
+import app.nezha.absensi.mobile.ui.holiday.HolidayFragment
 import app.nezha.absensi.mobile.ui.home.HomeFragment
 import app.nezha.absensi.mobile.ui.notification.NotificationFragment
 import app.nezha.absensi.mobile.ui.profile.ProfileFragment
 import app.nezha.absensi.mobile.ui.report.ReportFragment
 import app.nezha.absensi.mobile.ui.request.RequestFragment
+import app.nezha.absensi.mobile.ui.swap.ShiftSwapFragment
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
@@ -36,6 +49,9 @@ import retrofit2.HttpException
     private var currentTab = -1
     private var authenticated = false
     @Volatile private var gateChecking = true
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()) { /* ditolak: pengingat diam */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Splash API menahan layar sampai auth gate selesai memeriksa token.
@@ -56,12 +72,64 @@ import retrofit2.HttpException
             }
         }
         Updater.cleanupInstalled(this)
+        registerNetworkSync()
         checkAuth()
     }
     override fun onResume() {
         super.onResume()
         Updater.cleanupInstalled(this)
         Updater.check(this, lifecycleScope, supportFragmentManager)
+        // Kembali ke aplikasi: kirim antrean absen offline bila ada.
+        if (authenticated) syncOfflineQueue()
+    }
+    override fun onDestroy() {
+        networkCallback?.let { callback ->
+            runCatching {
+                (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(callback)
+            }
+        }
+        super.onDestroy()
+    }
+    /** Koneksi kembali: sinkronkan antrean offline otomatis. */
+    private fun registerNetworkSync() {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (authenticated) runOnUiThread { syncOfflineQueue() }
+            }
+        }
+        networkCallback = callback
+        runCatching {
+            manager.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build(), callback)
+        }
+    }
+    fun syncOfflineQueue() {
+        if (repo.offlineQueue.pendingCount() == 0) return
+        lifecycleScope.launch {
+            runCatching { repo.syncOfflineQueue() }
+                .onSuccess { summary ->
+                    summary.message()?.let {
+                        AppToast.show(binding.root, it,
+                            success = summary.rejected.isEmpty())
+                    }
+                }
+            // Gagal jaringan: antrean tetap utuh, dicoba lagi nanti.
+        }
+    }
+    /** Minta izin notifikasi sekali untuk pengingat absen. */
+    private fun maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!AppPrefs.reminderEnabled(this)) return
+        if (ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED) return
+        if (AppPrefs.notificationAsked(this)) return
+        AppPrefs.setNotificationAsked(this)
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /** Auth guard aman: tidak ada layar di belakang gate yang tampil
@@ -104,6 +172,8 @@ import retrofit2.HttpException
         binding.bottomNav.isVisible = true
         selectTab(0, force = true)
         Updater.check(this, lifecycleScope, supportFragmentManager)
+        maybeRequestNotificationPermission()
+        syncOfflineQueue()
     }
     private fun showAuth() {
         authenticated = false
@@ -137,7 +207,12 @@ import retrofit2.HttpException
         lifecycleScope.launch {
             runCatching { repo.faceStatus() }
                 .onSuccess { status ->
-                    if (status.enrolled) enterApp() else showFaceEnroll()
+                    if (status.enrolled) {
+                        enterApp()
+                        if (status.pendingChange) AppToast.show(binding.root,
+                            "Ganti wajahmu menunggu persetujuan admin. " +
+                                "Wajah lama tetap aktif.", success = false)
+                    } else showFaceEnroll()
                 }
                 .onFailure { e ->
                     if (e is HttpException && e.code() == 401) {
@@ -174,7 +249,8 @@ import retrofit2.HttpException
             }
         }, animate = true)
     }
-    /** Daftar ulang wajah dari profil / sebelum absen. */
+    /** Daftar/ganti wajah dari profil / sebelum absen. Ganti wajah
+     *  wajib PIN dan menunggu persetujuan admin (ditangani layar wajah). */
     fun openFaceEnroll() {
         if (!authenticated) { showAuth(); return }
         openSecondary(FaceCameraFragment().apply {
@@ -182,6 +258,9 @@ import retrofit2.HttpException
             onEnrolled = { supportFragmentManager.popBackStack() }
         })
     }
+    fun openHolidays() = openSecondary(HolidayFragment())
+    fun openShiftSwaps() = openSecondary(ShiftSwapFragment())
+    fun openApprovals() = openSecondary(ApprovalFragment())
     /** Kamera selfie absen dengan deteksi wajah real-time. */
     fun openFaceCapture(fragment: FaceCameraFragment) {
         if (!authenticated) { showAuth(); return }

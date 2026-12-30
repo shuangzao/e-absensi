@@ -84,7 +84,14 @@ object JsonParse {
             role = o.str("role"),
             position = o.str("position", "jabatan", "job_title"),
             officeName = o.child("office")?.str("name") ?: o.str("office_name", "office"),
-            shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift")
+            shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift"),
+            supervisorId = o.long("supervisor_id", "atasan_id")
+                ?: o.child("supervisor", "atasan")?.long("id"),
+            supervisorName = o.str("supervisor_name", "atasan_name", "nama_atasan")
+                ?: o.child("supervisor", "atasan")?.str("name"),
+            subordinateCount = o.long(
+                "subordinate_count", "subordinates_count", "bawahan_count") ?: 0,
+            isSupervisor = o.bool("is_supervisor", "supervisor", "is_atasan") ?: false
         )
     }
     fun office(o: JsonObject?): Office? {
@@ -143,7 +150,12 @@ object JsonParse {
             office = office(data.child("office") ?: data.child("user")?.child("office")),
             summary = summary(data.child("summary", "stats", "monthly_summary", "rekap")),
             unreadNotifications = data.long(
-                "unread_notifications", "unread_count", "notifications_unread") ?: 0
+                "unread_notifications", "unread_count", "notifications_unread") ?: 0,
+            isHoliday = data.bool("is_holiday", "holiday", "libur") ?: false,
+            holidayName = data.str("holiday_name", "nama_libur")
+                ?: data.child("holiday")?.str("name"),
+            pendingApprovals = data.long(
+                "pending_approvals", "pending_approval_count", "approvals_pending") ?: 0
         )
     }
     fun attendance(o: JsonObject): AttendanceRecord = AttendanceRecord(
@@ -169,7 +181,10 @@ object JsonParse {
             "is_enrolled", "terdaftar")
             ?: (data.str("enrolled_at", "face_enrolled_at", "registered_at") != null)
         return FaceStatus(enrolled,
-            data.str("enrolled_at", "face_enrolled_at", "registered_at"))
+            data.str("enrolled_at", "face_enrolled_at", "registered_at"),
+            pinSet = data.bool("pin_set", "has_pin", "pin_terdaftar") ?: false,
+            pendingChange = data.bool(
+                "pending_change", "change_pending", "menunggu_persetujuan") ?: false)
     }
     /** Pesan penolakan bila server membalas 200 dengan success=false. */
     fun rejectionMessage(root: JsonElement?): String? {
@@ -242,4 +257,95 @@ object JsonParse {
         createdAt = o.str("created_at", "time"),
         read = o.bool("read", "is_read") ?: (o.str("read_at") != null)
     )
+
+    fun holiday(o: JsonObject): Holiday = Holiday(
+        id = o.long("id") ?: 0,
+        date = o.str("date", "tanggal", "holiday_date"),
+        name = o.str("name", "nama", "title") ?: "Hari libur",
+        type = o.str("type", "jenis", "kind")
+    )
+    fun colleague(o: JsonObject): Colleague = Colleague(
+        id = o.long("id", "employee_id", "user_id") ?: 0,
+        name = o.str("name", "full_name") ?: "",
+        position = o.str("position", "jabatan", "job_title"),
+        shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift")
+    )
+    fun shiftSwap(o: JsonObject, myId: Long): ShiftSwap {
+        val requesterId = o.long("requester_id", "employee_id", "user_id", "from_id")
+        val targetId = o.long("target_id", "colleague_id", "to_id", "swap_with_id")
+        return ShiftSwap(
+            id = o.long("id") ?: 0,
+            requesterId = requesterId,
+            requesterName = o.str("requester_name", "employee_name", "from_name")
+                ?: o.child("requester", "employee", "from")?.str("name"),
+            targetId = targetId,
+            targetName = o.str("target_name", "colleague_name", "to_name")
+                ?: o.child("target", "colleague", "to")?.str("name"),
+            date = o.str("date", "swap_date", "tanggal"),
+            reason = o.str("reason", "alasan", "note"),
+            status = o.str("status"),
+            createdAt = o.str("created_at"),
+            incoming = o.bool("incoming", "is_incoming")
+                ?: (myId != 0L && targetId == myId && requesterId != myId)
+        )
+    }
+    /** Antrean persetujuan: {leave:[],overtime:[],shift_swaps:[],face_changes:[]}. */
+    fun approvals(root: JsonElement?): List<ApprovalItem> {
+        val o = obj(root) ?: return emptyList()
+        val data = o.child("data", "approvals") ?: o
+        val items = mutableListOf<ApprovalItem>()
+        fun nameOf(item: JsonObject) = item.str("employee_name", "name", "requester_name")
+            ?: item.child("employee", "user", "requester")?.str("name") ?: "Karyawan"
+        array(data, "leave", "leaves", "leave_requests").forEach { item ->
+            val range = listOfNotNull(item.str("start_date", "date"),
+                item.str("end_date")).distinct().joinToString(" – ")
+            items += ApprovalItem("leave", item.long("id") ?: 0, nameOf(item),
+                "Izin / Cuti",
+                listOf(range, item.str("reason", "alasan"))
+                    .filter { !it.isNullOrBlank() }.joinToString(" · "),
+                item.str("status"))
+        }
+        array(data, "overtime", "overtimes", "overtime_requests").forEach { item ->
+            items += ApprovalItem("overtime", item.long("id") ?: 0, nameOf(item),
+                "Lembur",
+                listOf(item.str("date", "tanggal"),
+                    listOfNotNull(item.str("start_time"), item.str("end_time"))
+                        .joinToString("–").ifBlank { null },
+                    item.str("reason", "alasan"))
+                    .filter { !it.isNullOrBlank() }.joinToString(" · "),
+                item.str("status"))
+        }
+        array(data, "shift_swaps", "shift-swaps", "swaps").forEach { item ->
+            val target = item.str("target_name", "colleague_name")
+            items += ApprovalItem("shift-swap", item.long("id") ?: 0, nameOf(item),
+                "Tukar Shift",
+                listOf(item.str("date", "swap_date", "tanggal"),
+                    target?.let { "dengan $it" }, item.str("reason", "alasan"))
+                    .filter { !it.isNullOrBlank() }.joinToString(" · "),
+                item.str("status"))
+        }
+        array(data, "face_changes", "face-changes", "face").forEach { item ->
+            items += ApprovalItem("face-change", item.long("id") ?: 0, nameOf(item),
+                "Ganti Wajah",
+                item.str("created_at")?.let { "Diajukan $it" }
+                    ?: "Permintaan ganti wajah terdaftar",
+                item.str("status"))
+        }
+        return items
+    }
+    /** Rekap otomatis: {recap:{working_days,present,late,leave,absent,
+     *  overtime_hours,overtime_pay,break_minutes}} (boleh tanpa pembungkus). */
+    fun recap(root: JsonElement?): Recap {
+        val o = obj(root)
+        val data = o?.child("recap", "data", "summary", "report") ?: o
+        val s = summary(data)
+        return Recap(
+            month = data?.str("month", "periode", "period", "bulan"),
+            workingDays = data?.long("working_days", "hari_kerja", "total_working_days"),
+            present = s.present, late = s.late, leave = s.leave, absent = s.absent,
+            overtimeHours = s.overtimeHours,
+            overtimePay = data?.double("overtime_pay", "upah_lembur", "lembur_rupiah"),
+            breakMinutes = data?.long("break_minutes", "total_break_minutes", "istirahat_menit")
+        )
+    }
 }

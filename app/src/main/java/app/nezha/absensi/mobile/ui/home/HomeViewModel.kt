@@ -2,6 +2,7 @@ package app.nezha.absensi.mobile.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nezha.absensi.mobile.core.location.Fix
+import app.nezha.absensi.mobile.data.OfflineQueuedException
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.Dashboard
 import app.nezha.absensi.mobile.data.model.Office
@@ -24,13 +25,53 @@ import kotlinx.coroutines.launch
     val submitting: StateFlow<Boolean> = _submitting
     @Volatile var office: Office? = null
         private set
+    /** (menunggu, ditolak) antrean absen offline. */
+    private val _queue = MutableStateFlow(0 to 0)
+    val queue: StateFlow<Pair<Int, Int>> = _queue
+    fun refreshQueue() {
+        _queue.value = repo.offlineQueue.pendingCount() to
+            repo.offlineQueue.rejectedCount()
+    }
+    fun queueEvents() = repo.offlineQueue.all()
+    fun clearRejectedQueue() {
+        repo.offlineQueue.clearRejected(); refreshQueue()
+    }
+    /** Sinkronkan antrean offline; hasil ditampilkan, lalu dashboard segar. */
+    fun syncQueue() {
+        viewModelScope.launch {
+            runCatching { repo.syncOfflineQueue() }
+                .onSuccess { summary ->
+                    refreshQueue()
+                    summary.message()?.let {
+                        _message.value = it to summary.rejected.isEmpty()
+                    }
+                    if (summary.changed) refresh()
+                }
+                .onFailure {
+                    refreshQueue()
+                    _message.value =
+                        "Sinkronisasi gagal. Antrean tetap tersimpan di HP." to false
+                }
+        }
+    }
 
     init {
         // Cache dulu: beranda tampil seketika, lalu disegarkan server.
         repo.cachedDashboard()?.let { _state.value = UiState.Success(it); office = it.office }
+        refreshQueue()
         refresh()
     }
     fun refresh() {
+        // Dashboard refresh sekaligus mencoba mengirim antrean offline.
+        viewModelScope.launch {
+            runCatching { repo.syncOfflineQueue() }
+                .onSuccess { summary ->
+                    refreshQueue()
+                    summary.message()?.let {
+                        _message.value = it to summary.rejected.isEmpty()
+                    }
+                }
+        }
         viewModelScope.launch {
             runCatching { repo.dashboard() }
                 .onSuccess { dash ->
@@ -71,6 +112,7 @@ import kotlinx.coroutines.launch
                     (if (start) "Istirahat dimulai" else "Istirahat selesai") to true
                 refresh()
             }.onFailure { e ->
+                refreshQueue()
                 _message.value = e.userMessage() to false
             }
             _submitting.value = false
@@ -78,18 +120,21 @@ import kotlinx.coroutines.launch
     }
     fun submitAttendance(checkIn: Boolean, fix: Fix, selfie: String?, note: String?,
                          faceTemplate: JsonArray? = null,
+                         outsideReason: String? = null,
                          onDone: () -> Unit) {
         if (_submitting.value) return
         _submitting.value = true
         viewModelScope.launch {
             runCatching {
-                if (checkIn) repo.checkIn(fix, selfie, note, faceTemplate)
-                else repo.checkOut(fix, selfie, note, faceTemplate)
+                if (checkIn) repo.checkIn(fix, selfie, note, faceTemplate, outsideReason)
+                else repo.checkOut(fix, selfie, note, faceTemplate, outsideReason)
             }.onSuccess {
                 _message.value =
                     (if (checkIn) "Absen masuk tercatat" else "Absen pulang tercatat") to true
                 onDone(); refresh()
             }.onFailure { e ->
+                refreshQueue()
+                if (e is OfflineQueuedException) onDone()
                 _message.value = e.userMessage() to false
             }
             _submitting.value = false

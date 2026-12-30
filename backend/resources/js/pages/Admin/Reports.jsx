@@ -3,7 +3,7 @@ import AdminLayout, { rupiah } from '../../layouts/AdminLayout.jsx';
 
 export default function Reports({ report }) {
     return (
-        <AdminLayout title="Laporan Bulanan" sub="Kehadiran, istirahat, izin, dan lembur per karyawan.">
+        <AdminLayout title="Laporan Bulanan" sub="Rekap otomatis semua pengguna (termasuk admin/atasan): hari kerja Senin-Jumat minus libur, hadir, telat, izin disetujui, alpa, lembur, dan istirahat.">
             <div className="panel">
                 <div className="field" style={{ maxWidth: 220, marginBottom: 14 }}>
                     <label htmlFor="month">Bulan</label>
@@ -20,21 +20,27 @@ export default function Reports({ report }) {
                     <table>
                         <thead>
                             <tr>
-                                <th>Karyawan</th><th>Hadir</th><th>Telat</th><th>Kerja bersih</th>
+                                <th>Karyawan</th><th>Hari kerja</th><th>Hadir</th><th>Telat</th>
+                                <th>Izin disetujui</th><th>Alpa</th><th>Kerja bersih</th>
                                 <th>Istirahat</th><th>Rata-rata istirahat</th>
-                                <th>Izin disetujui</th><th>Lembur</th><th>Upah lembur</th>
+                                <th>Lembur</th><th>Upah lembur</th>
                             </tr>
                         </thead>
                         <tbody>
                             {report.rows.map((row) => (
                                 <tr key={row.user_id}>
-                                    <td><strong>{row.name}</strong><br />{row.position}</td>
+                                    <td>
+                                        <strong>{row.name}</strong><br />{row.position}
+                                        {row.supervisor ? <><br />Atasan: {row.supervisor.name}</> : null}
+                                    </td>
+                                    <td>{row.work_days} hari</td>
                                     <td>{row.present_days} hari</td>
                                     <td>{row.late_days} hari ({row.late_minutes} mnt)</td>
+                                    <td>{row.leave_approved_days} hari</td>
+                                    <td>{row.absent_days} hari</td>
                                     <td>{row.work_hours} jam</td>
                                     <td>{row.total_break_minutes} mnt / {row.break_days} hari</td>
                                     <td>{row.avg_break_minutes} mnt</td>
-                                    <td>{row.leave_approved}</td>
                                     <td>{row.overtime_hours_approved} jam</td>
                                     <td>{rupiah(row.overtime_pay_approved)}</td>
                                 </tr>

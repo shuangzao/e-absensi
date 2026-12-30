@@ -3,6 +3,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.MonthlyReport
+import app.nezha.absensi.mobile.data.model.Recap
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import app.nezha.absensi.mobile.data.model.Payroll
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.userMessage
@@ -17,12 +21,22 @@ import kotlinx.coroutines.launch
     val report: StateFlow<UiState<MonthlyReport>> = _report
     private val _payroll = MutableStateFlow<UiState<Payroll?>>(UiState.Loading)
     val payroll: StateFlow<UiState<Payroll?>> = _payroll
+    private val _recap = MutableStateFlow<Recap?>(null)
+    val recap: StateFlow<Recap?> = _recap
+    fun currentMonth(): String =
+        SimpleDateFormat("yyyy-MM", Locale.US).format(Calendar.getInstance().time)
     init {
         repo.cachedReport()?.let { _report.value = UiState.Success(it) }
+        _recap.value = repo.cachedRecap(currentMonth())
         repo.cachedPayroll()?.let { _payroll.value = UiState.Success(it) }
         refresh()
     }
     fun refresh() {
+        viewModelScope.launch {
+            runCatching { repo.recap(currentMonth()) }
+                .onSuccess { _recap.value = it }
+            // Rekap gagal: laporan bulanan di bawah tetap jadi cadangan.
+        }
         viewModelScope.launch {
             runCatching { repo.monthlyReport() }
                 .onSuccess { _report.value = UiState.Success(it) }

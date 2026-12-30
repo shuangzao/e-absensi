@@ -40,10 +40,10 @@ class HistoryAdapter : RecyclerView.Adapter<HistoryAdapter.Holder>() {
             else -> null
         })
         b.icon.setImageResource(when (item.status?.lowercase()) {
-            "late", "telat", "terlambat" -> R.drawable.ic_timer
-            "leave", "izin", "cuti", "sick", "sakit" -> R.drawable.ic_calendar
-            "absent", "alpha" -> R.drawable.ic_x
-            else -> R.drawable.ic_calendar_check
+            "late", "telat", "terlambat" -> R.drawable.ic3d_late
+            "leave", "izin", "cuti", "sick", "sakit" -> R.drawable.ic3d_leave
+            "absent", "alpha" -> R.drawable.ic3d_absent
+            else -> R.drawable.ic3d_check
         })
         Anim.enter(b.root, (position.coerceAtMost(8) * 40).toLong())
     }

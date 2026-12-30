@@ -17,6 +17,7 @@ pub struct FaceTemplate {
     pub mode: String,
     #[default]
     pub template_version: i64,
+    pub pin_hash: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

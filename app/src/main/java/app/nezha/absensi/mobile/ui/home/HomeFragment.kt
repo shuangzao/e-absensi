@@ -23,6 +23,7 @@ import app.nezha.absensi.mobile.data.model.Dashboard
 import app.nezha.absensi.mobile.databinding.FragmentHomeBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.QueueSheet
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import com.google.gson.JsonArray
@@ -76,6 +77,26 @@ import kotlinx.coroutines.launch
             Anim.press(it); (activity as? MainActivity)?.openReport(payroll = true) }
         binding.quickReport.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openReport(payroll = false) }
+        binding.quickSwap.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openShiftSwaps() }
+        binding.quickHoliday.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+        binding.quickApproval.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openApprovals() }
+        binding.quickHistory.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.selectTabPublic(1) }
+        binding.approvalCard.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openApprovals() }
+        binding.holidayBanner.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+        binding.queueCard.setOnClickListener {
+            Anim.press(it)
+            QueueSheet().apply {
+                events = viewModel.queueEvents()
+                onSync = { viewModel.syncQueue() }
+                onClearRejected = { viewModel.clearRejectedQueue() }
+            }.show(parentFragmentManager, "offline-queue")
+        }
         shimmer = Anim.shimmer(binding.skeleton.root)
         dotPulse = Anim.pulse(binding.liveDot)
         startClock()
@@ -137,10 +158,21 @@ import kotlinx.coroutines.launch
                     }
                 }
                 launch {
+                    viewModel.queue.collect { (pending, rejected) ->
+                        if (_binding == null) return@collect
+                        binding.queueCard.isVisible = pending + rejected > 0
+                        binding.queueTitle.text = when {
+                            rejected > 0 && pending > 0 ->
+                                "$pending absen menunggu terkirim · $rejected ditolak"
+                            rejected > 0 -> "$rejected absen offline ditolak server"
+                            else -> "$pending absen offline menunggu terkirim"
+                        }
+                    }
+                }
+                launch {
                     viewModel.submitting.collect { submitting ->
                         if (_binding != null) {
                             binding.attendanceButton.isEnabled = !submitting
-                            binding.attendanceButton.alpha = if (submitting) 0.5f else 1f
                             binding.breakButton.isEnabled = !submitting &&
                                 breakButtonEnabled()
                             if (submitting) binding.attendanceButton.text = "Mengirim…"
@@ -183,9 +215,17 @@ import kotlinx.coroutines.launch
             else -> "Absen Masuk"
         }
         binding.attendanceButton.isEnabled = !checkedOut
-        binding.attendanceButton.alpha = if (checkedOut) 0.45f else 1f
         binding.attendanceHint.text = if (checkedOut)
             "Sampai jumpa besok" else "GPS + selfie kamera depan untuk verifikasi"
+        binding.holidayBanner.isVisible = dash.isHoliday
+        if (dash.isHoliday) binding.holidayText.text =
+            "Hari ini libur" + (dash.holidayName?.let { " · $it" } ?: "") +
+                ". Absen di hari libur wajib disertai alasan."
+        val canApprove = user?.canApprove == true
+        binding.quickApproval.isVisible = canApprove
+        binding.approvalCard.isVisible = canApprove && dash.pendingApprovals > 0
+        if (dash.pendingApprovals > 0) binding.approvalText.text =
+            "${dash.pendingApprovals} pengajuan menunggu keputusanmu"
         binding.statPresent.text = dash.summary.present.toString()
         binding.statLate.text = dash.summary.late.toString()
         binding.statLeave.text = dash.summary.leave.toString()
@@ -227,7 +267,6 @@ import kotlinx.coroutines.launch
             if (onBreak) "Selesai Istirahat" else "Mulai Istirahat"
         val enabled = breakButtonEnabled()
         binding.breakButton.isEnabled = enabled
-        binding.breakButton.alpha = if (enabled) 1f else 0.45f
         binding.breakCard.alpha = if (checkedIn) 1f else 0.75f
     }
     private fun toggleBreak() {
@@ -374,17 +413,26 @@ import kotlinx.coroutines.launch
             checkIn = pendingCheckIn
             this.fix = fix
             office = viewModel.office ?: dashboard?.office
+            shift = dashboard?.shift
+            isHoliday = dashboard?.isHoliday == true
+            holidayName = dashboard?.holidayName
             selfieFile = this@HomeFragment.selfieFile
             onRetake = { captureSelfie() }
-            onSubmit = { note ->
+            onSubmit = { note, outsideReason ->
                 val selfie = selfieFile?.let { SelfieCapture.encodeBase64(it) }
                 viewModel.submitAttendance(
-                    pendingCheckIn, fix, selfie, note, faceTemplate) {
+                    pendingCheckIn, fix, selfie, note, faceTemplate,
+                    outsideReason) {
                     selfieFile?.delete()
                 }
             }
         }
         sheet.show(parentFragmentManager, "attendance")
+    }
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshQueue()
+        if (viewModel.queue.value.first > 0) viewModel.syncQueue()
     }
     override fun onDestroyView() {
         clockJob?.cancel(); shimmer?.cancel(); dotPulse?.cancel()

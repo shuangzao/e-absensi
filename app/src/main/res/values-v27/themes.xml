@@ -12,6 +12,7 @@
         <item name="colorOnSurface">@color/text</item>
         <item name="colorSurfaceVariant">@color/surface2</item>
         <item name="colorOutline">@color/hairline</item>
+        <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
     </style>
     <!-- Splash API: logo di tengah, lalu masuk tema utama. -->
     <style name="Theme.Absensi.Splash" parent="Theme.SplashScreen">

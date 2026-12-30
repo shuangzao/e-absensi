@@ -1,5 +1,5 @@
 use laravel::prelude::*;
-use crate::http::{admin, handlers};
+use crate::http::{admin, approvals, handlers, holidays, reports, settings, shift_swaps, sync};
 
 pub fn routes(route: &mut Router) {
     route.get("/api/health", handlers::health);
@@ -10,10 +10,12 @@ pub fn routes(route: &mut Router) {
     route.get("/api/dashboard", handlers::dashboard);
     route.get("/api/offices", handlers::offices);
     route.get("/api/shifts", handlers::shifts);
+    route.get("/api/holidays", holidays::list);
     route.post("/api/attendance/check-in", handlers::check_in);
     route.post("/api/attendance/check-out", handlers::check_out);
     route.post("/api/attendance/break-start", handlers::break_start);
     route.post("/api/attendance/break-end", handlers::break_end);
+    route.post("/api/attendance/sync", sync::sync);
     route.post("/api/face/enroll", handlers::face_enroll);
     route.get("/api/face/status", handlers::face_status);
     route.get("/api/attendance/history", handlers::attendance_history);
@@ -21,8 +23,19 @@ pub fn routes(route: &mut Router) {
     route.get("/api/leave", handlers::list_leave);
     route.post("/api/overtime", handlers::create_overtime);
     route.get("/api/overtime", handlers::list_overtime);
+    route.post("/api/shift-swaps", shift_swaps::create);
+    route.get("/api/shift-swaps", shift_swaps::list);
+    route.post("/api/shift-swaps/{id}/respond", shift_swaps::respond);
+    route.post("/api/shift-swaps/{id}/accept", shift_swaps::accept);
+    route.post("/api/shift-swaps/{id}/reject", shift_swaps::reject);
+    route.get("/api/colleagues", shift_swaps::colleagues);
+    // Approval mobile: atasan bawahan langsung, admin semua.
+    route.get("/api/approvals", approvals::list);
+    route.post("/api/approvals/{kind}/{id}/approve", approvals::approve);
+    route.post("/api/approvals/{kind}/{id}/reject", approvals::reject);
     route.get("/api/payroll", handlers::payroll);
     route.get("/api/reports/monthly", handlers::monthly_report);
+    route.get("/api/reports/recap", reports::recap_mine);
     route.get("/api/notifications", handlers::notifications);
     route.post("/api/notifications/read", handlers::read_notifications);
 
@@ -38,9 +51,20 @@ pub fn routes(route: &mut Router) {
     route.post("/api/admin/leave/{id}/reject", admin::api_reject_leave);
     route.post("/api/admin/overtime/{id}/approve", admin::api_approve_overtime);
     route.post("/api/admin/overtime/{id}/reject", admin::api_reject_overtime);
+    route.post("/api/admin/shift-swap/{id}/approve", admin::api_approve_shift_swap);
+    route.post("/api/admin/shift-swap/{id}/reject", admin::api_reject_shift_swap);
+    route.post("/api/admin/face-change/{id}/approve", admin::api_approve_face_change);
+    route.post("/api/admin/face-change/{id}/reject", admin::api_reject_face_change);
+    route.get("/api/admin/holidays", holidays::admin_list);
+    route.post("/api/admin/holidays", holidays::admin_create);
+    route.post("/api/admin/holidays/{id}", holidays::admin_update);
+    route.post("/api/admin/holidays/{id}/delete", holidays::admin_delete);
+    route.get("/api/admin/settings", settings::admin_get);
+    route.post("/api/admin/settings", settings::admin_update);
     route.post("/api/admin/offices", admin::api_create_office);
     route.post("/api/admin/offices/{id}", admin::api_update_office);
     route.post("/api/admin/shifts", admin::api_create_shift);
     route.post("/api/admin/shifts/{id}", admin::api_update_shift);
     route.get("/api/admin/reports/monthly", admin::api_report);
+    route.get("/api/admin/reports/recap", reports::admin_recap);
 }

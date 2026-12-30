@@ -8,6 +8,8 @@ const NAV = [
     ['/admin/offices', 'Kantor'],
     ['/admin/shifts', 'Shift & Istirahat'],
     ['/admin/reports', 'Laporan'],
+    ['/admin/holidays', 'Hari Libur'],
+    ['/admin/settings', 'Pengaturan'],
 ];
 
 export default function AdminLayout({ title, sub, children }) {
@@ -63,6 +65,8 @@ export function StatusBadge({ status }) {
         hadir: ['ok', 'Hadir'],
         telat: ['warn', 'Telat'],
         pending: ['warn', 'Menunggu'],
+        pending_target: ['warn', 'Menunggu rekan'],
+        pending_approval: ['warn', 'Menunggu atasan/admin'],
         disetujui: ['ok', 'Disetujui'],
         ditolak: ['bad', 'Ditolak'],
         sedang_istirahat: ['warn', 'Sedang istirahat'],

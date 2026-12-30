@@ -1,0 +1,35 @@
+package app.nezha.absensi.mobile.ui.common
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.databinding.BottomSheetPickerBinding
+
+/** Sheet pilihan daftar (mis. pilih rekan tukar shift). */
+class PickerSheet : AppSheet() {
+    var sheetTitle: String = "Pilih"
+    var items: List<Pair<String, String>> = emptyList() // judul to subjudul
+    var emptyMessage: String = "Tidak ada pilihan tersedia."
+    var onPick: ((Int) -> Unit)? = null
+    private var _binding: BottomSheetPickerBinding? = null
+    private val binding get() = _binding!!
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
+                              state: Bundle?): View {
+        _binding = BottomSheetPickerBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        super.onViewCreated(view, state)
+        binding.title.text = sheetTitle
+        if (items.isEmpty()) {
+            ActionRows.add(binding.rows, R.drawable.ic3d_info,
+                "Kosong", emptyMessage)
+        }
+        items.forEachIndexed { index, (title, subtitle) ->
+            ActionRows.add(binding.rows, R.drawable.ic3d_person, title, subtitle,
+                onClick = { dismiss(); onPick?.invoke(index) })
+        }
+    }
+    override fun onDestroyView() { super.onDestroyView(); _binding = null }
+}

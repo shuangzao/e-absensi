@@ -1,0 +1,73 @@
+package app.nezha.absensi.mobile.ui.swap
+import android.app.DatePickerDialog
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.data.model.Colleague
+import app.nezha.absensi.mobile.databinding.BottomSheetShiftSwapBinding
+import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.PickerSheet
+import java.util.Calendar
+
+/** Form ajukan tukar shift: pilih rekan, tanggal, alasan. */
+class ShiftSwapFormSheet : AppSheet() {
+    var colleagues: List<Colleague> = emptyList()
+    var onSubmit: ((colleagueId: Long, date: String, reason: String) -> Unit)? = null
+    private var _binding: BottomSheetShiftSwapBinding? = null
+    private val binding get() = _binding!!
+    private var selected: Colleague? = null
+    private var date: Calendar? = null
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
+                              state: Bundle?): View {
+        _binding = BottomSheetShiftSwapBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        super.onViewCreated(view, state)
+        binding.colleague.setOnClickListener {
+            Anim.press(it)
+            PickerSheet().apply {
+                sheetTitle = "Pilih Rekan"
+                items = colleagues.map { colleague ->
+                    colleague.name to listOf(colleague.position, colleague.shiftName)
+                        .filter { !it.isNullOrBlank() }.joinToString(" · ")
+                }
+                emptyMessage = "Daftar rekan belum tersedia dari server."
+                onPick = { index ->
+                    selected = colleagues.getOrNull(index)
+                    binding.colleagueValue.text = selected?.name ?: "Pilih"
+                }
+            }.show(parentFragmentManager, "colleague-picker")
+        }
+        binding.date.setOnClickListener {
+            Anim.press(it)
+            val cal = date ?: Calendar.getInstance()
+            DatePickerDialog(requireContext(), { _, year, month, day ->
+                date = Calendar.getInstance().apply { set(year, month, day) }
+                binding.dateValue.text = Format.dateShort(Format.dateIso(date!!))
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH)).show()
+        }
+        binding.submit.setOnClickListener {
+            Anim.press(it)
+            val reason = binding.reason.text.toString().trim()
+            when {
+                selected == null -> AppToast.show(binding.root,
+                    "Pilih rekan tukar shift dulu", success = false)
+                date == null -> AppToast.show(binding.root,
+                    "Pilih tanggal tukar shift", success = false)
+                reason.isBlank() -> AppToast.show(binding.root,
+                    "Alasan wajib diisi", success = false)
+                else -> {
+                    dismiss()
+                    onSubmit?.invoke(selected!!.id, Format.dateIso(date!!), reason)
+                }
+            }
+        }
+    }
+    override fun onDestroyView() { super.onDestroyView(); _binding = null }
+}

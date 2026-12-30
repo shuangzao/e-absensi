@@ -51,17 +51,9 @@ pub fn parse_hhmm(s: &str) -> Option<i64> {
     }
 }
 
-/// Validasi tanggal "YYYY-MM-DD" sederhana (rentang masuk akal).
+/// Validasi tanggal "YYYY-MM-DD" yang benar-benar ada di kalender.
 pub fn valid_date(s: &str) -> bool {
-    let p: Vec<&str> = s.split('-').collect();
-    if p.len() != 3 || p[0].len() != 4 || p[1].len() != 2 || p[2].len() != 2 {
-        return false;
-    }
-    let (Ok(y), Ok(m), Ok(d)) = (p[0].parse::<i64>(), p[1].parse::<u32>(), p[2].parse::<u32>())
-    else {
-        return false;
-    };
-    (2000..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+    crate::domain::calendar::parse_date(s).is_some()
 }
 
 pub fn valid_month(s: &str) -> bool {

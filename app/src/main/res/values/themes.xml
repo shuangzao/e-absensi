@@ -11,6 +11,39 @@
         <item name="colorOnSurface">@color/text</item>
         <item name="colorSurfaceVariant">@color/surface2</item>
         <item name="colorOutline">@color/hairline</item>
+        <!-- Semua MaterialButton (termasuk di bottom sheet) memakai gaya
+             ini secara global. Tanpa ini, tint bawaan Material3 menimpa
+             background hitam sehingga teks putih tak terlihat di atas
+             latar terang. -->
+        <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
+    </style>
+    <!-- Tombol utama: hitam, teks putih; nonaktif abu terang teks abu. -->
+    <style name="Widget.Absensi.Button" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/btn_primary_bg</item>
+        <item name="android:textColor">@color/btn_primary_text</item>
+        <item name="cornerRadius">999dp</item>
+        <item name="strokeWidth">0dp</item>
+        <item name="elevation">0dp</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="insetTop">0dp</item>
+        <item name="insetBottom">0dp</item>
+        <item name="rippleColor">#33FFFFFF</item>
+    </style>
+    <!-- Tombol outline: transparan, teks hitam, garis hairline. -->
+    <style name="Widget.Absensi.Button.Outline" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="backgroundTint">@color/btn_outline_bg</item>
+        <item name="android:textColor">@color/btn_outline_text</item>
+        <item name="strokeColor">@color/btn_outline_stroke</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cornerRadius">999dp</item>
+        <item name="elevation">0dp</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="insetTop">0dp</item>
+        <item name="insetBottom">0dp</item>
+        <item name="rippleColor">#1A000000</item>
+    </style>
+    <style name="Widget.Absensi.Button.Outline.Danger" parent="Widget.Absensi.Button.Outline">
+        <item name="android:textColor">@color/btn_danger_text</item>
     </style>
     <!-- Splash API: logo di tengah, lalu masuk tema utama. -->
     <style name="Theme.Absensi.Splash" parent="Theme.SplashScreen">

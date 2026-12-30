@@ -34,6 +34,13 @@ pub struct Attendance {
     pub face_score: Option<f64>,
     #[default]
     pub face_verified: bool,
+    pub note: Option<String>,
+    pub outside_reason: Option<String>,
+    pub outside_kind: Option<String>,
+    #[default]
+    pub outside_minutes: i64,
+    #[default]
+    pub is_outside_hours: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

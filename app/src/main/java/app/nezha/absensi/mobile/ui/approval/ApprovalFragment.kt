@@ -1,0 +1,123 @@
+package app.nezha.absensi.mobile.ui.approval
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.data.model.ApprovalItem
+import app.nezha.absensi.mobile.databinding.FragmentApprovalBinding
+import app.nezha.absensi.mobile.ui.common.ActionRows
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.ApprovalNoteSheet
+import app.nezha.absensi.mobile.ui.common.UiState
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+
+/** Persetujuan atasan: izin, lembur, tukar shift, ganti wajah bawahan. */
+@AndroidEntryPoint class ApprovalFragment : Fragment() {
+    private var _binding: FragmentApprovalBinding? = null
+    private val binding get() = _binding!!
+    private val viewModel: ApprovalViewModel by viewModels()
+    private var shimmer: android.animation.ObjectAnimator? = null
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
+                              state: Bundle?): View {
+        _binding = FragmentApprovalBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+    override fun onViewCreated(view: View, state: Bundle?) {
+        Anim.enter(binding.root)
+        shimmer = Anim.shimmer(binding.skeleton.root)
+        binding.back.setOnClickListener {
+            Anim.press(it); parentFragmentManager.popBackStack()
+        }
+        binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.state.collect { ui ->
+                        if (_binding == null) return@collect
+                        binding.swipe.isRefreshing = false
+                        when (ui) {
+                            is UiState.Loading -> {
+                                binding.skeleton.root.isVisible = true
+                                binding.rows.isVisible = false
+                                binding.empty.root.isVisible = false
+                            }
+                            is UiState.Error -> {
+                                binding.skeleton.root.isVisible = false
+                                binding.rows.isVisible = false
+                                showEmpty(true, "Gagal memuat persetujuan", ui.message)
+                            }
+                            is UiState.Success -> render(ui.data)
+                        }
+                    }
+                }
+                launch {
+                    viewModel.message.collect { msg ->
+                        if (msg != null && _binding != null) {
+                            AppToast.show(binding.root, msg.first, success = msg.second)
+                            viewModel.clearMessage()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private fun render(items: List<ApprovalItem>) {
+        binding.skeleton.root.isVisible = false
+        binding.rows.isVisible = true
+        binding.rows.removeAllViews()
+        val groups = listOf(
+            "leave" to "Izin / Cuti", "overtime" to "Lembur",
+            "shift-swap" to "Tukar Shift", "face-change" to "Ganti Wajah")
+        groups.forEach { (kind, label) ->
+            val group = items.filter { it.kind == kind }
+            if (group.isEmpty()) return@forEach
+            ActionRows.sectionTitle(binding.rows, "$label (${group.size})")
+            group.forEach { item ->
+                ActionRows.add(
+                    binding.rows, iconFor(kind),
+                    "${item.title} · ${item.employeeName}", item.subtitle,
+                    approveLabel = "Setujui", rejectLabel = "Tolak",
+                    onApprove = { confirm(item, approve = true) },
+                    onReject = { confirm(item, approve = false) })
+            }
+        }
+        showEmpty(items.isEmpty(), "Tidak ada yang menunggu persetujuan",
+            "Pengajuan bawahan akan tampil di sini.")
+    }
+    private fun confirm(item: ApprovalItem, approve: Boolean) {
+        ApprovalNoteSheet().apply {
+            sheetTitle = (if (approve) "Setujui " else "Tolak ") + item.title
+            sheetMessage = listOf(item.employeeName, item.subtitle)
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            confirmLabel = if (approve) "Ya, Setujui" else "Ya, Tolak"
+            onConfirm = { note -> viewModel.act(item, approve, note) }
+        }.show(parentFragmentManager, "approval-note")
+    }
+    private fun iconFor(kind: String): Int = when (kind) {
+        "leave" -> R.drawable.ic3d_leave
+        "overtime" -> R.drawable.ic3d_overtime
+        "shift-swap" -> R.drawable.ic3d_swap
+        "face-change" -> R.drawable.ic3d_face
+        else -> R.drawable.ic3d_approval
+    }
+    private fun showEmpty(empty: Boolean, title: String, sub: String) {
+        binding.empty.root.isVisible = empty
+        if (empty) {
+            binding.empty.emptyTitle.text = title
+            binding.empty.emptySub.text = sub
+        }
+    }
+    override fun onDestroyView() {
+        shimmer?.cancel(); super.onDestroyView(); _binding = null
+    }
+}

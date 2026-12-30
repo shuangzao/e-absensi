@@ -11,6 +11,10 @@ import app.nezha.absensi.mobile.core.location.Fix
 import app.nezha.absensi.mobile.core.location.LocationHelper
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.Office
+import app.nezha.absensi.mobile.data.model.Shift
+import app.nezha.absensi.mobile.ui.common.AppToast
+import androidx.core.view.isVisible
+import java.util.Calendar
 import app.nezha.absensi.mobile.databinding.BottomSheetAttendanceBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
 import java.io.File
@@ -21,8 +25,11 @@ class AttendanceConfirmSheet : AppSheet() {
     var checkIn: Boolean = true
     var fix: Fix? = null
     var office: Office? = null
+    var shift: Shift? = null
+    var isHoliday: Boolean = false
+    var holidayName: String? = null
     var selfieFile: File? = null
-    var onSubmit: ((note: String?) -> Unit)? = null
+    var onSubmit: ((note: String?, outsideReason: String?) -> Unit)? = null
     var onRetake: (() -> Unit)? = null
     private var _binding: BottomSheetAttendanceBinding? = null
     private val binding get() = _binding!!
@@ -71,12 +78,55 @@ class AttendanceConfirmSheet : AppSheet() {
             binding.locationLine.text = "Lokasi belum didapat"
             binding.geofenceLine.text = "Aktifkan GPS lalu coba lagi"
         }
+        renderOutsideWarning()
         binding.retake.setOnClickListener { Anim.press(it); dismiss(); onRetake?.invoke() }
         binding.submit.setOnClickListener {
             Anim.press(it)
             val note = binding.note.text.toString().trim().ifBlank { null }
-            dismiss(); onSubmit?.invoke(note)
+            val outsideReason = binding.outsideReason.text.toString()
+                .trim().ifBlank { null }
+            if (outsideReasonRequired() && outsideReason == null) {
+                AppToast.show(binding.root,
+                    "Isi alasan absen di luar jam dulu ya", success = false)
+                return@setOnClickListener
+            }
+            dismiss(); onSubmit?.invoke(note, outsideReason)
         }
+    }
+    /**
+     * Absen di luar jam: hari libur, atau jam sekarang jauh di luar
+     * jendela shift. Masuk normal boleh lebih awal (maks 2 jam) dan
+     * pulang normal boleh lembur (maks 3 jam); pulang >1 jam sebelum
+     * jam pulang juga di luar jam. Shift malam (pulang <= masuk)
+     * tidak dihitung lokal, hanya libur yang memicu.
+     */
+    fun outsideReasonRequired(now: Calendar = Calendar.getInstance()): Boolean {
+        if (isHoliday) return true
+        val start = minutesOf(shift?.startTime) ?: return false
+        val end = minutesOf(shift?.endTime) ?: return false
+        if (end <= start) return false
+        val current = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        return if (checkIn) current < start - 120 || current > end
+        else current < end - 60 || current > end + 180
+    }
+    private fun minutesOf(time: String?): Int? {
+        val match = Regex("(\\d{1,2}):(\\d{2})").find(time.orEmpty()) ?: return null
+        return match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
+    }
+    private fun renderOutsideWarning() {
+        val required = outsideReasonRequired()
+        binding.outsideBox.isVisible = required
+        binding.outsideReason.isVisible = required
+        if (!required) return
+        val shiftText = if (shift?.startTime != null && shift?.endTime != null)
+            " Jam shift ${Format.timeOf(shift?.startTime)}–${Format.timeOf(shift?.endTime)}."
+        else ""
+        binding.outsideText.text = if (isHoliday)
+            "Hari ini libur" + (holidayName?.let { " ($it)" } ?: "") +
+                ".$shiftText Absen tetap bisa, tapi alasan wajib diisi."
+        else
+            "Kamu absen di luar jam shift.$shiftText Alasan wajib diisi " +
+                "supaya bisa ditinjau atasan."
     }
     fun setSubmitting(submitting: Boolean) {
         _binding?.submit?.isEnabled = !submitting

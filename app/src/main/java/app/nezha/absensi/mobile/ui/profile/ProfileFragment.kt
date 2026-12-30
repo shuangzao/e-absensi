@@ -1,8 +1,13 @@
 package app.nezha.absensi.mobile.ui.profile
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -11,6 +16,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.nezha.absensi.mobile.BuildConfig
 import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.reminder.ReminderScheduler
+import app.nezha.absensi.mobile.data.AppPrefs
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.FragmentProfileBinding
 import app.nezha.absensi.mobile.ui.MainActivity
@@ -25,6 +32,12 @@ import kotlinx.coroutines.launch
     private val binding get() = _binding!!
     private val viewModel: ProfileViewModel by viewModels()
     private var shimmer: android.animation.ObjectAnimator? = null
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted ->
+        if (_binding != null && !granted) AppToast.show(binding.root,
+            "Izin notifikasi ditolak. Pengingat tidak akan tampil.",
+            success = false)
+    }
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _binding = FragmentProfileBinding.inflate(inflater, container, false); return binding.root
     }
@@ -46,6 +59,15 @@ import kotlinx.coroutines.launch
         }
         binding.menuOffice.setOnClickListener { Anim.press(it) }
         binding.menuShift.setOnClickListener { Anim.press(it) }
+        binding.menuPosition.setOnClickListener { Anim.press(it) }
+        binding.menuSupervisor.setOnClickListener { Anim.press(it) }
+        binding.menuHoliday.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+        binding.menuSwap.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openShiftSwaps() }
+        binding.menuApproval.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openApprovals() }
+        setupReminderToggle()
         binding.logout.setOnClickListener {
             Anim.press(it)
             ConfirmSheet.newInstance(
@@ -62,6 +84,20 @@ import kotlinx.coroutines.launch
         }
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.face.collect { face ->
+                        if (_binding == null || face == null) return@collect
+                        binding.menuFaceSub.text = when {
+                            face.pendingChange ->
+                                "Ganti wajah menunggu persetujuan admin"
+                            face.enrolled && face.pinSet ->
+                                "Terdaftar · ganti wajah wajib PIN + persetujuan admin"
+                            face.enrolled ->
+                                "Terdaftar · ketuk untuk ganti wajah (wajib PIN)"
+                            else -> "Belum terdaftar · ketuk untuk mendaftar"
+                        }
+                    }
+                }
                 viewModel.state.collect { ui ->
                     if (_binding == null) return@collect
                     when (ui) {
@@ -85,6 +121,20 @@ import kotlinx.coroutines.launch
                             binding.menuOfficeSub.text =
                                 dash?.office?.name ?: user.officeName ?: "–"
                             val shift = dash?.shift
+                            binding.menuPositionSub.text =
+                                user.position?.takeIf { it.isNotBlank() } ?: "–"
+                            binding.menuSupervisorSub.text = when {
+                                !user.supervisorName.isNullOrBlank() ->
+                                    user.supervisorName
+                                user.canApprove && user.subordinateCount > 0 ->
+                                    "Kamu atasan dari ${user.subordinateCount} karyawan"
+                                else -> "–"
+                            }
+                            binding.menuApproval.isVisible = user.canApprove
+                            if (user.canApprove) binding.menuApprovalSub.text =
+                                if ((dash?.pendingApprovals ?: 0) > 0)
+                                    "${dash?.pendingApprovals} pengajuan menunggu"
+                                else "Pengajuan bawahan"
                             binding.menuShiftSub.text = when {
                                 shift?.startTime != null && shift.endTime != null ->
                                     "${shift.name} · ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}"
@@ -101,6 +151,41 @@ import kotlinx.coroutines.launch
                 }
             }
         }
+    }
+    /** Toggle pengingat absen: simpan prefs, jadwalkan/batalkan alarm,
+     *  minta izin notifikasi saat dinyalakan. */
+    private fun setupReminderToggle() {
+        val context = requireContext()
+        binding.reminderSwitch.isChecked = AppPrefs.reminderEnabled(context)
+        updateReminderSub()
+        binding.reminderSwitch.setOnCheckedChangeListener { _, checked ->
+            AppPrefs.setReminderEnabled(context, checked)
+            if (checked) {
+                ReminderScheduler.schedule(context)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED) {
+                    notificationPermission.launch(
+                        Manifest.permission.POST_NOTIFICATIONS)
+                }
+                AppToast.show(binding.root, "Pengingat absen dinyalakan")
+            } else {
+                ReminderScheduler.cancel(context)
+                AppToast.show(binding.root, "Pengingat absen dimatikan")
+            }
+            updateReminderSub()
+        }
+        binding.menuReminder.setOnClickListener {
+            Anim.press(it)
+            binding.reminderSwitch.isChecked = !binding.reminderSwitch.isChecked
+        }
+    }
+    private fun updateReminderSub() {
+        val context = context ?: return
+        binding.menuReminderSub.text = if (AppPrefs.reminderEnabled(context))
+            "Aktif · ${AppPrefs.shiftText(context)}"
+        else "Nonaktif"
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null

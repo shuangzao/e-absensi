@@ -1,3 +1,9 @@
 pub mod admin;
+pub mod approvals;
 pub mod handlers;
+pub mod holidays;
 pub mod middleware;
+pub mod reports;
+pub mod settings;
+pub mod shift_swaps;
+pub mod sync;

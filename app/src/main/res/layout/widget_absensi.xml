@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget layar utama: status absen hari ini + jam shift. Ketuk = buka aplikasi. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/bg_card_black"
+    android:padding="16dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <View android:layout_width="8dp" android:layout_height="8dp"
+            android:background="@drawable/bg_dot_green"/>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="7dp" android:text="E-ABSENSI"
+            android:textColor="#999999" android:textSize="11sp"
+            android:textStyle="bold" android:letterSpacing="0.12"/>
+    </LinearLayout>
+    <TextView android:id="@+id/widgetStatus"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="Belum absen hari ini"
+        android:textColor="@color/on_accent" android:textSize="17sp"
+        android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+    <TextView android:id="@+id/widgetShift"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="3dp" android:text="Shift belum diketahui"
+        android:textColor="#CCCCCC" android:textSize="13sp"
+        android:maxLines="1" android:ellipsize="end"/>
+</LinearLayout>

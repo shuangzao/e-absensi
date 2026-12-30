@@ -5,6 +5,27 @@ dalam satu binary Laravel-Rust (bukan Laravel PHP, bukan Rust murni).
 SQLite, selfie di disk, template wajah (landmark/embedding) tanpa
 menyimpan foto pendaftaran.
 
+Arsitektur DDD + Clean Architecture: `src/domain` (payroll, kalender,
+otorisasi approval, kebijakan jam kerja — murni + unit test),
+`src/application` (approval, rekap, tukar shift, lembur),
+`src/infrastructure` (settings, notifikasi), `src/http` (handler
+kecil terpisah per konteks: handlers/{auth,attendance,face,requests,
+reports,...}, admin/{pages,actions,api}, approvals, holidays,
+settings, shift_swaps, sync, reports), models Laravel-Rust
+`#[model]`, migrations di `database/migrations`, dan skema runtime
+idempoten cerminannya di `src/services/db.rs`.
+
+Fitur: jabatan + atasan langsung (role admin/atasan/karyawan, atasan
+approve bawahan langsung saja, ganti wajah admin saja, admin juga
+absen dan terhitung di dashboard/rekap), PIN wajah 6 digit saat
+enroll pertama + ganti wajah pending approval admin, kalender hari
+libur, tukar shift (rekan → atasan/admin → assignment per tanggal),
+absen luar jam kerja wajib alasan+selfie+lokasi yang menjadi lembur
+pending berbukti, tarif lembur gaji/173 jam pertama 1,5x berikutnya
+2x (settings admin + snapshot breakdown), rekap otomatis, dan
+sinkronisasi offline idempoten maks 7 hari. Kontrak lengkap:
+`../docs/API.md`; uji alur: `scripts/flow-test.py`.
+
 ## Port publik khusus
 
 - **Publik: `http://109.123.235.168:8082/`** — binary bind langsung
@@ -42,9 +63,11 @@ boot (`src/services/db.rs`, cermin `database/migrations/`).
 
 `/admin` — Inertia React sungguhan (middleware `HandleInertiaRequests`
 laravel-rust, halaman `resources/js/pages/Admin/*.jsx`): login,
-dashboard, karyawan (ubah kantor/shift/gaji, reset perangkat, reset
-wajah), absensi per tanggal, approval izin/lembur, kantor (geofence),
-shift + jam istirahat, laporan bulanan.
+dashboard, karyawan (ubah jabatan/role/atasan/kantor/shift/gaji,
+reset perangkat, reset wajah+PIN), absensi per tanggal, approval
+izin/lembur/tukar shift/ganti wajah (lembur luar jam dengan
+alasan/bukti), kantor (geofence), shift + jam istirahat, laporan
+rekap semua pengguna, hari libur, dan pengaturan tarif lembur.
 
 Akun admin dari env `ADMIN_USERNAME`/`ADMIN_PASSWORD` (dibuat/di-upsert
 saat boot; ganti password di env + restart = rotasi). Sesi web cookie
@@ -70,6 +93,14 @@ Jam istirahat: `POST /api/attendance/break-start|break-end`, satu kali
 per hari, hanya setelah check-in dan sebelum check-out; durasi masuk
 dashboard, riwayat, dan laporan bulanan; jam kerja bersih dikurangi
 istirahat. Jendela istirahat baku diatur per shift di panel admin.
+
+Enroll wajah pertama wajib PIN 6 digit (hash); ganti wajah wajib PIN
+benar dan menunggu approval admin dengan wajah lama tetap aktif.
+Absen terlalu awal (>60 menit sebelum shift), hari libur/weekend,
+atau pulang lewat jam pulang+grace 30 menit wajib alasan; menit luar
+jam menjadi lembur pending `source=outside_hours` berbukti selfie +
+lokasi. Mode offline `POST /api/attendance/sync` idempoten per
+`client_event_id`, recorded_at maks 7 hari, semua validasi tetap.
 
 ## Login Google
 

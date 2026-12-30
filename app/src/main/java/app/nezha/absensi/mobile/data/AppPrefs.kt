@@ -1,0 +1,75 @@
+package app.nezha.absensi.mobile.data
+import android.content.Context
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.data.model.Dashboard
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+
+/** State ringan untuk pengingat, widget, dan indikator: jam shift +
+ *  status absen hari ini dari dashboard terakhir, disimpan di prefs
+ *  supaya receiver/widget bisa membaca tanpa jaringan. */
+object AppPrefs {
+    private const val NAME = "absensi_state"
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    fun reminderEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("reminder_enabled", true)
+    fun setReminderEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("reminder_enabled", enabled).apply()
+    }
+    fun notificationAsked(context: Context): Boolean =
+        prefs(context).getBoolean("notif_asked", false)
+    fun setNotificationAsked(context: Context) {
+        prefs(context).edit().putBoolean("notif_asked", true).apply()
+    }
+    fun shiftStart(context: Context): String? = prefs(context).getString("shift_start", null)
+    fun shiftEnd(context: Context): String? = prefs(context).getString("shift_end", null)
+    fun shiftName(context: Context): String? = prefs(context).getString("shift_name", null)
+    fun checkIn(context: Context): String? =
+        if (statusDate(context) == today()) prefs(context).getString("check_in", null) else null
+    fun checkOut(context: Context): String? =
+        if (statusDate(context) == today()) prefs(context).getString("check_out", null) else null
+    fun isHoliday(context: Context): Boolean =
+        statusDate(context) == today() && prefs(context).getBoolean("is_holiday", false)
+    fun holidayName(context: Context): String? =
+        if (isHoliday(context)) prefs(context).getString("holiday_name", null) else null
+    private fun statusDate(context: Context): String? =
+        prefs(context).getString("status_date", null)
+    fun today(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+
+    /** Simpan shift + status hari ini dari dashboard segar. */
+    fun updateFromDashboard(context: Context, dash: Dashboard) {
+        val edit = prefs(context).edit()
+        dash.shift?.let { shift ->
+            edit.putString("shift_name", shift.name)
+            shift.startTime?.let { edit.putString("shift_start", Format.timeOf(it)) }
+            shift.endTime?.let { edit.putString("shift_end", Format.timeOf(it)) }
+        }
+        edit.putString("status_date", today())
+        edit.putString("check_in", dash.today?.checkIn)
+        edit.putString("check_out", dash.today?.checkOut)
+        edit.putBoolean("is_holiday", dash.isHoliday)
+        edit.putString("holiday_name", dash.holidayName)
+        edit.apply()
+    }
+    /** Teks status untuk widget. */
+    fun statusText(context: Context): String = when {
+        isHoliday(context) -> "Libur" + (holidayName(context)?.let { " · $it" } ?: "")
+        !checkOut(context).isNullOrBlank() -> "Selesai · pulang ${Format.timeOf(checkOut(context))}"
+        !checkIn(context).isNullOrBlank() -> "Sudah masuk ${Format.timeOf(checkIn(context))}"
+        else -> "Belum absen hari ini"
+    }
+    fun shiftText(context: Context): String {
+        val start = shiftStart(context); val end = shiftEnd(context)
+        val name = shiftName(context)
+        return when {
+            start != null && end != null ->
+                listOfNotNull(name, "$start – $end").joinToString(" · ")
+            name != null -> name
+            else -> "Shift belum diketahui"
+        }
+    }
+}

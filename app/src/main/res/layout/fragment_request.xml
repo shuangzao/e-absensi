@@ -23,8 +23,7 @@
         <include android:id="@+id/skeleton" layout="@layout/component_skeleton_feed" android:layout_width="match_parent" android:layout_height="wrap_content"/>
         <include android:id="@+id/empty" layout="@layout/component_empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"/>
     </FrameLayout>
-    <Button android:id="@+id/addButton" android:layout_width="match_parent" android:layout_height="54dp"
-        android:layout_marginStart="20dp" android:layout_marginEnd="20dp" android:layout_marginBottom="18dp"
-        android:background="@drawable/bg_button" android:text="Ajukan Izin / Cuti" android:textColor="@color/on_accent"
+    <com.google.android.material.button.MaterialButton android:id="@+id/addButton" android:layout_width="match_parent" android:layout_height="54dp"
+        android:layout_marginStart="20dp" android:layout_marginEnd="20dp" android:layout_marginBottom="18dp" android:text="Ajukan Izin / Cuti"
         android:textSize="16sp" android:textStyle="bold" android:textAllCaps="false"/>
 </LinearLayout>

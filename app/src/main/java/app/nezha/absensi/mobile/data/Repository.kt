@@ -8,7 +8,11 @@ import app.nezha.absensi.mobile.data.remote.Api
 import com.google.gson.JsonElement
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import app.nezha.absensi.mobile.core.reminder.ReminderScheduler
+import app.nezha.absensi.mobile.widget.AbsensiWidgetProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,7 +20,8 @@ import javax.inject.Singleton
     @ApplicationContext private val context: Context,
     private val api: Api,
     private val session: SessionStore,
-    private val cache: CacheStore
+    private val cache: CacheStore,
+    val offlineQueue: OfflineQueue
 ) {
     /** ID perangkat stabil (anti nitip); dikirim di login, absen,
      *  istirahat, dan pendaftaran wajah. */
@@ -70,12 +75,17 @@ import javax.inject.Singleton
         val data = JsonParse.run { o.child("data") } ?: o
         return JsonParse.user(JsonParse.run { data?.child("user", "me", "employee") } ?: data)
     }
-    suspend fun logout() { session.clear(); cache.clear() }
+    suspend fun logout() { session.clear(); cache.clear(); offlineQueue.clear() }
 
     // ---- dashboard / master ----
     suspend fun dashboard(): Dashboard {
         val root = api.dashboard(); cache.save("dashboard", root)
-        return JsonParse.dashboard(root)
+        return JsonParse.dashboard(root).also { dash ->
+            // Jam shift + status hari ini untuk pengingat & widget.
+            AppPrefs.updateFromDashboard(context, dash)
+            ReminderScheduler.schedule(context)
+            AbsensiWidgetProvider.refreshAll(context)
+        }
     }
     fun cachedDashboard(): Dashboard? = cache.load("dashboard")?.let { JsonParse.dashboard(it) }
     suspend fun offices(): List<Office> {
@@ -94,15 +104,104 @@ import javax.inject.Singleton
     /** Body persis spesifikasi: lat, lng, accuracy, is_mock, timestamp,
      *  selfie_base64, note. Flag mock + akurasi untuk anti fake GPS. */
     suspend fun checkIn(fix: Fix, selfieBase64: String?, note: String?,
-                        faceTemplate: JsonArray? = null): JsonElement =
-        api.checkIn(attendanceBody(fix, selfieBase64, note, faceTemplate))
-            .also { rejectIfFailed(it) }
+                        faceTemplate: JsonArray? = null,
+                        outsideReason: String? = null): JsonElement =
+        submitOrQueue("check_in",
+            attendanceBody(fix, selfieBase64, note, faceTemplate, outsideReason)) {
+            api.checkIn(it)
+        }
     suspend fun checkOut(fix: Fix, selfieBase64: String?, note: String?,
-                         faceTemplate: JsonArray? = null): JsonElement =
-        api.checkOut(attendanceBody(fix, selfieBase64, note, faceTemplate))
-            .also { rejectIfFailed(it) }
+                         faceTemplate: JsonArray? = null,
+                         outsideReason: String? = null): JsonElement =
+        submitOrQueue("check_out",
+            attendanceBody(fix, selfieBase64, note, faceTemplate, outsideReason)) {
+            api.checkOut(it)
+        }
+    /**
+     * Kirim event absen; bila jaringan gagal (IOException) simpan ke
+     * antrean offline dan lempar OfflineQueuedException. Penolakan
+     * server (HTTP/success=false) TIDAK diantrekan.
+     */
+    private suspend fun submitOrQueue(
+        type: String, body: JsonObject,
+        send: suspend (JsonObject) -> JsonElement
+    ): JsonElement {
+        val eventId = UUID.randomUUID().toString()
+        val recordedAt = Format.isoNow()
+        body.addProperty("client_event_id", eventId)
+        body.addProperty("recorded_at", recordedAt)
+        return try {
+            send(body).also { rejectIfFailed(it) }
+        } catch (e: IOException) {
+            val event = JsonObject().apply {
+                addProperty("client_event_id", eventId)
+                addProperty("type", type)
+                addProperty("recorded_at", recordedAt)
+                addProperty("state", OfflineQueue.STATE_PENDING)
+                add("payload", body)
+            }
+            offlineQueue.add(event)
+            throw OfflineQueuedException(
+                "Tidak ada koneksi. ${OfflineQueue.typeLabel(type)} tersimpan " +
+                    "di HP dan akan dikirim otomatis saat koneksi kembali.")
+        }
+    }
+    /**
+     * Sinkronkan antrean offline ke api/attendance/sync. Event yang
+     * diterima/duplikat dihapus; yang ditolak ditandai + alasannya
+     * disimpan untuk ditampilkan. Gagal jaringan: antrean utuh.
+     */
+    suspend fun syncOfflineQueue(): SyncSummary {
+        val pending = offlineQueue.pending()
+        if (pending.isEmpty()) return SyncSummary()
+        val events = JsonArray()
+        pending.forEach { event ->
+            val payload = event.getAsJsonObject("payload") ?: JsonObject()
+            val merged = JsonObject()
+            payload.entrySet().forEach { (k, v) -> merged.add(k, v) }
+            merged.addProperty("client_event_id", OfflineQueue.idOf(event))
+            merged.addProperty("type",
+                event.get("type")?.takeIf { it.isJsonPrimitive }?.asString)
+            merged.addProperty("recorded_at",
+                event.get("recorded_at")?.takeIf { it.isJsonPrimitive }?.asString)
+            events.add(merged)
+        }
+        val root = api.syncAttendance(JsonObject().apply { add("events", events) })
+        var accepted = 0; var duplicates = 0
+        val rejected = mutableListOf<String>()
+        val removeIds = mutableSetOf<String>()
+        val results = JsonParse.array(root, "results", "data")
+        if (results.isEmpty()) {
+            // Server menerima tanpa rincian per event: anggap semua terkirim
+            // hanya bila tidak ada penolakan success=false.
+            rejectIfFailed(root)
+            offlineQueue.remove(pending.map { OfflineQueue.idOf(it) }.toSet())
+            return SyncSummary(accepted = pending.size)
+        }
+        results.forEach { result ->
+            val id = JsonParse.run { result.str("client_event_id", "id") } ?: return@forEach
+            val status = JsonParse.run { result.str("status") }?.lowercase() ?: ""
+            val message = JsonParse.run { result.str("message", "error") }
+            when {
+                status in setOf("duplicate", "duplikat", "already_exists", "exists") -> {
+                    duplicates++; removeIds += id
+                }
+                status in setOf("accepted", "ok", "success", "diterima", "created",
+                    "synced", "approved") -> {
+                    accepted++; removeIds += id
+                }
+                else -> {
+                    offlineQueue.markRejected(id, message)
+                    rejected += message ?: "Event ditolak server"
+                }
+            }
+        }
+        offlineQueue.remove(removeIds)
+        return SyncSummary(accepted, duplicates, rejected)
+    }
     private fun attendanceBody(fix: Fix, selfieBase64: String?, note: String?,
-                               faceTemplate: JsonArray?) =
+                               faceTemplate: JsonArray?,
+                               outsideReason: String? = null) =
         JsonObject().apply {
             addProperty("lat", fix.lat)
             addProperty("lng", fix.lng)
@@ -118,6 +217,10 @@ import javax.inject.Singleton
                 add("template", faceTemplate)
             }
             if (!note.isNullOrBlank()) addProperty("note", note)
+            if (!outsideReason.isNullOrBlank()) {
+                addProperty("outside_reason", outsideReason)
+                addProperty("outside_hours_reason", outsideReason)
+            }
         }
     /** Server membalas 200 tetapi success=false -> anggap gagal. */
     private fun rejectIfFailed(root: JsonElement) {
@@ -125,10 +228,10 @@ import javax.inject.Singleton
     }
 
     // ---- jam istirahat ----
-    suspend fun breakStart(): JsonElement = api.breakStart(breakBody())
-        .also { rejectIfFailed(it) }
-    suspend fun breakEnd(): JsonElement = api.breakEnd(breakBody())
-        .also { rejectIfFailed(it) }
+    suspend fun breakStart(): JsonElement =
+        submitOrQueue("break_start", breakBody()) { api.breakStart(it) }
+    suspend fun breakEnd(): JsonElement =
+        submitOrQueue("break_end", breakBody()) { api.breakEnd(it) }
     private fun breakBody() = JsonObject().apply {
         addProperty("timestamp", Format.isoNow())
         addProperty("device_id", deviceId)
@@ -136,19 +239,33 @@ import javax.inject.Singleton
 
     // ---- wajah ----
     suspend fun faceStatus(): FaceStatus = JsonParse.faceStatus(api.faceStatus())
-    /** Daftarkan template wajah (landmark/kontur ternormalisasi ML Kit). */
+    /**
+     * Daftarkan/ganti template wajah. Enroll pertama membawa PIN baru
+     * 6 digit; ganti wajah wajib PIN yang sama dan hasilnya bisa
+     * {pending_approval:true} (menunggu admin, wajah lama tetap aktif).
+     */
     suspend fun faceEnroll(template: JsonArray, detail: JsonObject?,
-                           selfieBase64: String?) {
+                           selfieBase64: String?,
+                           pin: String? = null): FaceEnrollResult {
         val body = JsonObject().apply {
             add("template", template)
             add("face_template", template)
             if (detail != null) add("detail", detail)
             if (!selfieBase64.isNullOrBlank())
                 addProperty("selfie_base64", selfieBase64)
+            if (!pin.isNullOrBlank()) addProperty("pin", pin)
             addProperty("device_id", deviceId)
             addProperty("timestamp", Format.isoNow())
         }
-        rejectIfFailed(api.faceEnroll(body))
+        val root = api.faceEnroll(body)
+        rejectIfFailed(root)
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        val pending = JsonParse.run {
+            data?.bool("pending_approval", "pending", "menunggu_persetujuan")
+        } ?: false
+        val message = JsonParse.run { data?.str("message") }
+        return FaceEnrollResult(pending, message)
     }
     suspend fun history(): List<AttendanceRecord> {
         val root = api.history(); cache.save("history", root)
@@ -204,8 +321,8 @@ import javax.inject.Singleton
         val o = JsonParse.obj(root)
         return JsonParse.payroll(JsonParse.run { o?.child("payroll", "data") } ?: o)
     }
-    suspend fun monthlyReport(): MonthlyReport {
-        val root = api.monthlyReport(); cache.save("report", root)
+    suspend fun monthlyReport(month: String? = null): MonthlyReport {
+        val root = api.monthlyReport(month); cache.save("report", root)
         return JsonParse.monthlyReport(root)
     }
     fun cachedReport(): MonthlyReport? =
@@ -219,4 +336,95 @@ import javax.inject.Singleton
     private fun parseNotifications(root: JsonElement) =
         JsonParse.array(root, "notifications", "data").map { JsonParse.notification(it) }
     suspend fun markNotificationsRead() { api.markNotificationsRead() }
+
+    // ---- kalender libur ----
+    suspend fun holidays(month: String): List<Holiday> {
+        val root = api.holidays(month); cache.save("holidays_$month", root)
+        return parseHolidays(root)
+    }
+    fun cachedHolidays(month: String): List<Holiday> =
+        cache.load("holidays_$month")?.let { parseHolidays(it) } ?: emptyList()
+    private fun parseHolidays(root: JsonElement) =
+        JsonParse.array(root, "holidays", "data", "libur")
+            .map { JsonParse.holiday(it) }
+            .sortedBy { it.date ?: "" }
+
+    // ---- tukar shift ----
+    suspend fun colleagues(): List<Colleague> {
+        val root = api.colleagues(); cache.save("colleagues", root)
+        return parseColleagues(root)
+    }
+    fun cachedColleagues(): List<Colleague> =
+        cache.load("colleagues")?.let { parseColleagues(it) } ?: emptyList()
+    private fun parseColleagues(root: JsonElement) =
+        JsonParse.array(root, "colleagues", "employees", "data", "rekan")
+            .map { JsonParse.colleague(it) }
+            .filter { it.id != 0L && it.name.isNotBlank() }
+    suspend fun shiftSwaps(): List<ShiftSwap> {
+        val root = api.shiftSwaps(); cache.save("shift_swaps", root)
+        return parseShiftSwaps(root)
+    }
+    fun cachedShiftSwaps(): List<ShiftSwap> =
+        cache.load("shift_swaps")?.let { parseShiftSwaps(it) } ?: emptyList()
+    private fun parseShiftSwaps(root: JsonElement): List<ShiftSwap> {
+        val myId = cachedMe()?.id ?: 0
+        // Bentuk {incoming:[],outgoing:[]} juga diterima.
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        val incoming = JsonParse.array(data, "incoming", "masuk")
+            .map { JsonParse.shiftSwap(it, myId).copy(incoming = true) }
+        val outgoing = JsonParse.array(data, "outgoing", "keluar", "mine", "saya")
+            .map { JsonParse.shiftSwap(it, myId).copy(incoming = false) }
+        if (incoming.isNotEmpty() || outgoing.isNotEmpty()) return incoming + outgoing
+        return JsonParse.array(root, "shift_swaps", "swaps", "data")
+            .map { JsonParse.shiftSwap(it, myId) }
+    }
+    suspend fun createShiftSwap(colleagueId: Long, date: String, reason: String) {
+        val body = JsonObject().apply {
+            addProperty("target_id", colleagueId)
+            addProperty("colleague_id", colleagueId)
+            addProperty("date", date)
+            addProperty("swap_date", date)
+            addProperty("reason", reason)
+        }
+        rejectIfFailed(api.createShiftSwap(body))
+    }
+    suspend fun respondShiftSwap(id: Long, accept: Boolean) {
+        val root = if (accept) api.acceptShiftSwap(id) else api.rejectShiftSwap(id)
+        rejectIfFailed(root)
+    }
+
+    // ---- persetujuan atasan ----
+    suspend fun approvals(): List<ApprovalItem> {
+        val root = api.approvals(); cache.save("approvals", root)
+        return JsonParse.approvals(root)
+    }
+    fun cachedApprovals(): List<ApprovalItem> =
+        cache.load("approvals")?.let { JsonParse.approvals(it) } ?: emptyList()
+    suspend fun approvalAction(kind: String, id: Long, approve: Boolean,
+                               note: String?) {
+        val body = JsonObject().apply {
+            if (!note.isNullOrBlank()) addProperty("note", note)
+        }
+        rejectIfFailed(api.approvalAction(
+            kind, id, if (approve) "approve" else "reject", body))
+    }
+
+    // ---- rekap otomatis ----
+    /** GET api/reports/recap; bila endpoint belum ada, fallback monthly. */
+    suspend fun recap(month: String): Recap {
+        return try {
+            val root = api.recap(month); cache.save("recap_$month", root)
+            JsonParse.recap(root)
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() == 404 || e.code() == 405) {
+                val report = monthlyReport(month)
+                Recap(month = report.month ?: month, present = report.present,
+                    late = report.late, leave = report.leave,
+                    absent = report.absent, overtimeHours = report.overtimeHours)
+            } else throw e
+        }
+    }
+    fun cachedRecap(month: String): Recap? =
+        cache.load("recap_$month")?.let { JsonParse.recap(it) }
 }

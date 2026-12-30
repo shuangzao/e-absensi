@@ -156,8 +156,76 @@ pub fn init() {
           dimension INTEGER NOT NULL,
           mode TEXT NOT NULL DEFAULT 'landmark',
           template_version INTEGER NOT NULL DEFAULT 1,
+          pin_hash TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS holidays(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          date TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          created_by INTEGER,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS face_change_requests(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          new_template TEXT NOT NULL,
+          new_template_hash TEXT NOT NULL,
+          selfie_hash TEXT,
+          dimension INTEGER NOT NULL DEFAULT 0,
+          mode TEXT NOT NULL DEFAULT 'landmark',
+          template_version INTEGER NOT NULL DEFAULT 1,
+          status TEXT NOT NULL DEFAULT 'pending',
+          reviewed_by INTEGER, reviewed_at TEXT, review_note TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS shift_swaps(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          requester_shift_id INTEGER,
+          target_shift_id INTEGER,
+          reason TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending_target',
+          target_responded_at TEXT,
+          reviewed_by INTEGER, reviewed_at TEXT, review_note TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS shift_assignments(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          shift_id INTEGER NOT NULL REFERENCES shifts(id),
+          source TEXT NOT NULL DEFAULT 'shift_swap',
+          swap_id INTEGER,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT,
+          UNIQUE(user_id, date)
+        );
+        CREATE TABLE IF NOT EXISTS app_settings(
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS attendance_sync_events(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          client_event_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          recorded_at TEXT NOT NULL,
+          status TEXT NOT NULL,
+          result TEXT NOT NULL DEFAULT '{}',
+          attendance_id INTEGER,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT,
+          UNIQUE(user_id, client_event_id)
         );
         ",
     )
@@ -183,9 +251,54 @@ pub fn init() {
         ("overtimes", "reviewed_by", "INTEGER"),
         ("overtimes", "reviewed_at", "TEXT"),
         ("overtimes", "review_note", "TEXT"),
+        // Jabatan & atasan langsung.
+        ("users", "supervisor_id", "INTEGER"),
+        // PIN wajah 6 digit (hash) dibuat saat enroll pertama.
+        ("face_templates", "pin_hash", "TEXT"),
+        // Absen di luar jam kerja + alasan.
+        ("attendances", "note", "TEXT"),
+        ("attendances", "outside_reason", "TEXT"),
+        ("attendances", "outside_kind", "TEXT"),
+        ("attendances", "outside_minutes", "INTEGER NOT NULL DEFAULT 0"),
+        ("attendances", "is_outside_hours", "INTEGER NOT NULL DEFAULT 0"),
+        // Lembur: sumber, bukti luar jam, snapshot breakdown tarif.
+        ("overtimes", "source", "TEXT NOT NULL DEFAULT 'manual'"),
+        ("overtimes", "attendance_id", "INTEGER"),
+        ("overtimes", "minutes", "INTEGER NOT NULL DEFAULT 0"),
+        ("overtimes", "evidence_selfie_path", "TEXT"),
+        ("overtimes", "evidence_selfie_hash", "TEXT"),
+        ("overtimes", "evidence_lat", "REAL"),
+        ("overtimes", "evidence_lng", "REAL"),
+        ("overtimes", "base_salary_snapshot", "INTEGER NOT NULL DEFAULT 0"),
+        ("overtimes", "rate_divisor", "REAL NOT NULL DEFAULT 173"),
+        ("overtimes", "first_multiplier", "REAL NOT NULL DEFAULT 1.5"),
+        ("overtimes", "next_multiplier", "REAL NOT NULL DEFAULT 2"),
+        ("overtimes", "hourly_rate", "REAL NOT NULL DEFAULT 0"),
+        ("overtimes", "first_hours", "REAL NOT NULL DEFAULT 0"),
+        ("overtimes", "next_hours", "REAL NOT NULL DEFAULT 0"),
+        ("overtimes", "first_amount", "INTEGER NOT NULL DEFAULT 0"),
+        ("overtimes", "next_amount", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         add_column_if_missing(&c, table, column, ddl);
     }
+    // Indeks idempoten: satu lembur luar jam per absensi (anti dobel),
+    // pencarian bawahan/approval/rekap.
+    c.execute_batch(
+        "
+        CREATE UNIQUE INDEX IF NOT EXISTS overtimes_outside_attendance_unique
+          ON overtimes(attendance_id) WHERE source='outside_hours' AND attendance_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS users_supervisor_idx ON users(supervisor_id);
+        CREATE INDEX IF NOT EXISTS holidays_date_idx ON holidays(date);
+        CREATE INDEX IF NOT EXISTS face_change_user_status_idx
+          ON face_change_requests(user_id,status);
+        CREATE INDEX IF NOT EXISTS shift_swaps_status_idx ON shift_swaps(status);
+        INSERT OR IGNORE INTO app_settings(key,value,created_at,updated_at) VALUES
+          ('overtime_divisor','173',datetime('now'),datetime('now')),
+          ('overtime_first_multiplier','1.5',datetime('now'),datetime('now')),
+          ('overtime_next_multiplier','2',datetime('now'),datetime('now'));
+        ",
+    )
+    .expect("init indexes/settings");
     c.execute_batch(
         "
         INSERT OR IGNORE INTO offices(name,address,latitude,longitude,radius_m,created_at,updated_at)
@@ -250,19 +363,25 @@ pub fn user_by_token(token: &str) -> Option<serde_json::Value> {
     let hash = crate::services::auth::sha256_hex(token);
     let c = conn();
     c.query_row(
-        "SELECT u.id,u.name,u.username,u.email,u.role,u.position,u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged
+        "SELECT u.id,u.name,u.username,u.email,u.role,u.position,u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged,u.supervisor_id,
+                (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=u.id)
          FROM tokens t JOIN users u ON u.id=t.user_id
          WHERE t.token_hash=?1 AND (t.expires_at IS NULL OR t.expires_at > datetime('now'))",
         params![hash],
         |r| {
+            let role = r.get::<_, String>(4)?;
+            let subordinate_count = r.get::<_, i64>(12)?;
             Ok(serde_json::json!({
                 "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?,
                 "username": r.get::<_, String>(2)?, "email": r.get::<_, Option<String>>(3)?,
-                "role": r.get::<_, String>(4)?, "position": r.get::<_, String>(5)?,
+                "role": role.clone(), "position": r.get::<_, String>(5)?,
                 "office_id": r.get::<_, Option<i64>>(6)?, "shift_id": r.get::<_, Option<i64>>(7)?,
                 "base_salary": r.get::<_, i64>(8)?,
                 "device_bound": r.get::<_, Option<String>>(9)?.is_some(),
-                "device_flagged": r.get::<_, i64>(10)? == 1
+                "device_flagged": r.get::<_, i64>(10)? == 1,
+                "supervisor_id": r.get::<_, Option<i64>>(11)?,
+                "subordinate_count": subordinate_count,
+                "is_supervisor": subordinate_count > 0 || role == "atasan"
             }))
         },
     )

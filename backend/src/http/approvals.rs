@@ -1,0 +1,75 @@
+//! Handler approval mobile: atasan memutuskan bawahan langsung,
+//! admin memutuskan semua (ganti wajah hanya admin).
+
+use laravel::prelude::*;
+use serde_json::json;
+
+use crate::application::approvals;
+use crate::domain::approval::ApprovalKind;
+use crate::http::handlers::{auth, body_json, err_code, resp, unauthorized};
+use crate::services::db;
+
+fn is_approver(user: &serde_json::Value) -> bool {
+    user["role"].as_str() == Some("admin")
+        || user["role"].as_str() == Some("atasan")
+        || user["is_supervisor"].as_bool() == Some(true)
+}
+
+pub async fn list(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    if !is_approver(&user) {
+        return err_code(403, "approver_only",
+            "Hanya atasan atau admin yang punya daftar approval.");
+    }
+    let c = db::conn();
+    let mut body = approvals::list_pending(
+        &c,
+        user["id"].as_i64().unwrap_or_default(),
+        user["role"].as_str().unwrap_or("karyawan"),
+    );
+    body["message"] = json!("Daftar pengajuan yang menunggu keputusanmu.");
+    resp(200, body)
+}
+
+fn decide(request: &Request, approve: bool) -> Response {
+    let Some(user) = auth(request) else { return unauthorized() };
+    // /api/approvals/{kind}/{id}/approve|reject
+    let segments: Vec<&str> = request.path().split('/').filter(|v| !v.is_empty()).collect();
+    let (Some(kind_raw), Some(id)) = (
+        segments.get(2).copied(),
+        segments.get(3).and_then(|v| v.parse::<i64>().ok()),
+    ) else {
+        return err_code(404, "not_found", "Pengajuan tidak ditemukan.");
+    };
+    let Some(kind) = ApprovalKind::parse(kind_raw) else {
+        return err_code(422, "validation",
+            "Jenis approval harus leave, overtime, shift-swap, atau face-change.");
+    };
+    let body = body_json(request);
+    let note = body["note"].as_str().unwrap_or_default().trim();
+    let c = db::conn();
+    match approvals::review(
+        &c,
+        user["id"].as_i64().unwrap_or_default(),
+        user["role"].as_str().unwrap_or("karyawan"),
+        kind,
+        id,
+        approve,
+        note,
+    ) {
+        Ok(result) => resp(200, json!({
+            "message": format!("Pengajuan {}.", result["status"].as_str().unwrap_or_default()),
+            "id": id, "kind": kind.as_str(), "status": result["status"],
+            "item": result["item"].clone(),
+        })),
+        Err((status, body)) => resp(status, body),
+    }
+}
+
+pub async fn approve(request: Request) -> Response {
+    decide(&request, true)
+}
+
+pub async fn reject(request: Request) -> Response {
+    decide(&request, false)
+}

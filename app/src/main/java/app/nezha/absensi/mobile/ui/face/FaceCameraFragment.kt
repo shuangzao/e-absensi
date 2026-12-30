@@ -67,6 +67,9 @@ import kotlinx.coroutines.launch
     @Volatile private var latest: FaceTemplate.Assessment? = null
     @Volatile private var capturing = false
     private var enrollHandled = false
+    /** true = wajah sudah terdaftar (ganti wajah wajib PIN lama). */
+    private var isChange = false
+    private var pendingChange = false
 
     private val cameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()) { granted ->
@@ -99,6 +102,10 @@ import kotlinx.coroutines.launch
                     "Wajahmu dipindai di HP ini (ML Kit). Yang dikirim ke server " +
                     "hanya template titik wajah, supaya absen tidak bisa dititipkan."
                 binding.capture.text = "Daftarkan Wajah Saya"
+                binding.pinBox.isVisible = true
+                renderPinUi()
+                viewModel.loadStatus()
+                observeStatus()
             }
             Mode.CAPTURE -> {
                 binding.title.text = captureTitle
@@ -121,6 +128,74 @@ import kotlinx.coroutines.launch
         ensureCameraPermission()
     }
 
+    /** PIN: enroll pertama buat PIN 6 digit; ganti wajah wajib PIN lama
+     *  dan hasilnya menunggu persetujuan admin. */
+    private fun renderPinUi() {
+        if (_binding == null) return
+        when {
+            pendingChange -> {
+                binding.title.text = "Ganti Wajah"
+                binding.subtitle.text = "Menunggu persetujuan admin"
+                binding.pinLabel.text = "Permintaan ganti wajah sedang ditinjau"
+                binding.pinHint.text =
+                    "Wajah lama tetap aktif sampai admin menyetujui. " +
+                    "Kamu tidak perlu mengirim ulang."
+                binding.pinInput.isVisible = false
+                binding.pinConfirm.isVisible = false
+                binding.capture.text = "Menunggu Persetujuan Admin"
+            }
+            isChange -> {
+                binding.title.text = "Ganti Wajah"
+                binding.subtitle.text = "Wajib PIN + persetujuan admin"
+                binding.pinLabel.text = "Masukkan PIN wajahmu"
+                binding.pinHint.text =
+                    "Ganti wajah wajib PIN 6 digit dan menunggu persetujuan " +
+                    "admin. Wajah lama tetap aktif sampai disetujui."
+                binding.pinInput.isVisible = true
+                binding.pinConfirm.isVisible = false
+                binding.capture.text = "Kirim Ganti Wajah"
+            }
+            else -> {
+                binding.pinLabel.text = "Buat PIN wajah 6 digit"
+                binding.pinHint.text =
+                    "PIN ini wajib dipakai bila nanti kamu mengganti wajah. " +
+                    "Simpan baik-baik, jangan dibagikan."
+                binding.pinInput.isVisible = true
+                binding.pinConfirm.isVisible = true
+                binding.capture.text = "Daftarkan Wajah Saya"
+            }
+        }
+        refreshCaptureButton()
+    }
+    private fun observeStatus() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.status.collect { status ->
+                    if (_binding == null || status == null) return@collect
+                    isChange = status.enrolled
+                    pendingChange = status.pendingChange
+                    renderPinUi()
+                }
+            }
+        }
+    }
+    /** PIN valid yang akan dikirim, atau null + pesan bila belum benar. */
+    private fun validPin(): String? {
+        if (mode != Mode.ENROLL) return null
+        val pin = binding.pinInput.text.toString().trim()
+        if (pin.length != 6 || !pin.all { it.isDigit() }) {
+            AppToast.show(binding.root,
+                if (isChange) "Masukkan PIN wajah 6 digit dulu"
+                else "Buat PIN 6 digit dulu ya", success = false)
+            return null
+        }
+        if (!isChange && pin != binding.pinConfirm.text.toString().trim()) {
+            AppToast.show(binding.root,
+                "PIN dan ulangannya tidak sama", success = false)
+            return null
+        }
+        return pin
+    }
     private fun observeEnroll() {
         if (mode != Mode.ENROLL) return
         viewLifecycleOwner.lifecycleScope.launch {
@@ -130,22 +205,31 @@ import kotlinx.coroutines.launch
                     when (state) {
                         FaceViewModel.EnrollState.Sending -> {
                             binding.capture.isEnabled = false
-                            binding.capture.alpha = 0.5f
-                            binding.capture.text = "Mendaftarkan…"
+                            binding.capture.text =
+                                if (isChange) "Mengirim…" else "Mendaftarkan…"
                         }
                         FaceViewModel.EnrollState.Done -> {
                             if (!enrollHandled) {
                                 enrollHandled = true
                                 AppToast.show(binding.root,
-                                    "Wajah terdaftar. Selamat bekerja!")
+                                    if (isChange) "Wajah berhasil diganti."
+                                    else "Wajah terdaftar. Selamat bekerja!")
+                                onEnrolled?.invoke()
+                            }
+                        }
+                        is FaceViewModel.EnrollState.Pending -> {
+                            if (!enrollHandled) {
+                                enrollHandled = true
+                                // Jujur: belum terganti, menunggu admin.
+                                AppToast.show(binding.root, state.message,
+                                    success = false)
                                 onEnrolled?.invoke()
                             }
                         }
                         is FaceViewModel.EnrollState.Error -> {
                             capturing = false
                             AppToast.show(binding.root, state.message, success = false)
-                            binding.capture.text = "Daftarkan Wajah Saya"
-                            refreshCaptureButton()
+                            renderPinUi()
                             viewModel.resetEnroll()
                         }
                         FaceViewModel.EnrollState.Idle -> Unit
@@ -237,12 +321,18 @@ import kotlinx.coroutines.launch
 
     private fun refreshCaptureButton() {
         if (_binding == null) return
-        val ready = latest?.ok == true && !capturing
+        val ready = latest?.ok == true && !capturing && !pendingChange
         binding.capture.isEnabled = ready
-        binding.capture.alpha = if (ready) 1f else 0.45f
     }
 
     private fun capture() {
+        if (mode == Mode.ENROLL && pendingChange) {
+            AppToast.show(binding.root,
+                "Ganti wajahmu masih menunggu persetujuan admin.",
+                success = false)
+            return
+        }
+        val pin = if (mode == Mode.ENROLL) validPin() ?: return else null
         val assessment = latest
         val template = assessment?.template
         if (assessment?.ok != true || template == null) {
@@ -264,7 +354,7 @@ import kotlinx.coroutines.launch
                     when (mode) {
                         Mode.ENROLL -> viewModel.enroll(
                             template, assessment.detail,
-                            SelfieCapture.encodeBase64(file))
+                            SelfieCapture.encodeBase64(file), pin)
                         Mode.CAPTURE -> {
                             capturing = false
                             onCaptured?.invoke(file, template, assessment.detail)
@@ -274,10 +364,8 @@ import kotlinx.coroutines.launch
                 override fun onError(exception: ImageCaptureException) {
                     capturing = false
                     if (_binding == null) return
-                    binding.capture.text = when (mode) {
-                        Mode.ENROLL -> "Daftarkan Wajah Saya"
-                        Mode.CAPTURE -> "Ambil Selfie"
-                    }
+                    if (mode == Mode.ENROLL) renderPinUi()
+                    else binding.capture.text = "Ambil Selfie"
                     refreshCaptureButton()
                     AppToast.show(binding.root,
                         "Gagal mengambil foto. Coba lagi.", success = false)

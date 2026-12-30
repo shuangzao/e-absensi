@@ -14,6 +14,7 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.FragmentReportBinding
 import app.nezha.absensi.mobile.databinding.ItemRowBinding
+import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.Segment
 import app.nezha.absensi.mobile.ui.common.UiState
 import dagger.hilt.android.AndroidEntryPoint
@@ -35,6 +36,8 @@ import kotlinx.coroutines.launch
         binding.swipe.setOnRefreshListener { viewModel.refresh() }
         binding.segmentLeft.setOnClickListener { showSegment(false) }
         binding.segmentRight.setOnClickListener { showSegment(true) }
+        binding.holidayRow.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
         shimmer = Anim.shimmer(binding.skeleton.root)
         payrollMode = initialPayroll
         renderSegment()
@@ -42,6 +45,7 @@ import kotlinx.coroutines.launch
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.report.collect { render() } }
                 launch { viewModel.payroll.collect { render() } }
+                launch { viewModel.recap.collect { render() } }
             }
         }
     }
@@ -62,18 +66,27 @@ import kotlinx.coroutines.launch
             is UiState.Error -> showEmpty("Gagal memuat laporan", ui.message)
             is UiState.Success -> {
                 val r = ui.data
+                val recap = viewModel.recap.value
                 showContent()
-                binding.heroLabel.text = "REKAP ${(r.month ?: "BULAN INI").uppercase()}"
-                binding.heroValue.text = "${r.present} hari hadir"
+                binding.heroLabel.text =
+                    "REKAP ${((recap?.month ?: r.month) ?: "BULAN INI").uppercase()}"
+                binding.heroValue.text = "${recap?.present ?: r.present} hari hadir"
                 binding.heroSub.text =
-                    "Telat ${r.late} · Alpha ${r.absent} · Izin ${r.leave}"
-                val rows = mutableListOf(
-                    "Hadir" to "${r.present} hari",
-                    "Telat" to "${r.late} hari",
-                    "Alpha" to "${r.absent} hari",
-                    "Izin / cuti" to "${r.leave} hari",
-                    "Lembur" to "${Format.number(r.overtimeHours)} jam"
-                )
+                    "Telat ${recap?.late ?: r.late} · Alpha ${recap?.absent ?: r.absent}" +
+                        " · Izin ${recap?.leave ?: r.leave}"
+                val rows = mutableListOf<Pair<String, String>>()
+                recap?.workingDays?.let { rows.add("Hari kerja" to "$it hari") }
+                rows.addAll(listOf(
+                    "Hadir" to "${recap?.present ?: r.present} hari",
+                    "Telat" to "${recap?.late ?: r.late} hari",
+                    "Alpha" to "${recap?.absent ?: r.absent} hari",
+                    "Izin / cuti" to "${recap?.leave ?: r.leave} hari",
+                    "Lembur" to "${Format.number(recap?.overtimeHours ?: r.overtimeHours)} jam"
+                ))
+                recap?.overtimePay?.let {
+                    rows.add("Upah lembur" to Format.rupiah(it)) }
+                recap?.breakMinutes?.let {
+                    rows.add("Total istirahat" to Format.duration(it)) }
                 r.totalWorkHours?.let { rows.add("Total jam kerja" to "${Format.number(it)} jam") }
                 rows.addAll(r.rows)
                 fillRows(rows)

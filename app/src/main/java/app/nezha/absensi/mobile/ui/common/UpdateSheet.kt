@@ -43,7 +43,6 @@ class UpdateSheet : AppSheet() {
     }
     private fun startDownload(code: Int, name: String, apkUrl: String) {
         binding.download.isEnabled = false
-        binding.download.alpha = 0.5f
         binding.later.isVisible = false
         binding.progress.isVisible = true
         binding.progressText.isVisible = true
@@ -63,7 +62,6 @@ class UpdateSheet : AppSheet() {
                 binding.progress.progress = 100
                 binding.progressText.text = "Unduhan selesai. Siap dipasang."
                 binding.download.isEnabled = true
-                binding.download.alpha = 1f
                 binding.download.text = "Pasang Sekarang"
                 binding.later.isVisible = true
                 binding.later.text = "Nanti"
@@ -73,7 +71,6 @@ class UpdateSheet : AppSheet() {
                 binding.progress.isVisible = false
                 binding.progressText.text = "Unduhan gagal. Periksa koneksi lalu coba lagi."
                 binding.download.isEnabled = true
-                binding.download.alpha = 1f
                 binding.download.text = "Coba Unduh Lagi"
                 binding.later.isVisible = true
                 AppToast.show(binding.root, e.userMessage(), success = false)

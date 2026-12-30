@@ -1,0 +1,66 @@
+package app.nezha.absensi.mobile.ui.swap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.nezha.absensi.mobile.data.Repository
+import app.nezha.absensi.mobile.data.model.Colleague
+import app.nezha.absensi.mobile.data.model.ShiftSwap
+import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.userMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+@HiltViewModel class ShiftSwapViewModel @Inject constructor(
+    private val repo: Repository) : ViewModel() {
+    private val _state = MutableStateFlow<UiState<List<ShiftSwap>>>(UiState.Loading)
+    val state: StateFlow<UiState<List<ShiftSwap>>> = _state
+    private val _colleagues = MutableStateFlow<List<Colleague>>(emptyList())
+    val colleagues: StateFlow<List<Colleague>> = _colleagues
+    private val _message = MutableStateFlow<Pair<String, Boolean>?>(null)
+    val message: StateFlow<Pair<String, Boolean>?> = _message
+    init {
+        repo.cachedShiftSwaps().takeIf { it.isNotEmpty() }
+            ?.let { _state.value = UiState.Success(it) }
+        _colleagues.value = repo.cachedColleagues()
+        refresh()
+    }
+    fun refresh() {
+        viewModelScope.launch {
+            runCatching { repo.shiftSwaps() }
+                .onSuccess { _state.value = UiState.Success(it) }
+                .onFailure { e ->
+                    if (_state.value !is UiState.Success)
+                        _state.value = UiState.Error(e.userMessage())
+                    else _message.value = e.userMessage() to false
+                }
+        }
+        viewModelScope.launch {
+            runCatching { repo.colleagues() }
+                .onSuccess { _colleagues.value = it }
+        }
+    }
+    fun submit(colleagueId: Long, date: String, reason: String) {
+        viewModelScope.launch {
+            runCatching { repo.createShiftSwap(colleagueId, date, reason) }
+                .onSuccess {
+                    _message.value = "Permintaan tukar shift terkirim" to true
+                    refresh()
+                }
+                .onFailure { _message.value = it.userMessage() to false }
+        }
+    }
+    fun respond(swap: ShiftSwap, accept: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.respondShiftSwap(swap.id, accept) }
+                .onSuccess {
+                    _message.value = (if (accept)
+                        "Tukar shift diterima" else "Tukar shift ditolak") to true
+                    refresh()
+                }
+                .onFailure { _message.value = it.userMessage() to false }
+        }
+    }
+    fun clearMessage() { _message.value = null }
+}

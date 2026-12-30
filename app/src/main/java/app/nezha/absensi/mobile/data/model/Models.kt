@@ -4,8 +4,14 @@ data class User(
     val id: Long = 0, val name: String = "", val email: String = "",
     val username: String = "", val role: String? = null,
     val position: String? = null, val officeName: String? = null,
-    val shiftName: String? = null
-)
+    val shiftName: String? = null,
+    val supervisorId: Long? = null, val supervisorName: String? = null,
+    val subordinateCount: Long = 0, val isSupervisor: Boolean = false
+) {
+    /** Boleh membuka layar Persetujuan (atasan/admin/HR). */
+    val canApprove: Boolean get() = isSupervisor || subordinateCount > 0 ||
+        role?.lowercase() in setOf("admin", "atasan", "supervisor", "hr", "manager", "superadmin")
+}
 data class Office(
     val id: Long = 0, val name: String = "", val address: String? = null,
     val lat: Double? = null, val lng: Double? = null, val radius: Double? = null
@@ -32,7 +38,9 @@ data class Summary(
 data class Dashboard(
     val user: User? = null, val today: TodayAttendance? = null,
     val shift: Shift? = null, val office: Office? = null,
-    val summary: Summary = Summary(), val unreadNotifications: Long = 0
+    val summary: Summary = Summary(), val unreadNotifications: Long = 0,
+    val isHoliday: Boolean = false, val holidayName: String? = null,
+    val pendingApprovals: Long = 0
 )
 data class AttendanceRecord(
     val id: Long = 0, val date: String? = null, val checkIn: String? = null,
@@ -72,4 +80,35 @@ data class AppNotification(
 )
 
 /** Status pendaftaran wajah dari GET api/face/status. */
-data class FaceStatus(val enrolled: Boolean, val enrolledAt: String? = null)
+data class FaceStatus(
+    val enrolled: Boolean, val enrolledAt: String? = null,
+    val pinSet: Boolean = false, val pendingChange: Boolean = false
+)
+/** Hasil enroll: pendingApproval=true berarti ganti wajah menunggu admin. */
+data class FaceEnrollResult(val pendingApproval: Boolean, val message: String?)
+data class Holiday(
+    val id: Long = 0, val date: String? = null,
+    val name: String = "", val type: String? = null
+)
+data class Colleague(
+    val id: Long = 0, val name: String = "",
+    val position: String? = null, val shiftName: String? = null
+)
+data class ShiftSwap(
+    val id: Long = 0, val requesterId: Long? = null,
+    val requesterName: String? = null, val targetId: Long? = null,
+    val targetName: String? = null, val date: String? = null,
+    val reason: String? = null, val status: String? = null,
+    val createdAt: String? = null, val incoming: Boolean = false
+)
+/** Satu item antrean persetujuan atasan; kind: leave/overtime/shift-swap/face-change. */
+data class ApprovalItem(
+    val kind: String, val id: Long, val employeeName: String,
+    val title: String, val subtitle: String, val status: String? = null
+)
+data class Recap(
+    val month: String? = null, val workingDays: Long? = null,
+    val present: Long = 0, val late: Long = 0, val leave: Long = 0,
+    val absent: Long = 0, val overtimeHours: Double = 0.0,
+    val overtimePay: Double? = null, val breakMinutes: Long? = null
+)

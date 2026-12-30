@@ -26,6 +26,63 @@
             <include android:id="@+id/skeleton" layout="@layout/component_skeleton_home" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp"/>
 
             <LinearLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <!-- Banner hari libur -->
+                <LinearLayout android:id="@+id/holidayBanner" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="16dp"
+                    android:orientation="horizontal" android:gravity="center_vertical"
+                    android:background="@drawable/bg_card" android:padding="14dp"
+                    android:visibility="gone">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp"
+                        android:src="@drawable/ic3d_holiday" android:contentDescription="@null"/>
+                    <TextView android:id="@+id/holidayText" android:layout_width="0dp"
+                        android:layout_height="wrap_content" android:layout_weight="1"
+                        android:layout_marginStart="12dp" android:textColor="@color/text"
+                        android:textSize="14sp" android:textStyle="bold"/>
+                </LinearLayout>
+                <!-- Indikator antrean offline -->
+                <LinearLayout android:id="@+id/queueCard" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="12dp"
+                    android:orientation="horizontal" android:gravity="center_vertical"
+                    android:background="@drawable/bg_card" android:padding="14dp"
+                    android:visibility="gone">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp"
+                        android:src="@drawable/ic3d_clock" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:layout_marginStart="12dp"
+                        android:orientation="vertical">
+                        <TextView android:id="@+id/queueTitle" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:textColor="@color/text"
+                            android:textSize="14sp" android:textStyle="bold"/>
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="Ketuk untuk melihat dan menyinkronkan"
+                            android:textColor="@color/muted" android:textSize="12sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp"
+                        android:src="@drawable/ic_chevron_right" android:contentDescription="@null"
+                        app:tint="@color/faint"/>
+                </LinearLayout>
+                <!-- Kartu persetujuan atasan -->
+                <LinearLayout android:id="@+id/approvalCard" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="12dp"
+                    android:orientation="horizontal" android:gravity="center_vertical"
+                    android:background="@drawable/bg_card" android:padding="14dp"
+                    android:visibility="gone">
+                    <ImageView android:layout_width="40dp" android:layout_height="40dp"
+                        android:src="@drawable/ic3d_approval" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:layout_marginStart="12dp"
+                        android:orientation="vertical">
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="Persetujuan Bawahan" android:textColor="@color/text"
+                            android:textSize="14sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/approvalText" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:textColor="@color/muted"
+                            android:textSize="12sp"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp"
+                        android:src="@drawable/ic_chevron_right" android:contentDescription="@null"
+                        app:tint="@color/faint"/>
+                </LinearLayout>
                 <!-- Kartu jam + shift -->
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp"
                     android:orientation="vertical" android:background="@drawable/bg_card_black" android:padding="22dp">
@@ -82,8 +139,7 @@
                         android:textColor="@color/live" android:textSize="13sp"/>
                 </LinearLayout>
 
-                <Button android:id="@+id/attendanceButton" android:layout_width="match_parent" android:layout_height="58dp" android:layout_marginTop="16dp"
-                    android:background="@drawable/bg_button" android:text="Absen Masuk" android:textColor="@color/on_accent"
+                <com.google.android.material.button.MaterialButton android:id="@+id/attendanceButton" android:layout_width="match_parent" android:layout_height="58dp" android:layout_marginTop="16dp" android:text="Absen Masuk"
                     android:textSize="17sp" android:textStyle="bold" android:textAllCaps="false"/>
                 <TextView android:id="@+id/attendanceHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
                     android:gravity="center" android:text="GPS + selfie kamera depan untuk verifikasi" android:textColor="@color/faint" android:textSize="12sp"/>
@@ -93,8 +149,7 @@
                 <LinearLayout android:id="@+id/breakCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
                     android:orientation="vertical" android:background="@drawable/bg_card" android:padding="16dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-                        <ImageView android:layout_width="42dp" android:layout_height="42dp" android:background="@drawable/bg_circle" android:padding="10dp"
-                            android:src="@drawable/ic_coffee" android:contentDescription="@null"/>
+                        <ImageView android:layout_width="42dp" android:layout_height="42dp" android:src="@drawable/ic3d_coffee" android:contentDescription="@null"/>
                         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
                             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                                 android:text="Istirahat" android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"/>
@@ -104,26 +159,44 @@
                         <TextView android:id="@+id/breakTimer" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:text="––:––" android:textColor="@color/text" android:textSize="20sp" android:textStyle="bold"/>
                     </LinearLayout>
-                    <Button android:id="@+id/breakButton" android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="14dp"
-                        android:background="@drawable/bg_button_outline" android:text="Mulai Istirahat" android:textColor="@color/text"
-                        android:textSize="15sp" android:textStyle="bold" android:textAllCaps="false" android:enabled="false" android:alpha="0.45"/>
+                    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button.Outline" android:id="@+id/breakButton" android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="14dp" android:text="Mulai Istirahat"
+                        android:textSize="15sp" android:textStyle="bold" android:textAllCaps="false" android:enabled="false"/>
                 </LinearLayout>
 
                 <!-- Menu cepat -->
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:orientation="horizontal">
                     <LinearLayout android:id="@+id/quickLeave" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:background="@drawable/bg_circle" android:padding="14dp" android:src="@drawable/ic_calendar" android:contentDescription="Izin / Cuti"/>
+                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_leave" android:contentDescription="Izin / Cuti"/>
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Izin / Cuti" android:textColor="@color/text" android:textSize="13sp"/>
             </LinearLayout><LinearLayout android:id="@+id/quickOvertime" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:background="@drawable/bg_circle" android:padding="14dp" android:src="@drawable/ic_timer" android:contentDescription="Lembur"/>
+                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_overtime" android:contentDescription="Lembur"/>
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Lembur" android:textColor="@color/text" android:textSize="13sp"/>
             </LinearLayout><LinearLayout android:id="@+id/quickPayroll" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:background="@drawable/bg_circle" android:padding="14dp" android:src="@drawable/ic_wallet" android:contentDescription="Payroll"/>
+                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_payroll" android:contentDescription="Payroll"/>
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Payroll" android:textColor="@color/text" android:textSize="13sp"/>
             </LinearLayout><LinearLayout android:id="@+id/quickReport" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:background="@drawable/bg_circle" android:padding="14dp" android:src="@drawable/ic_chart" android:contentDescription="Laporan"/>
+                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_report" android:contentDescription="Laporan"/>
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Laporan" android:textColor="@color/text" android:textSize="13sp"/>
             </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:orientation="horizontal">
+                    <LinearLayout android:id="@+id/quickSwap" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_swap" android:contentDescription="Tukar Shift"/>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Tukar Shift" android:textColor="@color/text" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickHoliday" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_holiday" android:contentDescription="Kalender Libur"/>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Kalender Libur" android:textColor="@color/text" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickApproval" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:visibility="gone">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_approval" android:contentDescription="Persetujuan"/>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Persetujuan" android:textColor="@color/text" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickHistory" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_history" android:contentDescription="Riwayat"/>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Riwayat" android:textColor="@color/text" android:textSize="13sp"/>
+                    </LinearLayout>
                 </LinearLayout>
 
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="26dp"
@@ -151,9 +224,7 @@
                 <ImageView android:layout_width="44dp" android:layout_height="44dp" android:src="@drawable/ic_alert" android:contentDescription="@null" app:tint="@color/faint"/>
                 <TextView android:id="@+id/errorText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                     android:gravity="center" android:textColor="@color/muted" android:textSize="14sp"/>
-                <Button android:id="@+id/retry" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="16dp"
-                    android:background="@drawable/bg_button" android:paddingStart="28dp" android:paddingEnd="28dp" android:text="Coba Lagi"
-                    android:textColor="@color/on_accent" android:textStyle="bold" android:textAllCaps="false"/>
+                <com.google.android.material.button.MaterialButton android:id="@+id/retry" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="16dp" android:paddingStart="28dp" android:paddingEnd="28dp" android:text="Coba Lagi" android:textStyle="bold" android:textAllCaps="false"/>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

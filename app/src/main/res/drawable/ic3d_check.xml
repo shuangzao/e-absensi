@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ikon 3D: bayangan bawah + kotak gradient berlapis + highlight + glyph putih. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#166534" android:fillAlpha="0.35"
+        android:pathData="M10,42h28a6,6 0,0 1,0 4L10,46a6,6 0,0 1,0 -4z"/>
+    <path android:pathData="M8,4h32a8,8 0,0 1,8 8v24a8,8 0,0 1,-8 8L8,44a8,8 0,0 1,-8 -8L0,12a8,8 0,0 1,8 -8z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="48" android:endY="48"
+                android:startColor="#4ADE80" android:endColor="#15803D" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.28"
+        android:pathData="M8,4h32a8,8 0,0 1,8 8v6c-14,4 -34,4 -48,0L0,12a8,8 0,0 1,8 -8z"/>
+    <group android:translateX="12" android:translateY="12">
+            <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M5,4h14a2,2 0,0 1,2,2v14a2,2 0,0 1,-2,2L5,22a2,2 0,0 1,-2,-2L3,6a2,2 0,0 1,2,-2z"/>
+            <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M16,2v4"/>
+            <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M8,2v4"/>
+            <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3,10h18"/>
+            <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M9,16l2,2 4,-4"/>
+    </group>
+</vector>

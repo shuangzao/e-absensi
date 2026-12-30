@@ -2,12 +2,12 @@ import AdminLayout, { StatusBadge, timeOf } from '../../layouts/AdminLayout.jsx'
 
 export default function Dashboard({ stats, attendance }) {
     const cards = [
-        [stats.total_employees, 'Karyawan'],
+        [stats.total_employees, 'Semua pengguna'],
         [stats.present_today, 'Hadir hari ini'],
         [stats.late_today, 'Telat hari ini'],
         [stats.on_break_now, 'Sedang istirahat'],
         [stats.checked_out_today, 'Sudah pulang'],
-        [stats.pending_leave + stats.pending_overtime, 'Approval menunggu'],
+        [stats.pending_leave + stats.pending_overtime + (stats.pending_shift_swap ?? 0) + (stats.pending_face_change ?? 0), 'Approval menunggu'],
         [stats.face_enrolled, 'Wajah terdaftar'],
         [stats.device_flagged, 'Perangkat ditandai'],
     ];

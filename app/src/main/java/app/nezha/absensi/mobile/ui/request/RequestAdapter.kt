@@ -26,7 +26,7 @@ class RequestAdapter : RecyclerView.Adapter<RequestAdapter.Holder>() {
     class Holder(val binding: ItemRequestBinding) :
         RecyclerView.ViewHolder(binding.root)
     companion object {
-        val ICON_LEAVE = R.drawable.ic_calendar
-        val ICON_OVERTIME = R.drawable.ic_timer
+        val ICON_LEAVE = R.drawable.ic3d_leave
+        val ICON_OVERTIME = R.drawable.ic3d_overtime
     }
 }

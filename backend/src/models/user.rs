@@ -15,6 +15,7 @@ pub struct User {
     pub position: String,
     pub office_id: Option<i64>,
     pub shift_id: Option<i64>,
+    pub supervisor_id: Option<i64>,
     #[default]
     pub base_salary: i64,
     pub device_id: Option<String>,

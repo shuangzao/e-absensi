@@ -4,6 +4,8 @@ import com.google.gson.JsonObject
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Path
+import retrofit2.http.Query
 
 /** Endpoint E-ABSENSI. Respons JsonElement diparsing toleran di JsonParse. */
 interface Api {
@@ -18,6 +20,8 @@ interface Api {
     @POST("api/attendance/check-out") suspend fun checkOut(@Body body: JsonObject): JsonElement
     @POST("api/attendance/break-start") suspend fun breakStart(@Body body: JsonObject): JsonElement
     @POST("api/attendance/break-end") suspend fun breakEnd(@Body body: JsonObject): JsonElement
+    /** Sinkron antrean offline: {events:[...]} -> {results:[...]}. */
+    @POST("api/attendance/sync") suspend fun syncAttendance(@Body body: JsonObject): JsonElement
     @GET("api/attendance/history") suspend fun history(): JsonElement
     @GET("api/face/status") suspend fun faceStatus(): JsonElement
     @POST("api/face/enroll") suspend fun faceEnroll(@Body body: JsonObject): JsonElement
@@ -26,7 +30,25 @@ interface Api {
     @POST("api/overtime") suspend fun createOvertime(@Body body: JsonObject): JsonElement
     @GET("api/overtime") suspend fun overtimes(): JsonElement
     @GET("api/payroll") suspend fun payroll(): JsonElement
-    @GET("api/reports/monthly") suspend fun monthlyReport(): JsonElement
+    @GET("api/reports/monthly") suspend fun monthlyReport(
+        @Query("month") month: String? = null): JsonElement
+    @GET("api/reports/recap") suspend fun recap(
+        @Query("month") month: String? = null): JsonElement
+    @GET("api/holidays") suspend fun holidays(
+        @Query("month") month: String? = null): JsonElement
+    /** Daftar rekan untuk tukar shift: {colleagues:[{id,name,position,shift_name}]}. */
+    @GET("api/colleagues") suspend fun colleagues(): JsonElement
+    @GET("api/shift-swaps") suspend fun shiftSwaps(): JsonElement
+    @POST("api/shift-swaps") suspend fun createShiftSwap(@Body body: JsonObject): JsonElement
+    @POST("api/shift-swaps/{id}/accept") suspend fun acceptShiftSwap(
+        @Path("id") id: Long, @Body body: JsonObject = JsonObject()): JsonElement
+    @POST("api/shift-swaps/{id}/reject") suspend fun rejectShiftSwap(
+        @Path("id") id: Long, @Body body: JsonObject = JsonObject()): JsonElement
+    /** Antrean persetujuan atasan: {leave:[],overtime:[],shift_swaps:[],face_changes:[]}. */
+    @GET("api/approvals") suspend fun approvals(): JsonElement
+    @POST("api/approvals/{kind}/{id}/{action}") suspend fun approvalAction(
+        @Path("kind") kind: String, @Path("id") id: Long,
+        @Path("action") action: String, @Body body: JsonObject): JsonElement
     @GET("api/notifications") suspend fun notifications(): JsonElement
     @POST("api/notifications/read") suspend fun markNotificationsRead(
         @Body body: JsonObject = JsonObject()): JsonElement
