@@ -1,6 +1,6 @@
 use laravel::model::{HasMany, model};
 use laravel::time::Timestamp;
-use crate::models::{Attendance, LeaveRequest, Notification, Overtime, Token};
+use crate::models::{Attendance, FaceTemplate, LeaveRequest, Notification, Overtime, Token};
 #[model]
 pub struct User {
     pub id: i64,
@@ -17,6 +17,10 @@ pub struct User {
     pub shift_id: Option<i64>,
     #[default]
     pub base_salary: i64,
+    pub device_id: Option<String>,
+    pub device_bound_at: Option<Timestamp>,
+    #[default]
+    pub device_flagged: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[has_many]
@@ -29,4 +33,6 @@ pub struct User {
     pub overtimes: HasMany<Overtime>,
     #[has_many]
     pub notifications: HasMany<Notification>,
+    #[has_many]
+    pub face_templates: HasMany<FaceTemplate>,
 }

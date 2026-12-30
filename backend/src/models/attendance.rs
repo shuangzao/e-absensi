@@ -26,6 +26,14 @@ pub struct Attendance {
     pub selfie_in_hash: Option<String>,
     pub selfie_out_path: Option<String>,
     pub selfie_out_hash: Option<String>,
+    pub break_start_at: Option<Timestamp>,
+    pub break_end_at: Option<Timestamp>,
+    #[default]
+    pub break_minutes: i64,
+    pub device_id: Option<String>,
+    pub face_score: Option<f64>,
+    #[default]
+    pub face_verified: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

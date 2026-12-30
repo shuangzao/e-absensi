@@ -2,13 +2,13 @@ use laravel::prelude::*;
 use rusqlite::params;
 use serde_json::{Value, json};
 
-use crate::services::{auth as authsvc, clock, db, geo};
+use crate::services::{auth as authsvc, clock, db, face, geo};
 
-fn resp(status: u16, body: Value) -> Response {
+pub(crate) fn resp(status: u16, body: Value) -> Response {
     Response::new(Json(body)).with_status(status)
 }
 
-fn body_json(request: &Request) -> Value {
+pub(crate) fn body_json(request: &Request) -> Value {
     request
         .content()
         .and_then(|b| serde_json::from_slice(b).ok())
@@ -17,7 +17,7 @@ fn body_json(request: &Request) -> Value {
 
 /// Guard Bearer: token acak 256-bit, yang disimpan hanya hash-nya,
 /// kedaluwarsa 30 hari (dicek di db::user_by_token).
-fn auth(request: &Request) -> Option<Value> {
+pub(crate) fn auth(request: &Request) -> Option<Value> {
     request
         .bearer_token()
         .map(str::trim)
@@ -25,23 +25,87 @@ fn auth(request: &Request) -> Option<Value> {
         .and_then(db::user_by_token)
 }
 
-fn unauthorized() -> Response {
+pub(crate) fn unauthorized() -> Response {
     resp(401, json!({"message":"Masuk dulu."}))
 }
 
-fn issue_token(c: &rusqlite::Connection, user_id: i64) -> String {
+/// Error terstruktur: `code`/`reason` stabil untuk klien, `message`
+/// bahasa Indonesia untuk ditampilkan apa adanya.
+pub(crate) fn err_code(status: u16, code: &str, message: &str) -> Response {
+    resp(status, json!({"message": message, "code": code, "reason": code}))
+}
+
+// ---------- Anti titip absen: ikatan perangkat ----------
+
+fn device_id_from(body: &Value) -> Option<String> {
+    body["device_id"].as_str()
+        .map(str::trim)
+        .filter(|v| v.len() >= 8 && v.len() <= 256)
+        .map(str::to_string)
+}
+
+/// Saat register/login: ikat perangkat pertama; perangkat berbeda
+/// ditandai (device_flagged) tetapi login tetap boleh agar pengguna
+/// bisa melihat status — check-in dari perangkat asing ditolak.
+fn bind_or_flag_device(c: &rusqlite::Connection, user_id: i64, device: Option<&str>) {
+    let Some(device) = device else { return };
+    let bound: Option<Option<String>> = c.query_row(
+        "SELECT device_id FROM users WHERE id=?1", params![user_id], |r| r.get(0)).ok();
+    match bound {
+        Some(None) => {
+            let _ = c.execute(
+                "UPDATE users SET device_id=?1,device_bound_at=datetime('now'),updated_at=datetime('now') WHERE id=?2",
+                params![device, user_id]);
+        }
+        Some(Some(existing)) if existing != device => {
+            let _ = c.execute(
+                "UPDATE users SET device_flagged=1,updated_at=datetime('now') WHERE id=?1",
+                params![user_id]);
+        }
+        _ => {}
+    }
+}
+
+/// Gerbang perangkat untuk absensi. Wajib ada, wajib sama dengan yang
+/// terikat; belum terikat = ikat sekarang (setelah wajah terverifikasi
+/// pemanggil memanggil bind_or_flag_device).
+fn check_device(c: &rusqlite::Connection, user_id: i64, body: &Value) -> Result<String, Response> {
+    let Some(device) = device_id_from(body) else {
+        return Err(err_code(422, "device_required",
+            "Identitas perangkat wajib dikirim untuk absensi."));
+    };
+    let bound: Option<Option<String>> = c.query_row(
+        "SELECT device_id FROM users WHERE id=?1", params![user_id], |r| r.get(0)).ok();
+    if let Some(Some(existing)) = bound {
+        if existing != device {
+            let _ = c.execute(
+                "UPDATE users SET device_flagged=1,updated_at=datetime('now') WHERE id=?1",
+                params![user_id]);
+            return Err(err_code(422, "device_mismatch",
+                "Akun ini terikat ke perangkat lain. Absensi hanya boleh dari perangkat terdaftar; hubungi admin bila ganti HP."));
+        }
+    }
+    Ok(device)
+}
+
+pub(crate) fn issue_token(c: &rusqlite::Connection, user_id: i64) -> String {
+    issue_token_device(c, user_id, None)
+}
+
+fn issue_token_device(c: &rusqlite::Connection, user_id: i64, device: Option<&str>) -> String {
     let token = authsvc::random_token();
     let _ = c.execute(
-        "INSERT INTO tokens(token_hash,user_id,expires_at,created_at,updated_at)
-         VALUES(?1,?2,datetime('now','+30 days'),datetime('now'),datetime('now'))",
-        params![authsvc::sha256_hex(&token), user_id],
+        "INSERT INTO tokens(token_hash,user_id,device_id,expires_at,created_at,updated_at)
+         VALUES(?1,?2,?3,datetime('now','+30 days'),datetime('now'),datetime('now'))",
+        params![authsvc::sha256_hex(&token), user_id, device],
     );
     token
 }
 
-fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
+pub(crate) fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
-        "SELECT id,name,username,email,role,position,office_id,shift_id,base_salary FROM users WHERE id=?1",
+        "SELECT id,name,username,email,role,position,office_id,shift_id,base_salary,device_id,device_flagged,
+                EXISTS(SELECT 1 FROM face_templates WHERE user_id=users.id) FROM users WHERE id=?1",
         params![id],
         |r| {
             Ok(json!({
@@ -49,14 +113,17 @@ fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
                 "username":r.get::<_,String>(2)?,"email":r.get::<_,Option<String>>(3)?,
                 "role":r.get::<_,String>(4)?,"position":r.get::<_,String>(5)?,
                 "office_id":r.get::<_,Option<i64>>(6)?,"shift_id":r.get::<_,Option<i64>>(7)?,
-                "base_salary":r.get::<_,i64>(8)?
+                "base_salary":r.get::<_,i64>(8)?,
+                "device_bound":r.get::<_,Option<String>>(9)?.is_some(),
+                "device_flagged":r.get::<_,i64>(10)?==1,
+                "face_enrolled":r.get::<_,i64>(11)?==1
             }))
         },
     )
     .unwrap_or_else(|_| json!(null))
 }
 
-fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
+pub(crate) fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
         "SELECT id,name,address,latitude,longitude,radius_m FROM offices WHERE id=?1",
         params![id],
@@ -72,22 +139,25 @@ fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
     .unwrap_or_else(|_| json!(null))
 }
 
-fn shift_json(c: &rusqlite::Connection, id: i64) -> Value {
+pub(crate) fn shift_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
-        "SELECT id,name,start_time,end_time,late_tolerance_minutes FROM shifts WHERE id=?1",
+        "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts WHERE id=?1",
         params![id],
         |r| {
             Ok(json!({
                 "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
                 "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
-                "late_tolerance_minutes":r.get::<_,i64>(4)?
+                "late_tolerance_minutes":r.get::<_,i64>(4)?,
+                "break_start_time":r.get::<_,String>(5)?,
+                "break_end_time":r.get::<_,String>(6)?,
+                "break_duration_minutes":r.get::<_,i64>(7)?
             }))
         },
     )
     .unwrap_or_else(|_| json!(null))
 }
 
-fn query_param(request: &Request, key: &str) -> Option<String> {
+pub(crate) fn query_param(request: &Request, key: &str) -> Option<String> {
     let url = request.full_url();
     let query = url.split_once('?')?.1;
     query.split('&').find_map(|pair| {
@@ -96,7 +166,7 @@ fn query_param(request: &Request, key: &str) -> Option<String> {
     })
 }
 
-fn month_param(request: &Request) -> String {
+pub(crate) fn month_param(request: &Request) -> String {
     query_param(request, "month")
         .filter(|m| clock::valid_month(m))
         .unwrap_or_else(clock::month_wib)
@@ -105,7 +175,7 @@ fn month_param(request: &Request) -> String {
 pub async fn health() -> Response {
     resp(
         200,
-        json!({"status":"ok","service":"e-absensi","runtime":"laravel-rust"}),
+        json!({"status":"ok","service":"e-absensi","runtime":"laravel-rust","version":env!("CARGO_PKG_VERSION")}),
     )
 }
 
@@ -150,9 +220,11 @@ pub async fn register(request: Request) -> Response {
     ) {
         Ok(_) => {
             let id = c.last_insert_rowid();
+            let device = device_id_from(&body);
+            bind_or_flag_device(&c, id, device.as_deref());
             db::notify(&c, id, "Selamat datang di E-Absensi",
-                "Akun kamu sudah aktif. Jangan lupa absen masuk saat tiba di kantor.", "info");
-            resp(201, json!({"token":issue_token(&c, id),"user":user_json(&c, id)}))
+                "Akun kamu sudah aktif. Daftarkan wajah dulu, lalu absen masuk saat tiba di kantor.", "info");
+            resp(201, json!({"token":issue_token_device(&c, id, device.as_deref()),"user":user_json(&c, id)}))
         }
         Err(_) => resp(409, json!({"message":"Username atau email sudah dipakai."})),
     }
@@ -180,7 +252,9 @@ pub async fn login(request: Request) -> Response {
     };
     match row {
         Ok((id, _)) if verified => {
-            resp(200, json!({"token":issue_token(&c, id),"user":user_json(&c, id)}))
+            let device = device_id_from(&body);
+            bind_or_flag_device(&c, id, device.as_deref());
+            resp(200, json!({"token":issue_token_device(&c, id, device.as_deref()),"user":user_json(&c, id)}))
         }
         _ => resp(401, json!({"message":"Username atau kata sandi salah."})),
     }
@@ -271,7 +345,9 @@ pub async fn google_login(request: Request) -> Response {
             }
         }
     };
-    resp(200, json!({"token":issue_token(&c, user_id),"user":user_json(&c, user_id)}))
+    let device = device_id_from(&body);
+    bind_or_flag_device(&c, user_id, device.as_deref());
+    resp(200, json!({"token":issue_token_device(&c, user_id, device.as_deref()),"user":user_json(&c, user_id)}))
 }
 
 pub async fn me(request: Request) -> Response {
@@ -280,7 +356,12 @@ pub async fn me(request: Request) -> Response {
             let c = db::conn();
             let office = user["office_id"].as_i64().map(|id| office_json(&c, id)).unwrap_or(json!(null));
             let shift = user["shift_id"].as_i64().map(|id| shift_json(&c, id)).unwrap_or(json!(null));
-            resp(200, json!({"user": user, "office": office, "shift": shift}))
+            let face_enrolled: bool = c.query_row(
+                "SELECT COUNT(*) FROM face_templates WHERE user_id=?1",
+                params![user["id"].as_i64().unwrap_or_default()], |r| r.get::<_, i64>(0))
+                .map(|n| n > 0).unwrap_or(false);
+            resp(200, json!({"user": user_json(&c, user["id"].as_i64().unwrap_or_default()),
+                "office": office, "shift": shift, "face_enrolled": face_enrolled}))
         }
         None => unauthorized(),
     }
@@ -310,12 +391,39 @@ pub async fn shifts(request: Request) -> Response {
     resp(200, json!({"shifts": shifts}))
 }
 
-fn attendance_json(c: &rusqlite::Connection, id: i64) -> Value {
+pub(crate) fn break_status(start: Option<&str>, end: Option<&str>) -> &'static str {
+    match (start, end) {
+        (None, _) => "belum_istirahat",
+        (Some(_), None) => "sedang_istirahat",
+        (Some(_), Some(_)) => "selesai_istirahat",
+    }
+}
+
+/// Durasi istirahat berjalan (menit) bila sedang istirahat hari ini.
+fn break_minutes_live(start: Option<&str>, end: Option<&str>, stored: i64) -> i64 {
+    if end.is_some() {
+        return stored;
+    }
+    let Some(start) = start else { return stored };
+    let (today, now_minutes, _) = clock::now_wib();
+    if start.get(..10) != Some(today.as_str()) {
+        return stored;
+    }
+    let start_minutes = start.get(11..16).and_then(clock::parse_hhmm).unwrap_or(now_minutes);
+    let mut diff = now_minutes - start_minutes;
+    if diff < 0 {
+        diff += 24 * 60;
+    }
+    diff
+}
+
+pub(crate) fn attendance_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
         "SELECT a.id,a.date,a.check_in_at,a.check_out_at,a.status,a.late_minutes,a.work_minutes,
                 a.check_in_lat,a.check_in_lng,a.check_in_distance_m,
                 a.check_out_lat,a.check_out_lng,a.check_out_distance_m,
-                a.selfie_in_hash,a.selfie_out_hash,o.name
+                a.selfie_in_hash,a.selfie_out_hash,o.name,
+                a.break_start_at,a.break_end_at,a.break_minutes,a.face_score,a.face_verified
          FROM attendances a JOIN offices o ON o.id=a.office_id WHERE a.id=?1",
         params![id],
         |r| {
@@ -331,7 +439,16 @@ fn attendance_json(c: &rusqlite::Connection, id: i64) -> Value {
                 "check_out_distance_m":r.get::<_,Option<f64>>(12)?,
                 "selfie_in_hash":r.get::<_,Option<String>>(13)?,
                 "selfie_out_hash":r.get::<_,Option<String>>(14)?,
-                "office_name":r.get::<_,String>(15)?
+                "office_name":r.get::<_,String>(15)?,
+                "break_start_at":r.get::<_,Option<String>>(16)?,"break_start":r.get::<_,Option<String>>(16)?,
+                "break_end_at":r.get::<_,Option<String>>(17)?,"break_end":r.get::<_,Option<String>>(17)?,
+                "break_minutes":break_minutes_live(r.get::<_,Option<String>>(16)?.as_deref(),
+                    r.get::<_,Option<String>>(17)?.as_deref(), r.get::<_,i64>(18)?),
+                "on_break":r.get::<_,Option<String>>(16)?.is_some() && r.get::<_,Option<String>>(17)?.is_none(),
+                "break_status":break_status(r.get::<_,Option<String>>(16)?.as_deref(),
+                    r.get::<_,Option<String>>(17)?.as_deref()),
+                "face_score":r.get::<_,Option<f64>>(19)?,
+                "face_verified":r.get::<_,i64>(20)?==1
             }))
         },
     )
@@ -366,8 +483,14 @@ pub async fn dashboard(request: Request) -> Response {
         "SELECT COUNT(*) FROM overtimes WHERE user_id=?1 AND status='pending'", &[&user_id]);
     let office = user["office_id"].as_i64().map(|id| office_json(&c, id)).unwrap_or(json!(null));
     let shift = user["shift_id"].as_i64().map(|id| shift_json(&c, id)).unwrap_or(json!(null));
+    let face_enrolled = count(
+        "SELECT COUNT(*) FROM face_templates WHERE user_id=?1", &[&user_id]) > 0;
+    let on_break = today_att["on_break"].as_bool().unwrap_or(false);
     resp(200, json!({
-        "user": user, "office": office, "shift": shift,
+        "user": user_json(&c, user_id), "office": office, "shift": shift,
+        "face_enrolled": face_enrolled,
+        "on_break": on_break,
+        "break_status": today_att["break_status"].clone(),
         "date": today, "today": today_att.clone(), "today_attendance": today_att,
         "unread_notifications": unread,
         "month": month,
@@ -415,7 +538,7 @@ fn validate_location(
     if is_mock {
         return Err(resp(422, json!({
             "message":"Lokasi palsu (mock GPS) terdeteksi. Matikan aplikasi fake GPS lalu coba lagi.",
-            "reason":"mock_location"
+            "code":"mock_location","reason":"mock_location"
         })));
     }
     // Akurasi terlalu buruk = posisi tidak bisa dipercaya untuk geofence.
@@ -423,7 +546,7 @@ fn validate_location(
         if !acc.is_finite() || acc < 0.0 || acc > MAX_ACCURACY_M {
             return Err(resp(422, json!({
                 "message":format!("Akurasi GPS terlalu buruk ({acc:.0} m). Tunggu sinyal GPS stabil lalu coba lagi."),
-                "reason":"poor_accuracy","accuracy_m":acc,"max_accuracy_m":MAX_ACCURACY_M
+                "code":"poor_accuracy","reason":"poor_accuracy","accuracy_m":acc,"max_accuracy_m":MAX_ACCURACY_M
             })));
         }
     }
@@ -438,7 +561,7 @@ fn validate_location(
         if age > MAX_LOCATION_AGE_MS || age < -MAX_LOCATION_AGE_MS {
             return Err(resp(422, json!({
                 "message":"Data lokasi sudah basi. Ambil ulang lokasi lalu coba lagi.",
-                "reason":"stale_location","age_ms":age
+                "code":"stale_location","reason":"stale_location","age_ms":age
             })));
         }
     }
@@ -460,14 +583,14 @@ fn validate_location(
     if distance > radius as f64 {
         return Err(resp(422, json!({
             "message":format!("Kamu berada {distance:.0} m dari {office_name}, di luar radius absensi {radius} m."),
-            "reason":"outside_geofence",
+            "code":"outside_geofence","reason":"outside_geofence",
             "distance_m":distance.round(),"radius_m":radius,"office_id":office_id
         })));
     }
     Ok(LocationCheck { lat, lng, office_id, distance_m: distance })
 }
 
-fn base64_decode(input: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(input: &str) -> Option<Vec<u8>> {
     fn val(b: u8) -> Option<u32> {
         match b {
             b'A'..=b'Z' => Some((b - b'A') as u32),
@@ -548,6 +671,167 @@ fn save_selfie(
     Ok(Some((filename, hash)))
 }
 
+// ---------- Wajah: pendaftaran & verifikasi ----------
+
+/// Hash selfie pendaftaran tanpa menyimpan fotonya. Menerima
+/// `selfie_hash` siap pakai atau `selfie_base64` (dihash lalu dibuang).
+fn selfie_hash_from(body: &Value) -> Result<Option<String>, Response> {
+    if let Some(hash) = body["selfie_hash"].as_str().map(str::trim).filter(|h| !h.is_empty()) {
+        return Ok(Some(hash.to_string()));
+    }
+    let Some(raw) = body["selfie_base64"].as_str().or_else(|| body["selfie"].as_str()) else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let b64 = raw.split_once(',').map(|(_, rest)| rest).unwrap_or(raw);
+    if b64.len() / 4 * 3 > MAX_SELFIE_BYTES {
+        return Err(err_code(422, "selfie_too_large", "Foto selfie terlalu besar (maks 2 MB)."));
+    }
+    let Some(bytes) = base64_decode(b64) else {
+        return Err(err_code(422, "selfie_invalid", "Foto selfie tidak valid (base64 rusak)."));
+    };
+    if !(bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(&[0x89, b'P', b'N', b'G'])) {
+        return Err(err_code(422, "selfie_invalid", "Foto selfie harus JPEG atau PNG."));
+    }
+    Ok(Some(authsvc::sha256_hex_bytes(&bytes)))
+}
+
+pub async fn face_status(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let c = db::conn();
+    let row = c.query_row(
+        "SELECT dimension,mode,template_version,created_at,updated_at FROM face_templates WHERE user_id=?1",
+        params![user_id],
+        |r| Ok(json!({
+            "enrolled": true,
+            "dimension": r.get::<_, i64>(0)?,
+            "mode": r.get::<_, String>(1)?,
+            "template_version": r.get::<_, i64>(2)?,
+            "enrolled_at": r.get::<_, Option<String>>(3)?,
+            "updated_at": r.get::<_, Option<String>>(4)?,
+            "threshold": face::threshold_for(&r.get::<_, String>(1)?)
+        })),
+    );
+    match row {
+        Ok(v) => resp(200, v),
+        Err(_) => resp(200, json!({
+            "enrolled": false, "enrolled_at": null,
+            "threshold": face::threshold_for("landmark")
+        })),
+    }
+}
+
+pub async fn face_enroll(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let body = body_json(&request);
+    let Some(template) = face::template_from_body(&body) else {
+        return err_code(422, "face_template_required",
+            "Template wajah wajib dikirim (field template/face_template).");
+    };
+    if let Err(message) = face::validate(&template) {
+        return err_code(422, "face_template_invalid", message);
+    }
+    let selfie_hash = match selfie_hash_from(&body) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let c = db::conn();
+    // Pendaftaran wajah juga mengikat perangkat bila belum terikat;
+    // dari perangkat asing ditolak agar wajah orang lain tidak didaftarkan.
+    if let Some(device) = device_id_from(&body) {
+        if let Err(r) = check_device(&c, user_id, &body) {
+            return r;
+        }
+        bind_or_flag_device(&c, user_id, Some(&device));
+    }
+    let mode = face::mode_of(&template);
+    let template_json = serde_json::to_string(&template).unwrap_or_default();
+    let template_hash = authsvc::sha256_hex(&template_json);
+    let version = body["detail"]["template_version"].as_i64()
+        .or_else(|| body["template_version"].as_i64())
+        .unwrap_or(1);
+    let existed: bool = c.query_row(
+        "SELECT COUNT(*) FROM face_templates WHERE user_id=?1", params![user_id],
+        |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(false);
+    let result = c.execute(
+        "INSERT INTO face_templates(user_id,template,template_hash,selfie_hash,dimension,mode,template_version,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,datetime('now'),datetime('now'))
+         ON CONFLICT(user_id) DO UPDATE SET
+           template=excluded.template, template_hash=excluded.template_hash,
+           selfie_hash=excluded.selfie_hash, dimension=excluded.dimension,
+           mode=excluded.mode, template_version=excluded.template_version,
+           updated_at=datetime('now')",
+        params![user_id, template_json, template_hash, selfie_hash,
+                template.len() as i64, mode, version],
+    );
+    match result {
+        Ok(_) => {
+            db::notify(&c, user_id, "Wajah terdaftar",
+                "Wajah kamu sudah terdaftar dan akan diverifikasi saat absensi.", "face");
+            resp(if existed { 200 } else { 201 }, json!({
+                "message": if existed { "Template wajah diperbarui." } else { "Wajah berhasil didaftarkan." },
+                "enrolled": true, "dimension": template.len(), "mode": mode,
+                "template_version": version, "threshold": face::threshold_for(mode)
+            }))
+        }
+        Err(_) => resp(500, json!({"message":"Pendaftaran wajah gagal disimpan."})),
+    }
+}
+
+/// Selfie wajib untuk absensi masuk/pulang (bukti kehadiran orangnya,
+/// bukan hanya perangkatnya).
+fn require_selfie(body: &Value, user_id: i64, date: &str, kind: &str)
+    -> Result<(String, String), Response>
+{
+    match save_selfie(body, user_id, date, kind)? {
+        Some(v) => Ok(v),
+        None => Err(err_code(422, "selfie_required",
+            "Selfie wajib untuk absensi. Ambil foto wajah lalu coba lagi.")),
+    }
+}
+
+/// Gerbang wajah absensi. Belum terdaftar -> face_not_enrolled;
+/// template absen hilang -> face_template_required; skor di bawah
+/// ambang -> face_mismatch. Mengembalikan skor kemiripan.
+fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value) -> Result<f64, Response> {
+    if !face::face_required() {
+        return Ok(1.0);
+    }
+    let enrolled = c.query_row(
+        "SELECT template,mode FROM face_templates WHERE user_id=?1",
+        params![user_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    );
+    let Ok((template_json, mode)) = enrolled else {
+        return Err(err_code(422, "face_not_enrolled",
+            "Wajah belum terdaftar. Daftarkan wajah dulu sebelum absensi."));
+    };
+    let Some(candidate) = face::template_from_body(body) else {
+        return Err(err_code(422, "face_template_required",
+            "Verifikasi wajah wajib: template wajah tidak terkirim."));
+    };
+    if let Err(message) = face::validate(&candidate) {
+        return Err(err_code(422, "face_template_invalid", message));
+    }
+    let enrolled_template: Vec<f64> = serde_json::from_str(&template_json).unwrap_or_default();
+    let threshold = face::threshold_for(&mode);
+    match face::similarity(&enrolled_template, &candidate, &mode) {
+        Some(score) if score >= threshold => Ok(score),
+        Some(score) => Err(resp(422, json!({
+            "message": "Wajah tidak cocok dengan wajah terdaftar. Absensi ditolak.",
+            "code": "face_mismatch", "reason": "face_mismatch",
+            "score": (score * 10000.0).round() / 10000.0, "threshold": threshold
+        }))),
+        None => Err(err_code(422, "face_mismatch",
+            "Template wajah tidak dapat dibandingkan dengan pendaftaran. Daftarkan ulang wajah.")),
+    }
+}
+
 pub async fn check_in(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
@@ -566,10 +850,21 @@ pub async fn check_in(request: Request) -> Response {
     if let Some((_, Some(_))) = existing {
         return resp(409, json!({"message":"Kamu sudah absen masuk hari ini."}));
     }
-    let selfie = match save_selfie(&body, user_id, &today, "in") {
+    // Anti titip absen berlapis: perangkat terikat + wajah cocok + selfie.
+    // Urutan: perangkat -> wajah terdaftar/cocok -> selfie wajib.
+    let device = match check_device(&c, user_id, &body) {
         Ok(v) => v,
         Err(r) => return r,
     };
+    let face_score = match verify_face(&c, user_id, &body) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let selfie = match require_selfie(&body, user_id, &today, "in") {
+        Ok(v) => Some(v),
+        Err(r) => return r,
+    };
+    bind_or_flag_device(&c, user_id, Some(&device));
     // Telat dihitung dari jam mulai shift + toleransi (WIB).
     let shift_id = user["shift_id"].as_i64();
     let (mut status, mut late_minutes) = ("hadir".to_string(), 0i64);
@@ -598,11 +893,11 @@ pub async fn check_in(request: Request) -> Response {
     let result = c.execute(
         "INSERT INTO attendances(user_id,office_id,shift_id,date,check_in_at,
            check_in_lat,check_in_lng,check_in_distance_m,status,late_minutes,
-           selfie_in_path,selfie_in_hash,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,datetime('now'),datetime('now'))",
+           selfie_in_path,selfie_in_hash,device_id,face_score,face_verified,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,1,datetime('now'),datetime('now'))",
         params![user_id, loc.office_id, shift_id, today, check_in_at,
                 loc.lat, loc.lng, loc.distance_m, status, late_minutes,
-                selfie_path, selfie_hash],
+                selfie_path, selfie_hash, device, face_score],
     );
     match result {
         Ok(_) => {
@@ -625,23 +920,34 @@ pub async fn check_out(request: Request) -> Response {
     let body = body_json(&request);
     let c = db::conn();
     let (today, _, now_hms) = clock::now_wib();
-    let existing: Option<(i64, Option<String>, Option<String>)> = c.query_row(
-        "SELECT id,check_in_at,check_out_at FROM attendances WHERE user_id=?1 AND date=?2",
+    let existing: Option<(i64, Option<String>, Option<String>, Option<String>, Option<String>, i64)> = c.query_row(
+        "SELECT id,check_in_at,check_out_at,break_start_at,break_end_at,break_minutes
+         FROM attendances WHERE user_id=?1 AND date=?2",
         params![user_id, today],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
     ).ok();
-    let Some((att_id, Some(check_in_at), check_out_at)) = existing else {
+    let Some((att_id, Some(check_in_at), check_out_at, break_start_at, break_end_at, break_minutes)) = existing else {
         return resp(409, json!({"message":"Kamu belum absen masuk hari ini."}));
     };
     if check_out_at.is_some() {
         return resp(409, json!({"message":"Kamu sudah absen pulang hari ini."}));
     }
+    if break_start_at.is_some() && break_end_at.is_none() {
+        return err_code(409, "still_on_break",
+            "Kamu masih istirahat. Akhiri istirahat dulu sebelum absen pulang.");
+    }
     let loc = match validate_location(&c, &user, &body) {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let selfie = match save_selfie(&body, user_id, &today, "out") {
-        Ok(v) => v,
+    if let Err(r) = check_device(&c, user_id, &body) {
+        return r;
+    }
+    if let Err(r) = verify_face(&c, user_id, &body) {
+        return r;
+    }
+    let selfie = match require_selfie(&body, user_id, &today, "out") {
+        Ok(v) => Some(v),
         Err(r) => return r,
     };
     let in_minutes = check_in_at.get(11..16).and_then(clock::parse_hhmm).unwrap_or(0);
@@ -650,6 +956,8 @@ pub async fn check_out(request: Request) -> Response {
     if work < 0 {
         work += 24 * 60; // shift malam melewati tengah malam
     }
+    // Jam kerja bersih = total di kantor dikurangi istirahat.
+    work = (work - break_minutes).max(0);
     let (selfie_path, selfie_hash) = match &selfie {
         Some((p, h)) => (Some(p.clone()), Some(h.clone())),
         None => (None, None),
@@ -664,6 +972,97 @@ pub async fn check_out(request: Request) -> Response {
     db::notify(&c, user_id, "Absen pulang berhasil",
         &format!("Absen pulang tercatat pukul {now_hms} WIB. Total kerja {work} menit."), "attendance");
     resp(200, json!({"message":"Absen pulang berhasil.","attendance":attendance_json(&c, att_id)}))
+}
+
+// ---------- Jam istirahat ----------
+
+fn today_attendance(c: &rusqlite::Connection, user_id: i64, today: &str)
+    -> Option<(i64, Option<String>, Option<String>, Option<String>, Option<String>)>
+{
+    c.query_row(
+        "SELECT id,check_in_at,check_out_at,break_start_at,break_end_at
+         FROM attendances WHERE user_id=?1 AND date=?2",
+        params![user_id, today],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).ok()
+}
+
+pub async fn break_start(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let body = body_json(&request);
+    let c = db::conn();
+    if let Err(r) = check_device(&c, user_id, &body) {
+        return r;
+    }
+    let (today, _, now_hms) = clock::now_wib();
+    let Some((att_id, check_in_at, check_out_at, break_start_at, break_end_at)) =
+        today_attendance(&c, user_id, &today) else {
+        return err_code(409, "not_checked_in",
+            "Kamu belum absen masuk hari ini. Istirahat hanya setelah absen masuk.");
+    };
+    if check_in_at.is_none() {
+        return err_code(409, "not_checked_in",
+            "Kamu belum absen masuk hari ini. Istirahat hanya setelah absen masuk.");
+    }
+    if check_out_at.is_some() {
+        return err_code(409, "already_checked_out",
+            "Kamu sudah absen pulang hari ini, tidak bisa mulai istirahat.");
+    }
+    if break_start_at.is_some() && break_end_at.is_none() {
+        return err_code(409, "already_on_break", "Kamu sedang istirahat.");
+    }
+    if break_end_at.is_some() {
+        return err_code(409, "break_already_taken",
+            "Istirahat hari ini sudah selesai. Satu kali istirahat per hari.");
+    }
+    let _ = c.execute(
+        "UPDATE attendances SET break_start_at=?1,updated_at=datetime('now') WHERE id=?2",
+        params![format!("{today} {now_hms}"), att_id]);
+    db::notify(&c, user_id, "Istirahat dimulai",
+        &format!("Istirahat dimulai pukul {now_hms} WIB."), "attendance");
+    resp(200, json!({"message":"Istirahat dimulai.","attendance":attendance_json(&c, att_id)}))
+}
+
+pub async fn break_end(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let body = body_json(&request);
+    let c = db::conn();
+    if let Err(r) = check_device(&c, user_id, &body) {
+        return r;
+    }
+    let (today, now_minutes, now_hms) = clock::now_wib();
+    let Some((att_id, check_in_at, check_out_at, break_start_at, break_end_at)) =
+        today_attendance(&c, user_id, &today) else {
+        return err_code(409, "not_checked_in",
+            "Kamu belum absen masuk hari ini.");
+    };
+    if check_in_at.is_none() || break_start_at.is_none() {
+        return err_code(409, "not_on_break",
+            "Kamu belum mulai istirahat, tidak bisa mengakhiri istirahat.");
+    }
+    if break_end_at.is_some() {
+        return err_code(409, "break_already_taken", "Istirahat hari ini sudah selesai.");
+    }
+    if check_out_at.is_some() {
+        return err_code(409, "already_checked_out",
+            "Kamu sudah absen pulang hari ini.");
+    }
+    let start_minutes = break_start_at.as_deref()
+        .and_then(|v| v.get(11..16)).and_then(clock::parse_hhmm)
+        .unwrap_or(now_minutes);
+    let mut break_minutes = now_minutes - start_minutes;
+    if break_minutes < 0 {
+        break_minutes += 24 * 60;
+    }
+    let _ = c.execute(
+        "UPDATE attendances SET break_end_at=?1,break_minutes=?2,updated_at=datetime('now') WHERE id=?3",
+        params![format!("{today} {now_hms}"), break_minutes, att_id]);
+    db::notify(&c, user_id, "Istirahat selesai",
+        &format!("Istirahat selesai pukul {now_hms} WIB. Durasi {break_minutes} menit."), "attendance");
+    resp(200, json!({"message":"Istirahat selesai.","break_minutes":break_minutes,
+        "attendance":attendance_json(&c, att_id)}))
 }
 
 pub async fn attendance_history(request: Request) -> Response {
@@ -682,15 +1081,19 @@ pub async fn attendance_history(request: Request) -> Response {
 
 // ---------- Izin / cuti ----------
 
-fn leave_json(c: &rusqlite::Connection, id: i64) -> Value {
+pub(crate) fn leave_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
-        "SELECT id,type,start_date,end_date,reason,status,created_at FROM leave_requests WHERE id=?1",
+        "SELECT id,type,start_date,end_date,reason,status,created_at,reviewed_by,reviewed_at,review_note,user_id FROM leave_requests WHERE id=?1",
         params![id],
         |r| Ok(json!({
             "id":r.get::<_,i64>(0)?,"type":r.get::<_,String>(1)?,
             "start_date":r.get::<_,String>(2)?,"end_date":r.get::<_,String>(3)?,
             "reason":r.get::<_,String>(4)?,"status":r.get::<_,String>(5)?,
-            "created_at":r.get::<_,Option<String>>(6)?
+            "created_at":r.get::<_,Option<String>>(6)?,
+            "reviewed_by":r.get::<_,Option<i64>>(7)?,
+            "reviewed_at":r.get::<_,Option<String>>(8)?,
+            "review_note":r.get::<_,Option<String>>(9)?,
+            "user_id":r.get::<_,i64>(10)?
         })),
     ).unwrap_or_else(|_| json!(null))
 }
@@ -750,22 +1153,26 @@ pub async fn list_leave(request: Request) -> Response {
 
 // ---------- Lembur ----------
 
-fn overtime_json(c: &rusqlite::Connection, id: i64) -> Value {
+pub(crate) fn overtime_json(c: &rusqlite::Connection, id: i64) -> Value {
     c.query_row(
-        "SELECT id,date,start_time,end_time,hours,reason,status,amount,created_at FROM overtimes WHERE id=?1",
+        "SELECT id,date,start_time,end_time,hours,reason,status,amount,created_at,reviewed_by,reviewed_at,review_note,user_id FROM overtimes WHERE id=?1",
         params![id],
         |r| Ok(json!({
             "id":r.get::<_,i64>(0)?,"date":r.get::<_,String>(1)?,
             "start_time":r.get::<_,String>(2)?,"end_time":r.get::<_,String>(3)?,
             "hours":r.get::<_,f64>(4)?,"reason":r.get::<_,String>(5)?,
             "status":r.get::<_,String>(6)?,"amount":r.get::<_,i64>(7)?,
-            "created_at":r.get::<_,Option<String>>(8)?
+            "created_at":r.get::<_,Option<String>>(8)?,
+            "reviewed_by":r.get::<_,Option<i64>>(9)?,
+            "reviewed_at":r.get::<_,Option<String>>(10)?,
+            "review_note":r.get::<_,Option<String>>(11)?,
+            "user_id":r.get::<_,i64>(12)?
         })),
     ).unwrap_or_else(|_| json!(null))
 }
 
 /// Upah lembur per jam = gaji pokok / 173 x 1,5 (rumus umum PP 35/2021).
-fn overtime_amount(base_salary: i64, hours: f64) -> i64 {
+pub(crate) fn overtime_amount(base_salary: i64, hours: f64) -> i64 {
     ((base_salary as f64 / 173.0) * 1.5 * hours).round() as i64
 }
 
@@ -827,19 +1234,21 @@ pub async fn list_overtime(request: Request) -> Response {
 
 // ---------- Payroll & laporan ----------
 
-struct MonthStats {
-    present_days: i64,
-    late_days: i64,
-    late_minutes: i64,
-    work_minutes: i64,
-    leave_days: i64,
-    overtime_hours_approved: f64,
-    overtime_amount_approved: i64,
-    overtime_hours_pending: f64,
-    overtime_amount_pending: i64,
+pub(crate) struct MonthStats {
+    pub(crate) present_days: i64,
+    pub(crate) late_days: i64,
+    pub(crate) late_minutes: i64,
+    pub(crate) work_minutes: i64,
+    pub(crate) leave_days: i64,
+    pub(crate) overtime_hours_approved: f64,
+    pub(crate) overtime_amount_approved: i64,
+    pub(crate) overtime_hours_pending: f64,
+    pub(crate) overtime_amount_pending: i64,
+    pub(crate) break_minutes: i64,
+    pub(crate) break_days: i64,
 }
 
-fn month_stats(c: &rusqlite::Connection, user_id: i64, month: &str) -> MonthStats {
+pub(crate) fn month_stats(c: &rusqlite::Connection, user_id: i64, month: &str) -> MonthStats {
     let one = |sql: &str| -> i64 {
         c.query_row(sql, params![user_id, month], |r| r.get(0)).unwrap_or(0)
     };
@@ -856,6 +1265,8 @@ fn month_stats(c: &rusqlite::Connection, user_id: i64, month: &str) -> MonthStat
         overtime_amount_approved: one("SELECT COALESCE(SUM(amount),0) FROM overtimes WHERE user_id=?1 AND substr(date,1,7)=?2 AND status='disetujui'"),
         overtime_hours_pending: one_f("SELECT COALESCE(SUM(hours),0) FROM overtimes WHERE user_id=?1 AND substr(date,1,7)=?2 AND status='pending'"),
         overtime_amount_pending: one("SELECT COALESCE(SUM(amount),0) FROM overtimes WHERE user_id=?1 AND substr(date,1,7)=?2 AND status='pending'"),
+        break_minutes: one("SELECT COALESCE(SUM(break_minutes),0) FROM attendances WHERE user_id=?1 AND substr(date,1,7)=?2"),
+        break_days: one("SELECT COUNT(*) FROM attendances WHERE user_id=?1 AND substr(date,1,7)=?2 AND break_end_at IS NOT NULL"),
     }
 }
 
@@ -916,6 +1327,11 @@ pub async fn monthly_report(request: Request) -> Response {
         "leave": leave_count,
         "overtime_hours": s.overtime_hours_approved + s.overtime_hours_pending,
         "total_work_hours": (s.work_minutes as f64 / 60.0 * 100.0).round() / 100.0,
+        "total_break_minutes": s.break_minutes,
+        "break_days": s.break_days,
+        "avg_break_minutes": if s.break_days > 0 {
+            (s.break_minutes as f64 / s.break_days as f64 * 10.0).round() / 10.0
+        } else { 0.0 },
         "summary": {
             "month": month,
             "present_days": s.present_days, "present": s.present_days,
@@ -928,7 +1344,12 @@ pub async fn monthly_report(request: Request) -> Response {
             "leave_requests": leave_count,
             "leave_approved": s.leave_days,
             "overtime_hours_approved": s.overtime_hours_approved,
-            "overtime_hours_pending": s.overtime_hours_pending
+            "overtime_hours_pending": s.overtime_hours_pending,
+            "total_break_minutes": s.break_minutes,
+            "break_days": s.break_days,
+            "avg_break_minutes": if s.break_days > 0 {
+                (s.break_minutes as f64 / s.break_days as f64 * 10.0).round() / 10.0
+            } else { 0.0 }
         },
         "days": days
     }))

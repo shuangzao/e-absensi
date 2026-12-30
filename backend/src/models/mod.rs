@@ -1,4 +1,5 @@
 mod attendance;
+mod face_template;
 mod leave_request;
 mod notification;
 mod office;
@@ -7,6 +8,7 @@ mod shift;
 mod token;
 mod user;
 pub use attendance::Attendance;
+pub use face_template::FaceTemplate;
 pub use leave_request::LeaveRequest;
 pub use notification::Notification;
 pub use office::Office;

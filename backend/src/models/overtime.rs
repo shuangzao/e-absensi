@@ -16,6 +16,9 @@ pub struct Overtime {
     pub status: String,
     #[default]
     pub amount: i64,
+    pub reviewed_by: Option<i64>,
+    pub reviewed_at: Option<Timestamp>,
+    pub review_note: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

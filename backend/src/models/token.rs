@@ -6,6 +6,7 @@ pub struct Token {
     #[key]
     pub token_hash: String,
     pub user_id: i64,
+    pub device_id: Option<String>,
     pub expires_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
