@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -191,6 +192,7 @@ import kotlinx.coroutines.launch
     }
 
     /** Deteksi real-time tiap frame analisis (ML Kit on-device). */
+    @OptIn(ExperimentalGetImage::class)
     private fun analyze(proxy: ImageProxy) {
         val media = proxy.image
         if (media == null) { proxy.close(); return }
