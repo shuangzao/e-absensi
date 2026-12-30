@@ -39,7 +39,7 @@ object Format {
     /** "2026-12-30 07:58:11" / ISO -> "07:58"; nilai jam polos diteruskan. */
     fun timeOf(value: String?): String {
         if (value.isNullOrBlank()) return "––:––"
-        val m = Regex("(\d{2}):(\d{2})").find(value) ?: return value
+        val m = Regex("(\\d{2}):(\\d{2})").find(value) ?: return value
         return m.value
     }
     fun parseDate(value: String?): Calendar? {
