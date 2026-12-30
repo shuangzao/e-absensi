@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
                         is UiState.Error -> {
                             binding.skeleton.root.isVisible = false
                             binding.rows.isVisible = false
-                            showEmpty("Gagal memuat kalender libur", ui.message)
+                            showEmpty(true, "Gagal memuat kalender libur", ui.message)
                         }
                         is UiState.Success -> {
                             binding.skeleton.root.isVisible = false
