@@ -9,7 +9,9 @@ import app.nezha.absensi.mobile.data.model.AppNotification
 import app.nezha.absensi.mobile.databinding.ItemNotificationBinding
 import app.nezha.absensi.mobile.ui.common.NotificationIcons
 
-class NotificationAdapter : RecyclerView.Adapter<NotificationAdapter.Holder>() {
+class NotificationAdapter(
+    private val onClick: (AppNotification) -> Unit = {}
+) : RecyclerView.Adapter<NotificationAdapter.Holder>() {
     private var items: List<AppNotification> = emptyList()
     fun submit(list: List<AppNotification>) { items = list; notifyDataSetChanged() }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(
@@ -26,6 +28,7 @@ class NotificationAdapter : RecyclerView.Adapter<NotificationAdapter.Holder>() {
             listOf(Format.dateShort(item.createdAt), Format.timeOf(item.createdAt))
                 .filter { it != "–" && it != "––:––" }.joinToString(" · ")
         holder.binding.unreadDot.isVisible = !item.read
+        holder.binding.root.setOnClickListener { Anim.press(it); onClick(item) }
         Anim.enter(holder.binding.root, (position.coerceAtMost(8) * 40).toLong())
     }
     class Holder(val binding: ItemNotificationBinding) :

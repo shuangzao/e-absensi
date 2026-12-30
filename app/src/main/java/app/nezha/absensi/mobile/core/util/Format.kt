@@ -176,6 +176,8 @@ object Format {
         "absent", "alpha", "tidak_hadir" -> "Alpha"
         "leave", "izin", "cuti", "sick", "sakit" -> "Izin"
         "approved", "disetujui", "approve" -> "Disetujui"
+        "pending_target" -> "Menunggu rekan"
+        "pending_approval" -> "Menunggu atasan/admin"
         "pending", "menunggu", "waiting" -> "Menunggu"
         "rejected", "ditolak", "reject" -> "Ditolak"
         "checked_in", "masuk" -> "Sudah masuk"

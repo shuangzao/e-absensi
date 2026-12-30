@@ -25,7 +25,14 @@ import kotlinx.coroutines.launch
     private var _binding: FragmentNotificationBinding? = null
     private val binding get() = _binding!!
     private val viewModel: NotificationViewModel by viewModels()
-    private val adapter = NotificationAdapter()
+    private val adapter = NotificationAdapter { item ->
+        // Klik notifikasi tukar shift -> halaman tukar shift (tombol
+        // Terima/Tolak rekan ada di daftar + detailnya).
+        if (item.type?.contains("swap") == true ||
+            item.title.contains("tukar shift", ignoreCase = true))
+            (activity as? app.nezha.absensi.mobile.ui.MainActivity)
+                ?.openShiftSwaps()
+    }
     private var shimmer: android.animation.ObjectAnimator? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _binding = FragmentNotificationBinding.inflate(inflater, container, false); return binding.root

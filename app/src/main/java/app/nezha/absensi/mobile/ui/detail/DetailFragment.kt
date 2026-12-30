@@ -80,7 +80,27 @@ class DetailFragment : Fragment() {
                 openExternal(actionUrl!!)
             }
         }
+        // Tukar shift masuk yang menunggu rekan: Terima/Tolak langsung
+        // di detail, hasil dikirim ke daftar untuk konfirmasi+loading.
+        val swapId = args.getLong(ARG_SWAP_RESPOND_ID)
+        binding.detailSwapActions.isVisible = swapId != 0L
+        if (swapId != 0L) {
+            binding.detailSwapAccept.setOnClickListener {
+                Anim.press(it); respondSwap(swapId, true)
+            }
+            binding.detailSwapReject.setOnClickListener {
+                Anim.press(it); respondSwap(swapId, false)
+            }
+        }
         Anim.enter(binding.detailIcon)
+    }
+
+    private fun respondSwap(id: Long, accept: Boolean) {
+        parentFragmentManager.setFragmentResult(RESULT_SWAP_RESPOND,
+            Bundle().apply {
+                putLong(KEY_SWAP_ID, id); putBoolean(KEY_SWAP_ACCEPT, accept)
+            })
+        parentFragmentManager.popBackStack()
     }
 
     /** Buka surat/berkas: unduhan/browser sistem, error jujur bila gagal. */
@@ -110,6 +130,10 @@ class DetailFragment : Fragment() {
         private const val ARG_ACTION_LABEL = "action_label"
         private const val ARG_ACTION_URL = "action_url"
         private const val ARG_ACTION_SUB = "action_sub"
+        private const val ARG_SWAP_RESPOND_ID = "swap_respond_id"
+        const val RESULT_SWAP_RESPOND = "swap_respond"
+        const val KEY_SWAP_ID = "swap_id"
+        const val KEY_SWAP_ACCEPT = "swap_accept"
 
         fun newInstance(
             transitionName: String, kind: String, icon: Int,
@@ -117,7 +141,7 @@ class DetailFragment : Fragment() {
             badge: String? = null, explain: String? = null,
             rows: List<Pair<String, String?>> = emptyList(),
             actionLabel: String? = null, actionUrl: String? = null,
-            actionSub: String? = null
+            actionSub: String? = null, swapRespondId: Long = 0L
         ): DetailFragment = DetailFragment().apply {
             arguments = Bundle().apply {
                 putString(ARG_TRANSITION, transitionName)
@@ -134,6 +158,7 @@ class DetailFragment : Fragment() {
                 putString(ARG_ACTION_LABEL, actionLabel)
                 putString(ARG_ACTION_URL, actionUrl)
                 putString(ARG_ACTION_SUB, actionSub)
+                putLong(ARG_SWAP_RESPOND_ID, swapRespondId)
             }
         }
     }

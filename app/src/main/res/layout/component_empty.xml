@@ -10,6 +10,6 @@
         android:gravity="center" android:textColor="@color/muted" android:textSize="14sp"/>
     <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/emptyRetry"
         android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="16dp"
-        android:paddingStart="28dp" android:paddingEnd="28dp" android:text="Coba Lagi"
+        android:paddingStart="16dp" android:paddingEnd="16dp" android:text="Coba Lagi"
         android:textStyle="bold" android:textAllCaps="false" android:visibility="gone"/>
 </LinearLayout>

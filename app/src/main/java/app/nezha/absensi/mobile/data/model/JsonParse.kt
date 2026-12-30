@@ -293,7 +293,7 @@ object JsonParse {
     )
     fun shiftSwap(o: JsonObject, myId: Long): ShiftSwap {
         val requesterId = o.long("requester_id", "employee_id", "user_id", "from_id")
-        val targetId = o.long("target_id", "colleague_id", "to_id", "swap_with_id")
+        val targetId = o.long("target_user_id", "target_id", "colleague_id", "to_id", "swap_with_id")
         return ShiftSwap(
             id = o.long("id") ?: 0,
             requesterId = requesterId,

@@ -43,6 +43,16 @@ import kotlinx.coroutines.launch
     override fun onViewCreated(view: View, state: Bundle?) {
         Anim.enter(binding.root)
         shimmer = Anim.shimmer(binding.skeleton.root)
+        parentFragmentManager.setFragmentResultListener(
+            DetailFragment.RESULT_SWAP_RESPOND, viewLifecycleOwner) { _, bundle ->
+            val id = bundle.getLong(DetailFragment.KEY_SWAP_ID)
+            val accept = bundle.getBoolean(DetailFragment.KEY_SWAP_ACCEPT)
+            viewModel.state.value.let { ui ->
+                if (ui is UiState.Success)
+                    ui.data.firstOrNull { it.id == id && it.incoming }
+                        ?.let { confirmRespond(it, accept) }
+            }
+        }
         binding.back.setOnClickListener {
             Anim.press(it); parentFragmentManager.popBackStack()
         }
@@ -117,7 +127,7 @@ import kotlinx.coroutines.launch
             ActionRows.sectionTitle(binding.rows, "Permintaan Masuk (${incoming.size})")
             incoming.forEach { swap ->
                 val pending = swap.status.isNullOrBlank() ||
-                    swap.status.lowercase() in setOf("pending", "menunggu", "waiting")
+                    swap.status.lowercase() in setOf("pending_target", "pending", "menunggu", "waiting")
                 ActionRows.add(
                     binding.rows, R.drawable.ic3d_swap,
                     swap.requesterName?.let { "$it minta tukar shift" }
@@ -163,9 +173,9 @@ import kotlinx.coroutines.launch
             subtitle = subtitle(swap),
             badge = Format.statusLabel(swap.status),
             explain = when (swap.status?.lowercase()) {
-                "pending", "menunggu", "waiting", null, "" ->
+                "pending_target", "pending", "menunggu", "waiting", null, "" ->
                     if (swap.incoming)
-                        "Permintaan ini menunggu keputusanmu. Ketuk Terima/Tolak pada daftar untuk merespons."
+                        "Permintaan ini menunggu keputusanmu. Ketuk Terima atau Tolak di bawah ini."
                     else "Pengajuanmu menunggu respons rekan/atasan dan belum final."
                 "approved", "accepted", "disetujui" ->
                     "Tukar shift sudah disetujui dan tercatat."
@@ -181,7 +191,11 @@ import kotlinx.coroutines.launch
                 "Status" to Format.statusLabel(swap.status),
                 "Diajukan" to swap.createdAt?.let {
                     "${Format.dateShort(it)} · ${Format.timeOf(it)}" }
-            )
+            ),
+            swapRespondId = if (swap.incoming &&
+                swap.status?.lowercase() in setOf(
+                    "pending_target", "pending", "menunggu", "waiting"))
+                swap.id else 0L
         )
         (activity as? MainActivity)?.openDetail(detail, source, transition)
     }
