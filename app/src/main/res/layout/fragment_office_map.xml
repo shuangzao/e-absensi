@@ -20,7 +20,6 @@
                 android:textStyle="bold"/>
             <TextView android:id="@+id/mapSubtitle" android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Semua titik kantor dan radius absennya"
                 android:textColor="@color/muted" android:textSize="13sp"/>
         </LinearLayout>
         <ImageView android:id="@+id/recenter" android:layout_width="42dp"

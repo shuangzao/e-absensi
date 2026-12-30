@@ -15,8 +15,9 @@ import retrofit2.converter.gson.GsonConverterFactory
 object NetworkModule {
     @Provides @Singleton fun okHttp(session: SessionStore): OkHttpClient =
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 val builder = chain.request().newBuilder()
                     .header("Accept", "application/json")

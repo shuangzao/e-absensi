@@ -111,8 +111,7 @@ import kotlinx.coroutines.launch
         viewModel.moveMonth(delta)
         renderMonth()
         renderGrid()
-        binding.selectedInfo.text =
-            "Ketuk tanggal untuk melihat detail. Geser kiri/kanan untuk ganti bulan."
+        binding.selectedInfo.text = ""
     }
 
     private fun setupSwipe() {

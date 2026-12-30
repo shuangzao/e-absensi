@@ -8,9 +8,9 @@
         app:scaleType="fillCenter"/>
     <!-- Gelap di tepi supaya wajah di tengah jadi fokus -->
     <View android:layout_width="match_parent" android:layout_height="150dp"
-        android:layout_gravity="top" android:background="#66000000"/>
+        android:layout_gravity="top" android:background="#33000000"/>
     <View android:layout_width="match_parent" android:layout_height="260dp"
-        android:layout_gravity="bottom" android:background="#99000000"/>
+        android:layout_gravity="bottom" android:background="#66000000"/>
 
     <LinearLayout android:layout_width="match_parent"
         android:layout_height="match_parent" android:orientation="vertical"
@@ -30,17 +30,14 @@
                     android:layout_height="wrap_content" android:text="Daftar Wajah"
                     android:textColor="#FFFFFF" android:textSize="20sp"
                     android:textStyle="bold"/>
-                <TextView android:id="@+id/subtitle" android:layout_width="match_parent"
+                <TextView android:id="@+id/subtitle" android:visibility="gone" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:textColor="#CCCCCC"
                     android:textSize="13sp"/>
             </LinearLayout>
-            <ImageView android:layout_width="42dp" android:layout_height="42dp"
-                android:background="@drawable/bg_circle" android:padding="10dp"
-                android:src="@drawable/ic_scan_face" android:contentDescription="@null"/>
         </LinearLayout>
 
-        <FrameLayout android:id="@+id/guideBox" android:layout_width="240dp"
-            android:layout_height="300dp" android:layout_gravity="center_horizontal"
+        <FrameLayout android:id="@+id/guideBox" android:layout_width="230dp"
+            android:layout_height="290dp" android:layout_gravity="center_horizontal"
             android:layout_marginTop="28dp">
             <View android:id="@+id/guide" android:layout_width="match_parent"
                 android:layout_height="match_parent"
@@ -68,7 +65,7 @@
         <View android:layout_width="match_parent" android:layout_height="0dp"
             android:layout_weight="1"/>
 
-        <TextView android:id="@+id/hint" android:layout_width="match_parent"
+        <TextView android:id="@+id/hint" android:visibility="gone" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:gravity="center"
             android:textColor="#DDDDDD" android:textSize="13sp"
             android:lineSpacingMultiplier="1.3"/>
@@ -76,11 +73,11 @@
         <LinearLayout android:id="@+id/pinBox" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="14dp"
             android:orientation="vertical" android:background="@drawable/bg_card"
-            android:padding="16dp" android:visibility="gone">
+            android:padding="14dp" android:visibility="gone">
             <TextView android:id="@+id/pinLabel" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:textColor="@color/text"
                 android:textSize="14sp" android:textStyle="bold"/>
-            <TextView android:id="@+id/pinHint" android:layout_width="match_parent"
+            <TextView android:id="@+id/pinHint" android:visibility="gone" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:layout_marginTop="2dp"
                 android:textColor="@color/muted" android:textSize="12sp"/>
             <TextView android:id="@+id/pinAction" android:layout_width="match_parent"

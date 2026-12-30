@@ -118,8 +118,22 @@ pub async fn google_login(request: Request) -> Response {
     if id_token.is_empty() {
         return resp(422, json!({"message":"Token Google kosong."}));
     }
-    let verified = reqwest::Client::new()
-        .get(format!("https://oauth2.googleapis.com/tokeninfo?id_token={id_token}"))
+    // Klien bersama + timeout keras: tanpa ini satu request Google
+    // yang menggantung (DNS/IPv6 VPS) membekukan seluruh backend.
+    // Host www.googleapis.com: oauth2.googleapis.com di VPS menjawab
+    // IPv6 yang tidak terhubung dan membuat reqwest menunggu lama.
+    static GOOGLE_CLIENT: std::sync::OnceLock<reqwest::Client> =
+        std::sync::OnceLock::new();
+    let client = GOOGLE_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(4))
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .unwrap_or_default()
+    });
+    let verified = client
+        .get(format!(
+            "https://www.googleapis.com/oauth2/v3/tokeninfo?id_token={id_token}"))
         .send()
         .await
         .ok()

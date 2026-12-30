@@ -83,8 +83,7 @@ import kotlinx.coroutines.launch
         if (granted) startCamera()
         else {
             binding.status.text = "Izin kamera ditolak"
-            binding.hint.text =
-                "Aktifkan izin kamera untuk E-ABSENSI di Pengaturan HP, lalu kembali ke layar ini."
+            binding.hint.isVisible = false
             AppToast.show(binding.root,
                 "Izin kamera diperlukan untuk verifikasi wajah", success = false)
         }
@@ -103,10 +102,8 @@ import kotlinx.coroutines.launch
         when (mode) {
             Mode.ENROLL -> {
                 binding.title.text = "Daftar Wajah"
-                binding.subtitle.text = "Sekali saja, untuk verifikasi absenmu"
-                binding.hint.text =
-                    "Wajahmu dipindai di HP ini (ML Kit). Yang dikirim ke server " +
-                    "hanya template titik wajah, supaya absen tidak bisa dititipkan."
+                binding.subtitle.isVisible = false
+                binding.hint.isVisible = false
                 binding.capture.text = "Daftarkan Wajah Saya"
                 binding.pinBox.isVisible = true
                 renderPinUi()
@@ -115,10 +112,8 @@ import kotlinx.coroutines.launch
             }
             Mode.CAPTURE -> {
                 binding.title.text = captureTitle
-                binding.subtitle.text = "Selfie + verifikasi wajah"
-                binding.hint.text =
-                    "Posisikan wajah di dalam bingkai. Absen hanya terkirim " +
-                    "bila wajah terdeteksi dan cocok dengan wajah terdaftar."
+                binding.subtitle.isVisible = false
+                binding.hint.isVisible = false
                 binding.capture.text = "Ambil Selfie"
             }
         }
@@ -145,21 +140,17 @@ import kotlinx.coroutines.launch
         when {
             pendingChange -> {
                 binding.title.text = "Ganti Wajah"
-                binding.subtitle.text = "Menunggu persetujuan admin"
+                binding.subtitle.isVisible = false
                 binding.pinLabel.text = "Permintaan ganti wajah sedang ditinjau"
-                binding.pinHint.text =
-                    "Wajah lama tetap aktif sampai admin menyetujui. " +
-                    "Kamu tidak perlu mengirim ulang."
+                binding.pinHint.isVisible = false
                 binding.pinAction.isVisible = false
                 binding.capture.text = "Menunggu Persetujuan Admin"
             }
             isChange -> {
                 binding.title.text = "Ganti Wajah"
-                binding.subtitle.text = "Wajib PIN + persetujuan admin"
+                binding.subtitle.isVisible = false
                 binding.pinLabel.text = "Masukkan PIN wajahmu"
-                binding.pinHint.text =
-                    "Ganti wajah wajib PIN 6 digit dan menunggu persetujuan " +
-                    "admin. Wajah lama tetap aktif sampai disetujui."
+                binding.pinHint.isVisible = false
                 binding.pinAction.isVisible = true
                 binding.pinAction.text = if (pin == null)
                     "Masukkan PIN 6 digit ›" else "PIN terisi · ketuk untuk ubah ›"
@@ -167,9 +158,7 @@ import kotlinx.coroutines.launch
             }
             else -> {
                 binding.pinLabel.text = "Buat PIN wajah 6 digit"
-                binding.pinHint.text =
-                    "PIN ini wajib dipakai bila nanti kamu mengganti wajah. " +
-                    "Simpan baik-baik, jangan dibagikan."
+                binding.pinHint.isVisible = false
                 binding.pinAction.isVisible = true
                 binding.pinAction.text = if (pin == null)
                     "Buat PIN 6 digit ›" else "PIN terisi · ketuk untuk ubah ›"
@@ -200,9 +189,7 @@ import kotlinx.coroutines.launch
         PinSheet().apply {
             createMode = !isChange
             sheetTitle = if (isChange) "PIN Wajah" else "Buat PIN Wajah"
-            sheetSubtitle = if (isChange)
-                "Masukkan PIN 6 digit yang kamu buat saat daftar wajah."
-            else "PIN ini wajib dipakai bila nanti kamu mengganti wajah."
+            sheetSubtitle = ""
             this.initialError = initialError
             onPinConfirmed = { confirmed ->
                 pin = confirmed
@@ -290,8 +277,7 @@ import kotlinx.coroutines.launch
             }.onFailure {
                 if (_binding != null) {
                     binding.status.text = "Kamera tidak tersedia"
-                    binding.hint.text =
-                        "Kamera depan tidak bisa dibuka di perangkat ini."
+                    binding.hint.isVisible = false
                 }
             }
         }, ContextCompat.getMainExecutor(requireContext()))

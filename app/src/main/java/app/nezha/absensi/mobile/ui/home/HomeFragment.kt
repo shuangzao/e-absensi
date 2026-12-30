@@ -237,8 +237,7 @@ binding.breakSlide.setSlideLoading(false)
             else -> "Absen Masuk"
         }
         binding.attendanceButton.isEnabled = !checkedOut
-        binding.attendanceHint.text = if (checkedOut)
-            "Sampai jumpa besok" else "GPS + selfie kamera depan untuk verifikasi"
+        binding.attendanceHint.isVisible = false
         binding.holidayBanner.isVisible = dash.isHoliday
         if (dash.isHoliday) binding.holidayText.text =
             "Hari ini libur" + (dash.holidayName?.let { " · $it" } ?: "") +

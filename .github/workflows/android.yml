@@ -54,5 +54,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v0.1.6 >/dev/null 2>&1 || gh release create v0.1.6 --title "E-ABSENSI v0.1.6" --notes "E-ABSENSI v0.1.6: tombol Terima/Tolak tukar shift rekan tampil lagi (target_user_id + pending_target), tombol approve di detail tukar shift, klik notifikasi tukar shift membuka halaman tukar shift, padding wrapper full space kiri-kanan kecil 12dp, backend di belakang nginx keep-alive+gzip agar tidak lambat."
+          gh release view v0.1.6 >/dev/null 2>&1 || gh release create v0.1.6 --title "E-ABSENSI v0.1.6" --notes "E-ABSENSI v0.1.6: tombol Terima/Tolak tukar shift rekan tampil lagi (target_user_id + pending_target), tombol approve di detail tukar shift, klik notifikasi tukar shift membuka halaman tukar shift, padding wrapper full space kiri-kanan kecil 12dp, backend di belakang nginx keep-alive+gzip, login Google aktif, halaman selfie bersih PIN bulat, teks penjelasan tidak berguna dihapus."
           gh release upload v0.1.6 e-absensi-v0.1.6.apk --clobber

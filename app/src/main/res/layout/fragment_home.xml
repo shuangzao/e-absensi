@@ -149,7 +149,7 @@
                 <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/attendanceButton" android:layout_width="match_parent" android:layout_height="58dp" android:layout_marginTop="16dp" android:text="Absen Masuk"
                     android:textSize="17sp" android:textStyle="bold" android:textAllCaps="false"/>
                 <TextView android:id="@+id/attendanceHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                    android:gravity="center" android:text="GPS + selfie kamera depan untuk verifikasi" android:textColor="@color/faint" android:textSize="12sp"/>
+                    android:gravity="center" android:visibility="gone" android:textColor="@color/faint" android:textSize="12sp"/>
 
 
                 <!-- Validasi absen luar jam: badge + teks belum final -->

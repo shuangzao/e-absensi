@@ -91,6 +91,7 @@ class PinSheet : AppSheet() {
         keys.chunked(3).forEach { rowKeys ->
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
@@ -109,8 +110,9 @@ class PinSheet : AppSheet() {
                         contentDescription = if (key == "⌫") "Hapus digit" else "Angka $key"
                         setOnClickListener { onKey(it, key) }
                     }
-                    layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply {
-                        marginStart = dp(6); marginEnd = dp(6)
+                    // Lingkaran tetap, bukan oval lonjong mengikuti lebar sel.
+                    layoutParams = LinearLayout.LayoutParams(dp(72), dp(72)).apply {
+                        marginStart = dp(10); marginEnd = dp(10)
                     }
                 }
                 row.addView(cell)

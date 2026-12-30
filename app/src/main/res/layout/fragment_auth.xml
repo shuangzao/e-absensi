@@ -8,8 +8,6 @@
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
             android:gravity="center" android:text="E-ABSENSI" android:textColor="@color/text" android:textSize="28sp"
             android:textStyle="bold" android:letterSpacing="0.06"/>
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
-            android:gravity="center" android:text="Absen masuk dan pulang, cepat dan tercatat" android:textColor="@color/muted" android:textSize="15sp"/>
         <EditText android:id="@+id/nameInput" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="36dp"
             android:background="@drawable/bg_input" android:hint="Nama lengkap" android:textColor="@color/text" android:textColorHint="@color/faint"
             android:paddingStart="18dp" android:paddingEnd="18dp" android:inputType="textPersonName" android:visibility="gone"/>
