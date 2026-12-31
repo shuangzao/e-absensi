@@ -315,10 +315,9 @@ binding.breakSlide.setSlideLoading(true)
                         "${Format.timeOf(today.breakEnd)} · " +
                         Format.breakDurationText(breakMinutes,
                             today.breakStart, today.breakEnd),
-                "Kantor" to (today.officeName ?: dash.office?.name),
+                "Kantor" to (dash.office?.name ?: dash.user?.officeName),
                 "Validasi luar jam" to badge,
-                "Alasan luar jam" to today.outsideReason,
-                "Catatan" to today.note
+                "Alasan luar jam" to today.outsideReason
             )
         )
         (activity as? MainActivity)?.openDetail(detail, source, transition)
@@ -415,14 +414,14 @@ binding.breakSlide.setSlideLoading(true)
             val radius = office.radius ?: 100.0
             val inside = distance <= radius
             binding.geofenceLine.setTextIfChanged(if (inside)
-                "Di dalam area kantor · ${Format.distance(distance)} · akurasi ±${fix.accuracy.toInt()} m"
+                "Di dalam area · ${Format.distance(distance)} · ±${fix.accuracy.toInt()} m"
             else
-                "Di luar area kantor · ${Format.distance(distance)} (radius ${radius.toInt()} m)")
+                "Di luar area · ${Format.distance(distance)} (radius ${radius.toInt()} m)")
             binding.geofenceLine.setTextColor(ContextCompat.getColor(requireContext(),
                 if (inside) R.color.green else R.color.live))
         } else {
             binding.geofenceLine.setTextIfChanged(
-                "Lokasi didapat · akurasi ±${fix.accuracy.toInt()} m")
+                "Lokasi didapat · ±${fix.accuracy.toInt()} m")
             binding.geofenceLine.setTextColor(
                 ContextCompat.getColor(requireContext(), R.color.muted))
         }
