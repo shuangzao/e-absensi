@@ -198,41 +198,46 @@
                         android:src="@drawable/ic_chevron_right" android:contentDescription="@null"
                         app:tint="@color/faint"/>
                 </LinearLayout>
-                <!-- Menu cepat -->
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="horizontal">
-                    <LinearLayout android:id="@+id/quickLeave" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_leave" android:contentDescription="Izin / Cuti"/>
-                <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Izin / Cuti" android:textColor="@color/text"/>
-            </LinearLayout><LinearLayout android:id="@+id/quickOvertime" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_overtime" android:contentDescription="Lembur"/>
-                <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Lembur" android:textColor="@color/text"/>
-            </LinearLayout><LinearLayout android:id="@+id/quickPayroll" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_payroll" android:contentDescription="Payroll"/>
-                <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Payroll" android:textColor="@color/text"/>
-            </LinearLayout><LinearLayout android:id="@+id/quickReport" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_report" android:contentDescription="Laporan"/>
-                <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Laporan" android:textColor="@color/text"/>
-            </LinearLayout>
+                <!-- Menu cepat: grid 4 kolom seragam; baris 2 berisi 3 menu dipusatkan spacer 0,5+0,5 agar lebar kolom sama persis baris 1 -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal">
+                    <LinearLayout android:id="@+id/quickLeave" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_leave" android:contentDescription="Izin / Cuti"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Izin / Cuti" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickOvertime" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_overtime" android:contentDescription="Lembur"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Lembur" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickPayroll" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_payroll" android:contentDescription="Payroll"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Payroll" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickReport" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_report" android:contentDescription="Laporan"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Laporan" android:textColor="@color/text"/>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal">
+                    <View android:id="@+id/quickSpacerStart" android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="0.5"/>
+                    <LinearLayout android:id="@+id/quickSwap" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_swap" android:contentDescription="Tukar Shift"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Tukar Shift" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickHoliday" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_holiday" android:contentDescription="Kalender Libur"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Kalender Libur" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickApproval" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp" android:visibility="gone">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_approval" android:contentDescription="Persetujuan"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Persetujuan" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/quickHistory" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_history" android:contentDescription="Riwayat"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Riwayat" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <View android:id="@+id/quickSpacerEnd" android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="0.5"/>
                 </LinearLayout>
 
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="horizontal">
-                    <LinearLayout android:id="@+id/quickSwap" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_swap" android:contentDescription="Tukar Shift"/>
-                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Tukar Shift" android:textColor="@color/text"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/quickHoliday" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_holiday" android:contentDescription="Kalender Libur"/>
-                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Kalender Libur" android:textColor="@color/text"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/quickApproval" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:visibility="gone">
-                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_approval" android:contentDescription="Persetujuan"/>
-                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Persetujuan" android:textColor="@color/text"/>
-                    </LinearLayout>
-                    <LinearLayout android:id="@+id/quickHistory" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_history" android:contentDescription="Riwayat"/>
-                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Riwayat" android:textColor="@color/text"/>
-                    </LinearLayout>
-                </LinearLayout>
 
                 <TextView style="@style/Text.Absensi.Headline" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
                     android:text="Ringkasan bulan ini" android:textColor="@color/text"/>
@@ -264,3 +269,4 @@
         </LinearLayout>
     </ScrollView>
 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
