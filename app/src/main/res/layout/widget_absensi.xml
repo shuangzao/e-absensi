@@ -11,16 +11,16 @@
             android:background="@drawable/bg_dot_green"/>
         <TextView style="@style/Text.Absensi.MicroStrong" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginStart="7dp" android:text="E-ABSENSI"
-            android:textColor="@color/on_accent_muted"/>
+            android:textColor="@color/on_hero_muted"/>
     </LinearLayout>
     <TextView style="@style/Text.Absensi.Headline" android:id="@+id/widgetStatus"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="8dp" android:text="Belum absen hari ini"
-        android:textColor="@color/on_accent" android:maxLines="3" android:ellipsize="end"/>
+        android:textColor="@color/on_hero" android:maxLines="3" android:ellipsize="end"/>
     <TextView style="@style/Text.Absensi.Caption" android:id="@+id/widgetShift"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="3dp" android:text="Shift belum diketahui"
-        android:textColor="@color/on_accent_muted"
+        android:textColor="@color/on_hero_muted"
         android:maxLines="1" android:ellipsize="end"/>
     <LinearLayout android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginTop="12dp"

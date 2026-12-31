@@ -189,7 +189,7 @@ import kotlinx.coroutines.launch
         val cell = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         }
         if (day == null) return cell
         val holiday = holidayOn(day)
@@ -199,28 +199,26 @@ import kotlinx.coroutines.launch
             text = day.toString(); gravity = Gravity.CENTER; setTextAppearance(R.style.Text_Absensi_Body)
             setTypeface(typeface, if (holiday != null || isToday)
                 Typeface.BOLD else Typeface.NORMAL)
+            // Compact ala Threads: libur = teks merah + titik di bawah,
+            // hari ini = lingkaran hijau penuh, dipilih = ring aksen.
+            // Tidak ada lingkaran merah besar yang bertabrakan makna.
             setTextColor(when {
-                isSelected -> themeColor(R.color.on_accent)
+                isToday -> Color.WHITE
                 holiday != null -> themeColor(R.color.live)
-                isToday -> themeColor(R.color.green)
                 else -> themeColor(R.color.text)
             })
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 when {
-                    isSelected -> setColor(requireContext().themeColor(R.color.accent))
-                    holiday != null -> {
-                        setColor(requireContext().themeColor(R.color.holiday_bg))
-                        setStroke(dp(1), requireContext().themeColor(R.color.live))
-                    }
-                    isToday -> {
-                        setColor(requireContext().themeColor(R.color.today_bg))
-                        setStroke(dp(1), requireContext().themeColor(R.color.green))
+                    isToday -> setColor(requireContext().themeColor(R.color.green))
+                    isSelected -> {
+                        setColor(Color.TRANSPARENT)
+                        setStroke(dp(2), requireContext().themeColor(R.color.accent))
                     }
                     else -> setColor(Color.TRANSPARENT)
                 }
             }
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
         }
         cell.addView(circle)
         // Titik penanda libur di bawah angka.
@@ -230,11 +228,8 @@ import kotlinx.coroutines.launch
             }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(when {
-                    holiday != null -> themeColor(R.color.live)
-                    isToday -> themeColor(R.color.green)
-                    else -> Color.TRANSPARENT
-                })
+                setColor(if (holiday != null) themeColor(R.color.live)
+                    else Color.TRANSPARENT)
             }
         })
         cell.isClickable = true

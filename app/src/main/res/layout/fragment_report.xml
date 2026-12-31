@@ -40,11 +40,11 @@
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
                         android:orientation="vertical" android:background="@drawable/bg_card_black" android:padding="16dp">
                         <TextView style="@style/Text.Absensi.Micro" android:id="@+id/heroLabel" android:layout_width="match_parent" android:layout_height="wrap_content"
-                            android:textColor="@color/on_accent_muted"/>
+                            android:textColor="@color/on_hero_muted"/>
                         <TextView style="@style/Text.Absensi.Display" android:id="@+id/heroValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
-                            android:textColor="@color/on_accent"/>
+                            android:textColor="@color/on_hero"/>
                         <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/heroSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
-                            android:textColor="@color/on_accent_muted"/>
+                            android:textColor="@color/on_hero_muted"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
                         android:orientation="vertical" android:background="@drawable/bg_card"/>

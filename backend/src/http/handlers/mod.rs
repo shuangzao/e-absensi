@@ -23,7 +23,8 @@ pub use profile::{serve_file, update_me, upload_avatar};
 pub use dashboard::dashboard;
 pub use face::{face_enroll, face_status};
 pub use notifications::{
-    notifications, read_notifications, register_push_token, unregister_push_token,
+    broadcast_notification, notifications, read_notifications, register_push_token,
+    unregister_push_token,
 };
 pub(crate) use presenters::{attendance_json, attendances_json};
 pub use reports::{monthly_report, payroll};

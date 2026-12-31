@@ -42,6 +42,7 @@ pub fn routes(route: &mut Router) {
     route.get("/api/reports/recap", reports::recap_mine);
     route.get("/api/notifications", handlers::notifications);
     route.post("/api/notifications/read", handlers::read_notifications);
+    route.post("/api/admin/notifications/broadcast", handlers::broadcast_notification);
     // Token push FCM perangkat (auth): daftar saat login/rotasi,
     // lepas saat logout. DELETE alias untuk klien yang mendukungnya.
     route.post("/api/push-token", handlers::register_push_token);

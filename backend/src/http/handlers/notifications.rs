@@ -134,3 +134,26 @@ pub async fn unregister_push_token(request: Request) -> Response {
         json!({"message":"Token push dilepas.","registered":false,"removed":removed}),
     )
 }
+
+/// Broadcast admin ke semua pengguna: notifikasi in-app + push FCM
+/// (push hanya terkirim bila Firebase terkonfigurasi di server).
+pub async fn broadcast_notification(request: Request) -> Response {
+    if let Err(resp) = admin_user(&request) { return resp; }
+    let body = body_json(&request);
+    let title = body["title"].as_str().unwrap_or("E-ABSENSI").trim();
+    let text = body["body"].as_str().unwrap_or_default().trim();
+    if title.is_empty() || text.is_empty() || title.len() > 120 || text.len() > 500 {
+        return err_code(422, "broadcast_invalid", "Judul dan isi notifikasi wajib diisi.");
+    }
+    let c = db::conn();
+    let ids: Vec<i64> = c.prepare_cached("SELECT id FROM users ORDER BY id")
+        .and_then(|mut stmt| stmt.query_map([], |r| r.get::<_, i64>(0))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect()))
+        .unwrap_or_default();
+    for id in &ids { db::notify(&c, *id, title, text, "system"); }
+    resp(200, json!({
+        "message": "Notifikasi terkirim ke semua pengguna.",
+        "recipients": ids.len(),
+        "firebase_configured": push::configured()
+    }))
+}

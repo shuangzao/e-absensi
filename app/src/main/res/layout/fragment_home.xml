@@ -89,30 +89,30 @@
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
                         <View android:id="@+id/liveDot" android:layout_width="8dp" android:layout_height="8dp" android:background="@drawable/bg_dot_green"/>
                         <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/statusToday" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                            android:layout_marginStart="8dp" android:text="Belum absen hari ini" android:textColor="@color/on_accent"/>
+                            android:layout_marginStart="8dp" android:text="Belum absen hari ini" android:textColor="@color/on_hero"/>
                         <TextView style="@style/Text.Absensi.MicroStrong" android:id="@+id/shiftChip" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:background="@drawable/bg_chip" android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="4dp" android:paddingBottom="4dp"
                             android:text="Shift –" android:textColor="@color/text"/>
                     </LinearLayout>
                     <TextView style="@style/Text.Absensi.Display" android:id="@+id/clock" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
-                        android:text="--:--:--" android:textColor="@color/on_accent"/>
+                        android:text="--:--:--" android:textColor="@color/on_hero"/>
                     <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/shiftLine" android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:textColor="@color/on_accent_muted"/>
+                        android:textColor="@color/on_hero_muted"/>
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="horizontal">
                         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                            <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="MASUK" android:textColor="@color/on_accent_muted"/>
+                            <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="MASUK" android:textColor="@color/on_hero_muted"/>
                             <TextView style="@style/Text.Absensi.Title" android:id="@+id/checkInTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp"
-                                android:text="––:––" android:textColor="@color/on_accent"/>
+                                android:text="––:––" android:textColor="@color/on_hero"/>
                         </LinearLayout>
                         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                            <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="PULANG" android:textColor="@color/on_accent_muted"/>
+                            <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="PULANG" android:textColor="@color/on_hero_muted"/>
                             <TextView style="@style/Text.Absensi.Title" android:id="@+id/checkOutTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp"
-                                android:text="––:––" android:textColor="@color/on_accent"/>
+                                android:text="––:––" android:textColor="@color/on_hero"/>
                         </LinearLayout>
                         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                            <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="DURASI" android:textColor="@color/on_accent_muted"/>
+                            <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="DURASI" android:textColor="@color/on_hero_muted"/>
                             <TextView style="@style/Text.Absensi.Title" android:id="@+id/workDuration" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp"
-                                android:text="–" android:textColor="@color/on_accent"/>
+                                android:text="–" android:textColor="@color/on_hero"/>
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
@@ -184,35 +184,35 @@
                 <!-- Menu cepat -->
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="horizontal">
                     <LinearLayout android:id="@+id/quickLeave" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_leave" android:contentDescription="Izin / Cuti"/>
+                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_leave" android:contentDescription="Izin / Cuti"/>
                 <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Izin / Cuti" android:textColor="@color/text"/>
             </LinearLayout><LinearLayout android:id="@+id/quickOvertime" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_overtime" android:contentDescription="Lembur"/>
+                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_overtime" android:contentDescription="Lembur"/>
                 <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Lembur" android:textColor="@color/text"/>
             </LinearLayout><LinearLayout android:id="@+id/quickPayroll" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_payroll" android:contentDescription="Payroll"/>
+                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_payroll" android:contentDescription="Payroll"/>
                 <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Payroll" android:textColor="@color/text"/>
             </LinearLayout><LinearLayout android:id="@+id/quickReport" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_report" android:contentDescription="Laporan"/>
+                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_report" android:contentDescription="Laporan"/>
                 <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Laporan" android:textColor="@color/text"/>
             </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="horizontal">
                     <LinearLayout android:id="@+id/quickSwap" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_swap" android:contentDescription="Tukar Shift"/>
+                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_swap" android:contentDescription="Tukar Shift"/>
                         <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Tukar Shift" android:textColor="@color/text"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/quickHoliday" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_holiday" android:contentDescription="Kalender Libur"/>
+                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_holiday" android:contentDescription="Kalender Libur"/>
                         <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Kalender Libur" android:textColor="@color/text"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/quickApproval" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:visibility="gone">
-                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_approval" android:contentDescription="Persetujuan"/>
+                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_approval" android:contentDescription="Persetujuan"/>
                         <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Persetujuan" android:textColor="@color/text"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/quickHistory" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center">
-                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_history" android:contentDescription="Riwayat"/>
+                        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic3d_history" android:contentDescription="Riwayat"/>
                         <TextView style="@style/Text.Absensi.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="Riwayat" android:textColor="@color/text"/>
                     </LinearLayout>
                 </LinearLayout>

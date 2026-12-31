@@ -23,6 +23,26 @@ abstract class AppSheet : BottomSheetDialogFragment() {
             skipCollapsed = true
             state = BottomSheetBehavior.STATE_EXPANDED
         }
+        // Isi sheet yang bisa di-scroll harus NestedScrollView (nested
+        // scrolling child) supaya tarikan ke bawah men-scroll isi dulu;
+        // sheet hanya ikut tertutup saat isi sudah di posisi paling atas.
+        // ScrollView biasa tidak ikut nested scrolling sehingga behavior
+        // mengambil alih gestur dan sheet langsung menutup.
+        view?.let { root ->
+            val maxH = (resources.displayMetrics.heightPixels * 0.92f).toInt()
+            fun walk(v: View) {
+                if (v is androidx.core.widget.NestedScrollView) {
+                    v.isNestedScrollingEnabled = true
+                    v.post {
+                        if (v.height > maxH) {
+                            v.layoutParams = v.layoutParams.apply { height = maxH }
+                        }
+                    }
+                }
+                if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+            walk(root)
+        }
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)

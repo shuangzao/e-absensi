@@ -50,6 +50,9 @@ class HistoryAdapter(
         val badge = Format.approvalBadgeShort(item.approvalStatus)
         b.approvalBadge.isVisible = badge != null
         b.approvalBadge.text = badge
+        (b.breakLine.layoutParams as? android.widget.LinearLayout.LayoutParams)
+            ?.marginStart = if (badge != null)
+                (8 * b.root.resources.displayMetrics.density).toInt() else 0
         // Durasi istirahat selalu berteks jujur, tidak kosong.
         if (!item.breakStart.isNullOrBlank() && !item.breakEnd.isNullOrBlank()) {
             b.breakLine.text = "Istirahat ${Format.timeOf(item.breakStart)}–" +
