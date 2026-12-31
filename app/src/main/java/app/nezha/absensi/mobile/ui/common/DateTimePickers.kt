@@ -7,7 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.view.GestureDetector
+import android.view.ViewConfiguration
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
@@ -173,12 +173,31 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
                 it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 moveMonth(delta)
             }
+            // Tekan lama chevron: lompat setahun sekaligus.
+            setOnLongClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                moveMonth(delta * 12); true
+            }
+            contentDescription =
+                if (delta < 0) "Bulan sebelumnya, tekan lama tahun sebelumnya"
+                else "Bulan berikutnya, tekan lama tahun berikutnya"
         }
         header.addView(chevron(R.drawable.ic_chevron_left, -1))
         monthLabel.apply {
             textSize = 16f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
             setTextColor(themeColor(R.color.text))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        // Ketuk label bulan: kembali ke bulan ini.
+        monthLabel.isClickable = true
+        monthLabel.contentDescription = "Kembali ke bulan ini"
+        monthLabel.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val now = Calendar.getInstance().atMidnight()
+                .apply { set(Calendar.DAY_OF_MONTH, 1) }
+            val diff = (now.get(Calendar.YEAR) - shown.get(Calendar.YEAR)) * 12 +
+                now.get(Calendar.MONTH) - shown.get(Calendar.MONTH)
+            if (diff != 0) { shown = now; render(if (diff > 0) 1 else -1) }
         }
         header.addView(monthLabel)
         header.addView(chevron(R.drawable.ic_chevron_right, 1))
@@ -203,19 +222,90 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(4) }
         addView(gridHost)
-        // Swipe kiri/kanan pada grid untuk ganti bulan.
-        val detector = GestureDetector(context,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onFling(e1: MotionEvent?, e2: MotionEvent,
-                                     vx: Float, vy: Float): Boolean {
-                    if (abs(vx) > 500 && abs(vx) > abs(vy) * 1.5f) {
-                        moveMonth(if (vx < 0) 1 else -1); return true
-                    }
-                    return false
-                }
-            })
-        gridHost.setOnTouchListener { _, event -> detector.onTouchEvent(event); false }
         render(0)
+    }
+
+    // Geser kiri/kanan: grid mengikuti jari dan gestur dikunci dari
+    // parent (NestedScrollView + BottomSheet) begitu gerakan terbukti
+    // horizontal, jadi sheet TIDAK ikut tertutup — sama seperti sheet
+    // lain yang hanya menutup lewat tarikan vertikal dari atas.
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var draggingMonth = false
+    private var thresholdTicked = false
+    private var tracker: VelocityTracker? = null
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x; downY = event.y
+                draggingMonth = false; thresholdTicked = false
+                tracker?.recycle()
+                tracker = VelocityTracker.obtain().apply { addMovement(event) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                tracker?.addMovement(event)
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (!draggingMonth && abs(dx) > touchSlop &&
+                    abs(dx) > abs(dy) * 1.2f) {
+                    draggingMonth = true
+                    // Kunci gestur: parent tidak boleh mengambil alih,
+                    // sheet tidak menutup di tengah geser bulan.
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                if (draggingMonth) return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                tracker?.recycle(); tracker = null
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!draggingMonth) return super.onTouchEvent(event)
+        tracker?.addMovement(event)
+        val dx = event.x - downX
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                // Grid + label mengikuti jari dengan tahanan halus.
+                grid?.animate()?.cancel()
+                grid?.translationX = dx * 0.55f
+                grid?.alpha = 1f - (abs(dx) / width.coerceAtLeast(1) * 0.35f)
+                    .coerceAtMost(0.35f)
+                monthLabel.translationX = dx * 0.12f
+                if (!thresholdTicked && abs(dx) > dp(72)) {
+                    thresholdTicked = true
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val vx = tracker?.apply { computeCurrentVelocity(1000) }
+                    ?.xVelocity ?: 0f
+                tracker?.recycle(); tracker = null
+                parent?.requestDisallowInterceptTouchEvent(false)
+                draggingMonth = false
+                val fling = abs(vx) > 650f && (vx < 0) == (dx < 0)
+                if (event.actionMasked == MotionEvent.ACTION_UP &&
+                    (abs(dx) > dp(72) || fling)) {
+                    // Lewat ambang / fling: bulan berganti mengikuti
+                    // arah geseran (kiri = bulan berikutnya).
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    moveMonth(if (dx < 0) 1 else -1, fromDrag = true)
+                } else {
+                    // Belum lewat ambang: pegas kembali ke posisi semula.
+                    grid?.animate()?.translationX(0f)?.alpha(1f)
+                        ?.setDuration(240)
+                        ?.setInterpolator(OvershootInterpolator(1.4f))?.start()
+                    monthLabel.animate().translationX(0f).setDuration(240)
+                        .setInterpolator(Anim.EASE_OUT).start()
+                }
+            }
+        }
+        return true
     }
 
     fun showMonthOf(cal: Calendar) {
@@ -225,12 +315,12 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
 
     fun refresh() = render(0)
 
-    private fun moveMonth(delta: Int) {
+    private fun moveMonth(delta: Int, fromDrag: Boolean = false) {
         shown = (shown.clone() as Calendar).apply { add(Calendar.MONTH, delta) }
-        render(delta)
+        render(delta, fromDrag)
     }
 
-    private fun render(direction: Int) {
+    private fun render(direction: Int, fromDrag: Boolean = false) {
         monthLabel.text = SimpleDateFormat("MMMM yyyy", idLocale).format(shown.time)
         val newGrid = buildGrid()
         val old = grid
@@ -239,15 +329,17 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
         if (direction != 0 && old != null) {
             // Grid baru meluncur masuk dari arah tujuan, lama keluar
             // ke arah sebaliknya — hanya grid yang bergerak.
-            val shift = dp(36).toFloat() * direction
+            val shift = dp(if (fromDrag) 84 else 36).toFloat() * direction
             newGrid.alpha = 0f; newGrid.translationX = shift
             newGrid.animate().alpha(1f).translationX(0f).setDuration(260)
                 .setInterpolator(Anim.EASE_OUT).start()
-            old.animate().alpha(0f).translationX(-shift).setDuration(220)
+            old.animate().alpha(0f)
+                .translationX(old.translationX - shift).setDuration(220)
                 .setInterpolator(Anim.EASE_OUT)
                 .withEndAction { gridHost.removeView(old) }.start()
             monthLabel.translationY = dp(6).toFloat(); monthLabel.alpha = 0.4f
-            monthLabel.animate().translationY(0f).alpha(1f).setDuration(240)
+            monthLabel.animate().translationY(0f).translationX(0f).alpha(1f)
+                .setDuration(240)
                 .setInterpolator(Anim.EASE_OUT).start()
         } else {
             old?.let { gridHost.removeView(it) }
