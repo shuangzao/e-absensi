@@ -793,7 +793,7 @@ import kotlinx.coroutines.launch
                     "Daftar kantor belum tersedia dari server.",
                     provider = { options.offices },
                     currentLabel = { selOffice?.label },
-                    onPick = { selOffice = it })
+                    onPicked = { selOffice = it })
                 attachmentRow("Lampiran pendukung")
             }
             feature == HrFeature.TASKS -> with(content) {
@@ -811,7 +811,7 @@ import kotlinx.coroutines.launch
                     "Daftar karyawan belum tersedia dari server.",
                     provider = { employeeOptions(includeSelf = false) },
                     currentLabel = { selEmployee?.label },
-                    onPick = {
+                    onPicked = {
                         selEmployee = it; targetMode = "subordinate"
                         chipControls["target"]?.select(1)
                     })
@@ -820,7 +820,7 @@ import kotlinx.coroutines.launch
                     "Daftar divisi belum tersedia dari server.",
                     provider = { options.divisions },
                     currentLabel = { selDivision?.label },
-                    onPick = {
+                    onPicked = {
                         selDivision = it; targetMode = "division"
                         chipControls["target"]?.select(2)
                     })
@@ -846,7 +846,7 @@ import kotlinx.coroutines.launch
                         "progress di bawah untuk laporan bebas.",
                     provider = { options.tasks },
                     currentLabel = { selTask?.label },
-                    onPick = { selTask = it })
+                    onPicked = { selTask = it })
                 label("Judul progress")
                 input("title", "Pekerjaan yang dilaporkan")
                 label("Progress")
@@ -888,13 +888,13 @@ import kotlinx.coroutines.launch
                     "Daftar divisi belum tersedia dari server.",
                     provider = { options.divisions },
                     currentLabel = { selDivision?.label },
-                    onPick = { selDivision = it })
+                    onPicked = { selDivision = it })
                 label("Kantor tujuan")
                 pickerRow("office", "Pilih kantor tujuan",
                     "Daftar kantor belum tersedia dari server.",
                     provider = { options.offices },
                     currentLabel = { selOffice?.label },
-                    onPick = { selOffice = it })
+                    onPicked = { selOffice = it })
                 label("Judul")
                 input("title", "Judul pengumuman")
                 label("Isi pengumuman")
@@ -924,7 +924,7 @@ import kotlinx.coroutines.launch
                         "Daftar karyawan belum tersedia dari server.",
                         provider = { employeeOptions(includeSelf = true) },
                         currentLabel = { selEmployee?.label },
-                        onPick = { selEmployee = it })
+                        onPicked = { selEmployee = it })
                 } else {
                     label("Pemilik dokumen")
                     note("Saya (${me?.name ?: "Karyawan"})" +
@@ -953,7 +953,7 @@ import kotlinx.coroutines.launch
                     "Daftar karyawan belum tersedia dari server.",
                     provider = { employeeOptions(includeSelf = true) },
                     currentLabel = { selEmployee?.label },
-                    onPick = { selEmployee = it })
+                    onPicked = { selEmployee = it })
                 periodRow()
                 label("Gaji bruto (Rp)")
                 input("gross", "Contoh: 5000000",
@@ -997,14 +997,14 @@ import kotlinx.coroutines.launch
                         "Daftar aset belum tersedia dari server.",
                         provider = { options.assets },
                         currentLabel = { selAsset?.label ?: assetTitle },
-                        onPick = { selAsset = it })
+                        onPicked = { selAsset = it })
                     if (me?.isSupervisorUp == true) {
                         label("Peminjam")
                         pickerRow("employee", "Pilih nama peminjam",
                             "Daftar karyawan belum tersedia dari server.",
                             provider = { employeeOptions(includeSelf = true) },
                             currentLabel = { selEmployee?.label },
-                            onPick = { selEmployee = it })
+                            onPicked = { selEmployee = it })
                     } else {
                         label("Peminjam")
                         note("Saya (${me?.name ?: "Karyawan"})")
