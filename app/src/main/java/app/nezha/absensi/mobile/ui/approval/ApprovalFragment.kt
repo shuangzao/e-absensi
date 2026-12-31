@@ -14,6 +14,7 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.data.model.ApprovalItem
 import app.nezha.absensi.mobile.databinding.FragmentApprovalBinding
 import app.nezha.absensi.mobile.ui.common.ActionRows
+import app.nezha.absensi.mobile.ui.common.Granular
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ApprovalNoteSheet
 import app.nezha.absensi.mobile.ui.common.UiState
@@ -92,6 +93,11 @@ import kotlinx.coroutines.launch
     private fun render(items: List<ApprovalItem>) {
         binding.skeleton.root.isVisible = false
         binding.rows.isVisible = true
+        // Granular: isi sama -> baris tidak dibangun ulang/bergerak.
+        if (Granular.unchanged(binding.rows, items.toString())) {
+            showEmpty(items.isEmpty(), "Tidak ada yang menunggu persetujuan",
+                "Pengajuan bawahan akan tampil di sini."); return
+        }
         binding.rows.removeAllViews()
         val groups = listOf(
             "attendance" to "Validasi Absen Luar Jam",

@@ -26,6 +26,10 @@ import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.QueueSheet
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.bindAvatar
+import app.nezha.absensi.mobile.ui.common.setAlphaIfChanged
+import app.nezha.absensi.mobile.ui.common.setEnabledIfChanged
+import app.nezha.absensi.mobile.ui.common.setTextIfChanged
+import app.nezha.absensi.mobile.ui.common.setVisibleIfChanged
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import com.google.gson.JsonArray
@@ -63,7 +67,7 @@ import kotlinx.coroutines.launch
         _binding = FragmentHomeBinding.inflate(inflater, container, false); return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        binding.dateLine.text = Format.todayLong()
+        binding.dateLine.setTextIfChanged(Format.todayLong())
         binding.swipe.setColorSchemeResources(R.color.accent)
         binding.swipe.setOnRefreshListener {
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
@@ -125,10 +129,10 @@ import kotlinx.coroutines.launch
         clockJob = viewLifecycleOwner.lifecycleScope.launch {
             while (isActive) {
                 if (_binding != null) {
-                    binding.clock.text = Format.clockNow()
+                    binding.clock.setTextIfChanged(Format.clockNow())
                     // Timer istirahat berjalan tiap detik.
                     breakStartMillis?.let {
-                        binding.breakTimer.text = Format.elapsedClock(it)
+                        binding.breakTimer.setTextIfChanged(Format.elapsedClock(it))
                     }
                 }
                 delay(1000)
@@ -161,7 +165,7 @@ import kotlinx.coroutines.launch
                                 binding.skeleton.root.isVisible = false
                                 binding.content.isVisible = false
                                 binding.errorBox.isVisible = true
-                                binding.errorText.text = ui.message
+                                binding.errorText.setTextIfChanged(ui.message)
                             }
                         }
                     }
@@ -180,13 +184,13 @@ import kotlinx.coroutines.launch
                 launch {
                     viewModel.queue.collect { (pending, rejected) ->
                         if (_binding == null) return@collect
-                        binding.queueCard.isVisible = pending + rejected > 0
-                        binding.queueTitle.text = when {
+                        binding.queueCard.setVisibleIfChanged(pending + rejected > 0)
+                        binding.queueTitle.setTextIfChanged(when {
                             rejected > 0 && pending > 0 ->
                                 "$pending absen menunggu terkirim · $rejected ditolak"
                             rejected > 0 -> "$rejected absen offline ditolak server"
                             else -> "$pending absen offline menunggu terkirim"
-                        }
+                        })
                     }
                 }
                 launch {
@@ -211,57 +215,57 @@ binding.breakSlide.setSlideLoading(false)
     private fun render(dash: Dashboard) {
         dashboard = dash
         val user = dash.user
-        binding.greeting.text = "Halo, ${user?.name?.substringBefore(" ") ?: "kamu"}"
+        binding.greeting.setTextIfChanged("Halo, ${user?.name?.substringBefore(" ") ?: "kamu"}")
         bindAvatar(binding.avatarImage, binding.avatar, user?.name, user?.avatarUrl)
-        binding.bellBadge.isVisible = dash.unreadNotifications > 0
+        binding.bellBadge.setVisibleIfChanged(dash.unreadNotifications > 0, animateIn = false)
         val today = dash.today
         val checkedIn = !today?.checkIn.isNullOrBlank()
         val checkedOut = !today?.checkOut.isNullOrBlank()
-        binding.statusToday.text = when {
+        binding.statusToday.setTextIfChanged(when {
             checkedOut -> "Selesai · sudah absen pulang"
             checkedIn -> "Sudah absen masuk"
             else -> "Belum absen hari ini"
-        }
-        binding.checkInTime.text = Format.timeOf(today?.checkIn)
-        binding.checkOutTime.text = Format.timeOf(today?.checkOut)
-        binding.workDuration.text = Format.duration(today?.workMinutes)
+        })
+        binding.checkInTime.setTextIfChanged(Format.timeOf(today?.checkIn))
+        binding.checkOutTime.setTextIfChanged(Format.timeOf(today?.checkOut))
+        binding.workDuration.setTextIfChanged(Format.duration(today?.workMinutes))
         val shift = dash.shift
-        binding.shiftChip.text = shift?.name ?: user?.shiftName ?: "Shift –"
-        binding.shiftLine.text = when {
+        binding.shiftChip.setTextIfChanged(shift?.name ?: user?.shiftName ?: "Shift –")
+        binding.shiftLine.setTextIfChanged(when {
             shift?.startTime != null && shift.endTime != null ->
                 "Jam kerja ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}" +
                     (today?.lateMinutes?.takeIf { it > 0 }?.let { " · telat $it menit" } ?: "")
             else -> "Jadwal shift dari server"
-        }
-        binding.officeName.text = dash.office?.name ?: user?.officeName ?: "Kantor"
-        binding.attendanceButton.text = when {
+        })
+        binding.officeName.setTextIfChanged(dash.office?.name ?: user?.officeName ?: "Kantor")
+        binding.attendanceButton.setTextIfChanged(when {
             checkedOut -> "Sudah Absen Hari Ini"
             checkedIn -> "Absen Pulang"
             else -> "Absen Masuk"
-        }
-        binding.attendanceButton.isEnabled = !checkedOut
-        binding.attendanceHint.isVisible = false
-        binding.holidayBanner.isVisible = dash.isHoliday
-        if (dash.isHoliday) binding.holidayText.text =
+        })
+        binding.attendanceButton.setEnabledIfChanged(!checkedOut)
+        binding.attendanceHint.setVisibleIfChanged(false, animateIn = false)
+        binding.holidayBanner.setVisibleIfChanged(dash.isHoliday)
+        if (dash.isHoliday) binding.holidayText.setTextIfChanged(
             "Hari ini libur" + (dash.holidayName?.let { " · $it" } ?: "") +
-                ". Absen di hari libur wajib disertai alasan."
+                " · absen wajib alasan")
         // Validasi luar jam: badge + penjelasan belum final yang eksplisit.
         val approvalBadge = Format.approvalBadge(today?.approvalStatus)
-        binding.approvalBox.isVisible = approvalBadge != null
+        binding.approvalBox.setVisibleIfChanged(approvalBadge != null)
         if (approvalBadge != null) {
-            binding.approvalBadge.text = approvalBadge
-            binding.approvalExplain.text =
-                Format.approvalExplain(today?.approvalStatus, today?.outsideReason)
+            binding.approvalBadge.setTextIfChanged(approvalBadge)
+            binding.approvalExplain.setTextIfChanged(
+                Format.approvalExplain(today?.approvalStatus, today?.outsideReason))
         }
         val canApprove = user?.canApprove == true
-        binding.quickApproval.isVisible = canApprove
-        binding.approvalCard.isVisible = canApprove && dash.pendingApprovals > 0
-        if (dash.pendingApprovals > 0) binding.approvalText.text =
-            "${dash.pendingApprovals} pengajuan menunggu keputusanmu"
-        binding.statPresent.text = dash.summary.present.toString()
-        binding.statLate.text = dash.summary.late.toString()
-        binding.statLeave.text = dash.summary.leave.toString()
-        binding.statOvertime.text = Format.number(dash.summary.overtimeHours)
+        binding.quickApproval.setVisibleIfChanged(canApprove)
+        binding.approvalCard.setVisibleIfChanged(canApprove && dash.pendingApprovals > 0)
+        if (dash.pendingApprovals > 0) binding.approvalText.setTextIfChanged(
+            "${dash.pendingApprovals} pengajuan menunggu keputusanmu")
+        binding.statPresent.setTextIfChanged(dash.summary.present.toString())
+        binding.statLate.setTextIfChanged(dash.summary.late.toString())
+        binding.statLeave.setTextIfChanged(dash.summary.leave.toString())
+        binding.statOvertime.setTextIfChanged(Format.number(dash.summary.overtimeHours))
         renderBreak(dash)
         updateGeofenceLine()
         if (viewModel.submitting.value) {
@@ -284,7 +288,7 @@ binding.breakSlide.setSlideLoading(true)
             Format.epochMillis(today?.breakStart) else null
         val breakMinutes = today?.breakMinutes
             ?: Format.minutesBetween(today?.breakStart, today?.breakEnd)
-        binding.breakLine.text = when {
+        binding.breakLine.setTextIfChanged(when {
             onBreak -> "Sedang istirahat sejak ${Format.timeOf(today?.breakStart)}"
             !today?.breakStart.isNullOrBlank() && !today?.breakEnd.isNullOrBlank() ->
                 "Istirahat ${Format.timeOf(today?.breakStart)}–${Format.timeOf(today?.breakEnd)}" +
@@ -293,8 +297,8 @@ binding.breakSlide.setSlideLoading(true)
             checkedOut -> "Hari kerja selesai"
             checkedIn -> "Belum istirahat hari ini"
             else -> "Absen masuk dulu untuk mulai istirahat"
-        }
-        binding.breakTimer.text = when {
+        })
+        binding.breakTimer.setTextIfChanged(when {
             onBreak && breakStartMillis != null ->
                 Format.elapsedClock(breakStartMillis!!)
             onBreak -> "Berjalan"
@@ -302,12 +306,13 @@ binding.breakSlide.setSlideLoading(true)
                 Format.breakDurationText(breakMinutes,
                     today?.breakStart, today?.breakEnd)
             else -> "––:––"
-        }
+        })
         binding.breakSlide.setLabel(
             if (onBreak) "Geser untuk selesai istirahat"
             else "Geser untuk mulai istirahat")
-        binding.breakSlide.isEnabled = breakButtonEnabled()
-        binding.breakCard.alpha = if (checkedIn) 1f else 0.75f
+        binding.breakSlide.setEnabledIfChanged(breakButtonEnabled())
+        binding.breakSlide.setActive(onBreak)
+        binding.breakCard.setAlphaIfChanged(if (checkedIn) 1f else 0.75f)
     }
     private fun toggleBreak() {
         val today = dashboard?.today
@@ -341,12 +346,12 @@ binding.breakSlide.setSlideLoading(true)
             PackageManager.PERMISSION_GRANTED
         if (!granted) { ensureLocationPermission(); return }
         if (_binding != null && lastFix == null)
-            binding.geofenceLine.text = "Memeriksa lokasi…"
+            binding.geofenceLine.setTextIfChanged("Memeriksa lokasi…")
         viewLifecycleOwner.lifecycleScope.launch {
             val fix = LocationHelper.currentFix(requireContext())
             if (_binding == null) return@launch
             if (fix == null) {
-                binding.geofenceLine.text = "GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi."
+                binding.geofenceLine.setTextIfChanged("GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi.")
                 return@launch
             }
             lastFix = fix
@@ -356,22 +361,22 @@ binding.breakSlide.setSlideLoading(true)
     private fun updateGeofenceLine() {
         if (_binding == null) return
         val fix = lastFix ?: return
-        binding.mockWarning.isVisible = fix.isMock
+        binding.mockWarning.setVisibleIfChanged(fix.isMock)
         val office = viewModel.office ?: dashboard?.office
         if (office?.lat != null && office.lng != null) {
             val distance = LocationHelper.distanceMeters(
                 fix.lat, fix.lng, office.lat, office.lng)
             val radius = office.radius ?: 100.0
             val inside = distance <= radius
-            binding.geofenceLine.text = if (inside)
+            binding.geofenceLine.setTextIfChanged(if (inside)
                 "Di dalam area kantor · ${Format.distance(distance)} · akurasi ±${fix.accuracy.toInt()} m"
             else
-                "Di luar area kantor · ${Format.distance(distance)} (radius ${radius.toInt()} m)"
+                "Di luar area kantor · ${Format.distance(distance)} (radius ${radius.toInt()} m)")
             binding.geofenceLine.setTextColor(ContextCompat.getColor(requireContext(),
                 if (inside) R.color.green else R.color.live))
         } else {
-            binding.geofenceLine.text =
-                "Lokasi didapat · akurasi ±${fix.accuracy.toInt()} m"
+            binding.geofenceLine.setTextIfChanged(
+                "Lokasi didapat · akurasi ±${fix.accuracy.toInt()} m")
             binding.geofenceLine.setTextColor(
                 ContextCompat.getColor(requireContext(), R.color.muted))
         }

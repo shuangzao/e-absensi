@@ -16,6 +16,7 @@ import app.nezha.absensi.mobile.databinding.FragmentReportBinding
 import app.nezha.absensi.mobile.databinding.ItemRowBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.Segment
+import app.nezha.absensi.mobile.ui.common.setTextIfChanged
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.hideEmptyState
@@ -81,12 +82,12 @@ import kotlinx.coroutines.launch
                 val r = ui.data
                 val recap = viewModel.recap.value
                 showContent()
-                binding.heroLabel.text =
-                    "REKAP ${((recap?.month ?: r.month) ?: "BULAN INI").uppercase()}"
-                binding.heroValue.text = "${recap?.present ?: r.present} hari hadir"
-                binding.heroSub.text =
+                binding.heroLabel.setTextIfChanged(
+                    "REKAP ${((recap?.month ?: r.month) ?: "BULAN INI").uppercase()}")
+                binding.heroValue.setTextIfChanged("${recap?.present ?: r.present} hari hadir")
+                binding.heroSub.setTextIfChanged(
                     "Telat ${recap?.late ?: r.late} · Alpha ${recap?.absent ?: r.absent}" +
-                        " · Izin ${recap?.leave ?: r.leave}"
+                        " · Izin ${recap?.leave ?: r.leave}")
                 val rows = mutableListOf<Pair<String, String>>()
                 recap?.workingDays?.let { rows.add("Hari kerja" to "$it hari") }
                 rows.addAll(listOf(
@@ -118,13 +119,13 @@ import kotlinx.coroutines.launch
                     return
                 }
                 showContent()
-                binding.heroLabel.text =
-                    "GAJI BERSIH ${(p.period ?: "").uppercase()}".trim()
-                binding.heroValue.text = Format.rupiah(p.total)
-                binding.heroSub.text = listOf(
+                binding.heroLabel.setTextIfChanged(
+                    "GAJI BERSIH ${(p.period ?: "").uppercase()}".trim())
+                binding.heroValue.setTextIfChanged(Format.rupiah(p.total))
+                binding.heroSub.setTextIfChanged(listOf(
                     Format.statusLabel(p.status),
                     p.payDate?.let { "dibayar ${Format.dateShort(it)}" }
-                ).filter { !it.isNullOrBlank() && it != "–" }.joinToString(" · ")
+                ).filter { !it.isNullOrBlank() && it != "–" }.joinToString(" · "))
                 val rows = mutableListOf<Pair<String, String>>()
                 p.basicSalary?.let { rows.add("Gaji pokok" to Format.rupiah(it)) }
                 p.allowance?.let { rows.add("Tunjangan" to Format.rupiah(it)) }
@@ -138,6 +139,8 @@ import kotlinx.coroutines.launch
         }
     }
     private fun fillRows(rows: List<Pair<String, String>>) {
+        if (app.nezha.absensi.mobile.ui.common.Granular
+                .unchanged(binding.rows, rows.toString())) return
         binding.rows.removeAllViews()
         rows.forEachIndexed { index, (label, value) ->
             val row = ItemRowBinding.inflate(layoutInflater, binding.rows, false)
@@ -145,7 +148,9 @@ import kotlinx.coroutines.launch
             row.value.text = value
             row.divider.isVisible = index < rows.lastIndex
             binding.rows.addView(row.root)
-            Anim.enter(row.root, (index.coerceAtMost(8) * 40).toLong())
+            app.nezha.absensi.mobile.ui.common.Granular.enterIfNew(
+                binding.rows, "rep-$label", row.root,
+                (index.coerceAtMost(8) * 40).toLong())
         }
     }
     private fun showSkeleton() {

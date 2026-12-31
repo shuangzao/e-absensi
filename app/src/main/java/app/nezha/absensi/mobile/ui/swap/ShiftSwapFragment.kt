@@ -15,6 +15,7 @@ import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.ShiftSwap
 import app.nezha.absensi.mobile.databinding.FragmentShiftSwapBinding
 import app.nezha.absensi.mobile.ui.common.ActionRows
+import app.nezha.absensi.mobile.ui.common.Granular
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ConfirmSheet
 import app.nezha.absensi.mobile.ui.common.AppSheet
@@ -122,6 +123,7 @@ import kotlinx.coroutines.launch
     private fun render(swaps: List<ShiftSwap>) {
         binding.skeleton.root.isVisible = false
         binding.rows.isVisible = true
+        if (Granular.unchanged(binding.rows, swaps.toString())) return
         binding.rows.removeAllViews()
         val incoming = swaps.filter { it.incoming }
         val mine = swaps.filter { !it.incoming }

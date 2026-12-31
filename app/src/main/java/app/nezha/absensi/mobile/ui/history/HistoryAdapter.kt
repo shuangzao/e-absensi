@@ -1,6 +1,7 @@
 package app.nezha.absensi.mobile.ui.history
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
@@ -8,12 +9,26 @@ import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.AttendanceRecord
 import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.databinding.ItemAttendanceBinding
+import app.nezha.absensi.mobile.ui.common.Granular
 
 class HistoryAdapter(
     private val onClick: (AttendanceRecord, android.view.View, Int) -> Unit = { _, _, _ -> }
 ) : RecyclerView.Adapter<HistoryAdapter.Holder>() {
     private var items: List<AttendanceRecord> = emptyList()
-    fun submit(list: List<AttendanceRecord>) { items = list; notifyDataSetChanged() }
+    /** Granular: DiffUtil — hanya baris berubah/baru yang di-bind ulang,
+     *  baris lain diam (tidak ikut animasi saat refresh). */
+    fun submit(list: List<AttendanceRecord>) {
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = items.size
+            override fun getNewListSize() = list.size
+            override fun areItemsTheSame(o: Int, n: Int) =
+                items[o].id == list[n].id && items[o].id != 0L ||
+                    items[o].date == list[n].date
+            override fun areContentsTheSame(o: Int, n: Int) = items[o] == list[n]
+        })
+        items = list
+        diff.dispatchUpdatesTo(this)
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(
         ItemAttendanceBinding.inflate(LayoutInflater.from(parent.context), parent, false))
     override fun getItemCount() = items.size
@@ -62,7 +77,9 @@ class HistoryAdapter(
         b.root.setOnClickListener { view ->
             Anim.press(view); onClick(item, view, position)
         }
-        Anim.enter(b.root, (position.coerceAtMost(8) * 40).toLong())
+        Granular.enterIfNew(b.root.parent as? android.view.View ?: b.root,
+            "hist-${item.id}-${item.date}", b.root,
+            (position.coerceAtMost(8) * 40).toLong())
     }
     class Holder(val binding: ItemAttendanceBinding) :
         RecyclerView.ViewHolder(binding.root)

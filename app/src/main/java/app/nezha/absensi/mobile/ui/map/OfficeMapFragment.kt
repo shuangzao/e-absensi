@@ -23,6 +23,7 @@ import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.Office
 import app.nezha.absensi.mobile.databinding.FragmentOfficeMapBinding
 import app.nezha.absensi.mobile.ui.common.ActionRows
+import app.nezha.absensi.mobile.ui.common.Granular
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.userMessage
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -312,6 +313,10 @@ import org.osmdroid.views.overlay.Polygon
     }
 
     private fun renderRows(list: List<Office>, located: List<Office>) {
+        // Granular: kantor/pilihan/lokasi sama -> baris diam.
+        if (Granular.unchanged(binding.officeRows,
+                "$list|$selectedId|${userLat?.toInt()}|${userLng?.toInt()}"))
+            return
         binding.officeRows.removeAllViews()
         // Kantor terpilih selalu baris pertama: itulah yang terlihat
         // saat sheet di peek (sticky).

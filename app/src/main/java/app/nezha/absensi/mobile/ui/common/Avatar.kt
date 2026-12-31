@@ -23,9 +23,12 @@ fun resolveServerUrl(url: String?): String? {
  * kosong/gagal muat, inisial tetap tampil (tidak pernah kosong).
  */
 fun bindAvatar(image: ImageView, initial: TextView, name: String?, avatarUrl: String?) {
-    initial.text = Format.initial(name)
-    initial.isVisible = true
+    initial.setTextIfChanged(Format.initial(name))
     val url = resolveServerUrl(avatarUrl)
+    // Granular: URL sama tidak dimuat ulang (tidak berkedip saat refresh).
+    if (url != null && image.tag == url && image.drawable != null) return
+    image.tag = url
+    initial.isVisible = true
     if (url == null) {
         image.isVisible = false
         image.setImageDrawable(null)

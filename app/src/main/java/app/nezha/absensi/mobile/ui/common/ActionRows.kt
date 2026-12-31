@@ -36,7 +36,8 @@ object ActionRows {
         }
         if (onClick != null) row.root.setOnClickListener { Anim.press(it); onClick() }
         container.addView(row.root)
-        Anim.enter(row.root, (container.childCount.coerceAtMost(8) * 40).toLong())
+        Granular.enterIfNew(container, "row-$title|$subtitle|$status",
+            row.root, (container.childCount.coerceAtMost(8) * 40).toLong())
     }
     fun sectionTitle(container: LinearLayout, text: String) {
         val view = android.widget.TextView(container.context).apply {

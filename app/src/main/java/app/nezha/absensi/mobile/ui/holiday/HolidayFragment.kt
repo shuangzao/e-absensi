@@ -23,6 +23,7 @@ import app.nezha.absensi.mobile.data.model.Holiday
 import app.nezha.absensi.mobile.databinding.FragmentHolidayBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.ActionRows
+import app.nezha.absensi.mobile.ui.common.Granular
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.themeColor
 import app.nezha.absensi.mobile.ui.common.hideEmptyState
@@ -168,6 +169,10 @@ import kotlinx.coroutines.launch
         val isCurrentMonth = today.get(Calendar.YEAR) == month.get(Calendar.YEAR) &&
             today.get(Calendar.MONTH) == month.get(Calendar.MONTH)
         val todayDay = if (isCurrentMonth) today.get(Calendar.DAY_OF_MONTH) else -1
+        // Granular: bulan/pilihan/libur sama -> grid tidak dibangun ulang.
+        if (Granular.unchanged(binding.calendarGrid,
+                "${month.get(Calendar.YEAR)}-${month.get(Calendar.MONTH)}" +
+                    "-$selectedDay-$todayDay-${holidays.hashCode()}")) return
         binding.calendarGrid.removeAllViews()
         var day = 1
         var cellIndex = 0
@@ -261,6 +266,13 @@ import kotlinx.coroutines.launch
 
     private fun renderRows(list: List<Holiday>) {
         binding.rows.isVisible = true
+        if (Granular.unchanged(binding.rows, list.toString())) {
+            if (list.isEmpty()) binding.empty.showEmptyState(
+                "Tidak ada hari libur bulan ini",
+                "Hari libur dan cuti bersama akan tampil di sini.")
+            else binding.empty.hideEmptyState()
+            return
+        }
         binding.rows.removeAllViews()
         list.forEachIndexed { index, holiday ->
             ActionRows.add(

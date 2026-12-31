@@ -1,17 +1,30 @@
 package app.nezha.absensi.mobile.ui.request
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.ItemRequestBinding
+import app.nezha.absensi.mobile.ui.common.Granular
 
 data class RequestRow(val icon: Int, val title: String, val subtitle: String,
                       val status: String?)
 class RequestAdapter : RecyclerView.Adapter<RequestAdapter.Holder>() {
     private var items: List<RequestRow> = emptyList()
-    fun submit(list: List<RequestRow>) { items = list; notifyDataSetChanged() }
+    fun submit(list: List<RequestRow>) {
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = items.size
+            override fun getNewListSize() = list.size
+            override fun areItemsTheSame(o: Int, n: Int) =
+                items[o].title == list[n].title &&
+                    items[o].subtitle == list[n].subtitle
+            override fun areContentsTheSame(o: Int, n: Int) = items[o] == list[n]
+        })
+        items = list
+        diff.dispatchUpdatesTo(this)
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(
         ItemRequestBinding.inflate(LayoutInflater.from(parent.context), parent, false))
     override fun getItemCount() = items.size
@@ -21,7 +34,11 @@ class RequestAdapter : RecyclerView.Adapter<RequestAdapter.Holder>() {
         holder.binding.title.text = item.title
         holder.binding.subtitle.text = item.subtitle
         holder.binding.status.text = Format.statusLabel(item.status)
-        Anim.enter(holder.binding.root, (position.coerceAtMost(8) * 40).toLong())
+        Granular.enterIfNew(
+            holder.binding.root.parent as? android.view.View
+                ?: holder.binding.root,
+            "req-${item.title}-${item.subtitle}", holder.binding.root,
+            (position.coerceAtMost(8) * 40).toLong())
     }
     class Holder(val binding: ItemRequestBinding) :
         RecyclerView.ViewHolder(binding.root)

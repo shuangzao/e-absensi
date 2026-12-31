@@ -22,6 +22,7 @@ import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.databinding.FragmentProfileBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.setTextIfChanged
 import app.nezha.absensi.mobile.ui.common.ConfirmSheet
 import app.nezha.absensi.mobile.ui.common.PickerSheet
 import app.nezha.absensi.mobile.data.model.User
@@ -54,7 +55,7 @@ import kotlinx.coroutines.launch
         // (layout). JANGAN bringToFront(): di LinearLayout itu memindahkan
         // kartu jadi anak terakhir sehingga kartu turun ke bawah menu.
         shimmer = Anim.shimmer(binding.skeleton.root)
-        binding.menuVersionSub.text = BuildConfig.VERSION_NAME
+        binding.menuVersionSub.setTextIfChanged(BuildConfig.VERSION_NAME)
         binding.menuFace.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openFaceEnroll(it) }
         binding.menuNotification.setOnClickListener {
@@ -116,7 +117,7 @@ import kotlinx.coroutines.launch
                 launch {
                     viewModel.face.collect { face ->
                         if (_binding == null || face == null) return@collect
-                        binding.menuFaceSub.text = when {
+                        binding.menuFaceSub.setTextIfChanged(when {
                             face.pendingChange ->
                                 "Ganti wajah menunggu persetujuan admin"
                             face.enrolled && face.pinSet ->
@@ -124,7 +125,7 @@ import kotlinx.coroutines.launch
                             face.enrolled ->
                                 "Terdaftar · ketuk untuk ganti wajah (wajib PIN)"
                             else -> "Belum terdaftar · ketuk untuk mendaftar"
-                        }
+                        })
                     }
                 }
                 launch {
@@ -166,54 +167,54 @@ import kotlinx.coroutines.launch
                                 user.name, user.avatarUrl)
                             binding.employeeLine.isVisible =
                                 !user.employeeNumber.isNullOrBlank()
-                            binding.employeeLine.text =
-                                "No. induk ${user.employeeNumber}"
-                            binding.menuEmployeeSub.text =
-                                user.employeeNumber ?: "–"
-                            binding.menuDivisionSub.text =
-                                user.division ?: "–"
-                            binding.menuPhoneSub.text =
+                            binding.employeeLine.setTextIfChanged(
+                                "No. induk ${user.employeeNumber}")
+                            binding.menuEmployeeSub.setTextIfChanged(
+                                user.employeeNumber ?: "–")
+                            binding.menuDivisionSub.setTextIfChanged(
+                                user.division ?: "–")
+                            binding.menuPhoneSub.setTextIfChanged(
                                 user.phone?.takeIf { it.isNotBlank() }
-                                    ?: "Belum diisi · ketuk untuk edit"
-                            binding.menuAddressSub.text =
+                                    ?: "Belum diisi · ketuk untuk edit")
+                            binding.menuAddressSub.setTextIfChanged(
                                 user.address?.takeIf { it.isNotBlank() }
-                                    ?: "Belum diisi · ketuk untuk edit"
-                            binding.name.text = user.name.ifBlank { "Pengguna" }
-                            binding.email.text = user.email.ifBlank { user.username }
+                                    ?: "Belum diisi · ketuk untuk edit")
+                            binding.name.setTextIfChanged(user.name.ifBlank { "Pengguna" })
+                            binding.email.setTextIfChanged(user.email.ifBlank { user.username })
                             binding.phoneLine.isVisible = !user.phone.isNullOrBlank()
-                            binding.phoneLine.text = user.phone
-                            binding.roleLine.text = listOf(user.position, user.division, user.role)
+                            binding.phoneLine.setTextIfChanged(user.phone)
+                            binding.roleLine.setTextIfChanged(listOf(user.position, user.division, user.role)
                                 .filter { !it.isNullOrBlank() }.joinToString(" · ")
-                                .ifBlank { "Karyawan" }
-                            binding.menuOfficeSub.text =
-                                dash?.office?.name ?: user.officeName ?: "–"
+                                .ifBlank { "Karyawan" })
+                            binding.menuOfficeSub.setTextIfChanged(
+                                dash?.office?.name ?: user.officeName ?: "–")
                             val shift = dash?.shift
-                            binding.menuPositionSub.text =
-                                user.position?.takeIf { it.isNotBlank() } ?: "–"
-                            binding.menuSupervisorSub.text = when {
+                            binding.menuPositionSub.setTextIfChanged(
+                                user.position?.takeIf { it.isNotBlank() } ?: "–")
+                            binding.menuSupervisorSub.setTextIfChanged(when {
                                 !user.supervisorName.isNullOrBlank() ->
                                     user.supervisorName
                                 user.canApprove && user.subordinateCount > 0 ->
                                     "Kamu atasan dari ${user.subordinateCount} karyawan"
                                 else -> "–"
-                            }
+                            })
                             binding.menuApproval.isVisible = user.canApprove
-                            if (user.canApprove) binding.menuApprovalSub.text =
+                            if (user.canApprove) binding.menuApprovalSub.setTextIfChanged(
                                 if ((dash?.pendingApprovals ?: 0) > 0)
                                     "${dash?.pendingApprovals} pengajuan menunggu"
-                                else "Pengajuan bawahan"
+                                else "Pengajuan bawahan")
                             currentShift = when {
                                 shift?.startTime != null && shift.endTime != null ->
                                     "${shift.name} · ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}"
                                 shift != null -> shift.name
                                 else -> user.shiftName
                             }
-                            binding.menuShiftSub.text = when {
+                            binding.menuShiftSub.setTextIfChanged(when {
                                 shift?.startTime != null && shift.endTime != null ->
                                     "${shift.name} · ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}"
                                 shift != null -> shift.name
                                 else -> user.shiftName ?: "–"
-                            }
+                            })
                         }
                         is UiState.Error -> {
                             binding.skeleton.root.isVisible = false
@@ -254,7 +255,7 @@ import kotlinx.coroutines.launch
     private fun setupThemeMenu() {
         fun render() {
             val context = context ?: return
-            binding.menuThemeSub.text = AppPrefs.themeLabel(context)
+            binding.menuThemeSub.setTextIfChanged(AppPrefs.themeLabel(context))
             binding.menuThemeIcon.setImageResource(
                 if (AppPrefs.themeMode(context) == "dark")
                     app.nezha.absensi.mobile.R.drawable.ic_sun
@@ -313,7 +314,7 @@ import kotlinx.coroutines.launch
     }
     private fun updateReminderSub() {
         val context = context ?: return
-        binding.menuReminderSub.text = if (AppPrefs.reminderEnabled(context))
+        binding.menuReminderSub.setTextIfChanged(if (AppPrefs.reminderEnabled(context)))
             "Aktif · ${AppPrefs.shiftText(context)}"
         else "Nonaktif"
     }
