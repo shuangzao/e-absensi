@@ -4,7 +4,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "app.nezha.absensi.mobile"
-        minSdk = 26; targetSdk = 35; versionCode = 30; versionName = "0.1.29"
+        minSdk = 26; targetSdk = 35; versionCode = 31; versionName = "0.1.30"
         // APK universal: satu file untuk HP 32-bit (armeabi-v7a) dan 64-bit.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         buildConfigField("String", "API_BASE", "\"http://109.123.235.168:8082/\"")
@@ -65,4 +65,5 @@ dependencies {
     implementation(libs.firebase.messaging)
     testImplementation(libs.junit)
 }
+
 
