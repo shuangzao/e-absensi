@@ -14,8 +14,8 @@
         <!-- Token standar Material/Threads: background != surface !=
              surfaceVariant, teks on*, outline hairline. Card memakai
              surface sehingga jelas beda dari background halaman. -->
-        <item name="colorBackground">@color/bg</item>
-        <item name="colorOnBackground">@color/text</item>
+        <item name="android:colorBackground">@color/bg</item>
+        
         <item name="colorSurfaceContainerLowest">@color/bg</item>
         <item name="colorSurfaceContainerLow">@color/surface</item>
         <item name="colorSurfaceContainer">@color/surface</item>
