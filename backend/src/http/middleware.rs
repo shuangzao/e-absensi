@@ -1,4 +1,4 @@
-use laravel::inertia::{self, Props, props};
+use laravel::inertia::{self, props, Props};
 use laravel::prelude::*;
 use serde_json::json;
 
@@ -17,8 +17,9 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
         .filter(|user| {
             crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default())
-                .is_admin_like()
-        });
+                .can_approve()
+        })
+        .map(users::strip_base_salary);
         Ok(props! {
             name => "E-Absensi Admin",
             auth => json!({ "user": user }),

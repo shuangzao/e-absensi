@@ -1,13 +1,14 @@
 import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
 
-const STATUSES = [
-    ['pending', 'Menunggu verifikasi'], ['verified', 'Terverifikasi'],
-    ['rejected', 'Ditolak'], ['expired', 'Kedaluwarsa'],
-];
+// Backend documents_create wajib attachment_base64 ATAU description
+// (form lama mengirim "notes" sehingga selalu 422). Status/formal
+// tidak ada di skema dokumen backend, jadi tidak ditampilkan/dikirim.
+// Persetujuan dokumen juga tidak ada di backend (hr_decide menolak
+// resource ini), jadi tidak ada tombol setujui/tolak palsu.
 const CATEGORIES = [
     ['ktp', 'KTP'], ['kk', 'Kartu Keluarga'], ['ijazah', 'Ijazah'],
     ['kontrak', 'Kontrak kerja'], ['sertifikat', 'Sertifikat'],
-    ['npwp', 'NPWP'], ['lainnya', 'Lainnya'],
+    ['npwp', 'NPWP'], ['umum', 'Umum'], ['lainnya', 'Lainnya'],
 ];
 
 export default function Documents() {
@@ -15,32 +16,40 @@ export default function Documents() {
         <HrResourcePage
             resource="documents"
             title="Dokumen"
-            sub="Dokumen karyawan: verifikasi berkas, masa berlaku, dan kelengkapan formal."
-            statuses={STATUSES}
-            approval
-            bulkApproval
+            sub="Dokumen karyawan: berkas privat, kategori, dan masa berlaku."
+            createRoles={['owner', 'hr']}
+            editRoles={['owner', 'hr']}
+            deleteRoles={['owner', 'hr']}
+            createLabel="+ Dokumen baru"
             columns={[
-                { key: ['title', 'name', 'filename', 'attachment_name'], label: 'Dokumen' },
-                { key: ['employee_name', 'user_name', 'owner_name'], label: 'Karyawan' },
+                { key: ['title', 'filename'], label: 'Dokumen' },
+                { key: 'employee_name', label: 'Karyawan' },
                 { key: 'category', label: 'Kategori',
                   render: (row, v) => CATEGORIES.find(([c]) => c === v)?.[1] ?? v ?? '-' },
-                { key: 'formal_verified', label: 'Formal terverifikasi', type: 'bool' },
+                { key: 'filename', label: 'Nama berkas' },
                 { key: 'expires_at', label: 'Berlaku s.d.', type: 'date' },
                 { key: 'created_at', label: 'Diunggah', type: 'datetime' },
-                { key: 'status', label: 'Status', type: 'status' },
             ]}
             fields={[
                 { name: 'title', label: 'Nama dokumen', required: true },
-                { name: 'user_id', label: 'ID karyawan pemilik', type: 'number', min: 0, required: true },
-                { name: 'category', label: 'Kategori', type: 'select', options: CATEGORIES, default: 'lainnya' },
+                { name: 'user_id', label: 'Karyawan pemilik', type: 'employee',
+                  required: true, modes: ['create'], emptyLabel: '— pilih karyawan —' },
+                { name: 'category', label: 'Kategori', type: 'select',
+                  options: CATEGORIES, default: 'lainnya' },
+                { name: 'attachment', label: 'Berkas dokumen (PDF/DOCX/JPG/PNG/WebP)',
+                  type: 'file', modes: ['create'],
+                  accept: '.pdf,.docx,.jpg,.jpeg,.png,.webp',
+                  hint: 'Tanpa berkas, keterangan di bawah wajib diisi dan disimpan sebagai dokumen teks.' },
+                { name: 'description', label: 'Keterangan', type: 'textarea', rows: 4,
+                  requiredUnless: 'attachment',
+                  hint: 'Wajib bila tidak ada berkas yang diunggah.' },
                 { name: 'expires_at', label: 'Berlaku sampai', type: 'date' },
-                { name: 'notes', label: 'Catatan', type: 'textarea', rows: 3 },
-                { name: 'status', label: 'Status', type: 'select', options: STATUSES, default: 'pending' },
             ]}
             detailExtra={(row) => {
-                const url = row.file_url ?? (row.file_path ? `/files/${row.file_path}` : null);
+                const url = row.download_url ?? row.file_url
+                    ?? (row.id ? `/api/documents/${row.id}/download` : null);
                 return url ? (
-                    <p><a className="hr-link" href={url} target="_blank" rel="noreferrer">Buka berkas dokumen</a></p>
+                    <p><a className="hr-link" href={url} target="_blank" rel="noreferrer">Unduh berkas dokumen</a></p>
                 ) : <p className="empty">Berkas belum terlampir pada data ini.</p>;
             }}
         />

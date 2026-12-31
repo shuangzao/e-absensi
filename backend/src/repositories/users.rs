@@ -3,7 +3,7 @@
 //! Bearer, nomor pegawai, dan pencarian login.
 
 use laravel::db::{self, col, values};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::now_string;
 use crate::domain::rbac::Role;
@@ -208,6 +208,15 @@ pub async fn users_json(order: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Buang gaji pokok dari JSON pengguna untuk batas non-admin:
+/// nominal gaji hanya slip unlock wajah+PIN / panel owner-HR.
+pub fn strip_base_salary(mut user: Value) -> Value {
+    if let Some(obj) = user.as_object_mut() {
+        obj.remove("base_salary");
+    }
+    user
+}
+
 pub async fn user_name(id: i64) -> String {
     User::query()
         .filter(User::id.eq(id))
@@ -235,6 +244,17 @@ pub async fn all_user_ids() -> Vec<i64> {
         .pluck(User::id)
         .await
         .unwrap_or_default()
+}
+
+/// Ganti hash kata sandi (upgrade KDF transparan saat login).
+pub async fn set_password_hash(user_id: i64, password_hash: &str) {
+    let _ = db::table("users")
+        .filter(col("id").eq(user_id))
+        .update(values! {
+            password_hash: password_hash,
+            updated_at: now_string(),
+        })
+        .await;
 }
 
 pub async fn base_salary_of(user_id: i64) -> Option<i64> {

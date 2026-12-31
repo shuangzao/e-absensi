@@ -3,9 +3,9 @@
 use laravel::prelude::*;
 
 use super::common::*;
-use crate::repositories::{holidays as holidays_repo, offices, users};
 use crate::http::handlers::body_json;
 use crate::http::{holidays, settings};
+use crate::repositories::{holidays as holidays_repo, offices, users};
 use crate::services::db;
 
 // ---------- Aksi Inertia (POST lalu redirect) ----------
@@ -20,8 +20,19 @@ async fn review_action(request: &Request, table: &str, approve: bool) -> Respons
     };
     let body = body_json(request);
     let note = body["note"].as_str().unwrap_or_default().trim();
-    match review(table, id, approve, admin["id"].as_i64().unwrap_or_default(), note).await {
-        Ok(v) => flash(&format!("Pengajuan {}.", v["status"].as_str().unwrap_or_default())),
+    match review(
+        table,
+        id,
+        approve,
+        admin["id"].as_i64().unwrap_or_default(),
+        note,
+    )
+    .await
+    {
+        Ok(v) => flash(&format!(
+            "Pengajuan {}.",
+            v["status"].as_str().unwrap_or_default()
+        )),
         Err(_) => flash("Pengajuan gagal diputuskan (mungkin sudah diputuskan)."),
     }
     redirect("/admin/approvals")
@@ -117,11 +128,14 @@ pub async fn delete_shift(request: Request) -> Response {
 }
 
 pub async fn update_employee_page(request: Request) -> Response {
-    if let Err(r) = require_admin(&request).await {
-        return r;
-    }
+    let admin = match require_admin(&request).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
     let updated = match path_id(&request, 2) {
-        Some(id) => update_employee(id, &body_json(&request)).await.is_ok(),
+        Some(id) => update_employee(&admin, id, &body_json(&request))
+            .await
+            .is_ok(),
         None => false,
     };
     if updated {
@@ -138,8 +152,13 @@ pub async fn reset_device(request: Request) -> Response {
     }
     if let Some(id) = path_id(&request, 2) {
         users::reset_device(id).await;
-        db::notify(id, "Ikatan perangkat direset",
-            "Admin mereset ikatan perangkat akun kamu. Login dari HP baru untuk mengikat ulang.", "system").await;
+        db::notify(
+            id,
+            "Ikatan perangkat direset",
+            "Admin mereset ikatan perangkat akun kamu. Login dari HP baru untuk mengikat ulang.",
+            "system",
+        )
+        .await;
         flash("Ikatan perangkat direset. Karyawan bisa mengikat HP baru.");
     }
     redirect("/admin/employees")
@@ -151,19 +170,25 @@ pub async fn reset_face(request: Request) -> Response {
     }
     if let Some(id) = path_id(&request, 2) {
         reset_face_data(id).await;
-        flash("Wajah, PIN, dan pengajuan ganti wajah pending dihapus. Karyawan wajib daftar ulang.");
+        flash(
+            "Wajah, PIN, dan pengajuan ganti wajah pending dihapus. Karyawan wajib daftar ulang.",
+        );
     }
     redirect("/admin/employees")
 }
-
 
 pub async fn create_holiday(request: Request) -> Response {
     let admin = match require_admin(&request).await {
         Ok(v) => v,
         Err(r) => return r,
     };
-    match holidays::save_holiday(None, &body_json(&request),
-                                 admin["id"].as_i64().unwrap_or_default()).await {
+    match holidays::save_holiday(
+        None,
+        &body_json(&request),
+        admin["id"].as_i64().unwrap_or_default(),
+    )
+    .await
+    {
         Ok(_) => flash("Hari libur ditambahkan."),
         Err(_) => flash("Hari libur gagal disimpan. Tanggal mungkin sudah tercatat."),
     }
@@ -175,8 +200,13 @@ pub async fn update_holiday(request: Request) -> Response {
         Ok(v) => v,
         Err(r) => return r,
     };
-    match holidays::save_holiday(path_id(&request, 2), &body_json(&request),
-                                 admin["id"].as_i64().unwrap_or_default()).await {
+    match holidays::save_holiday(
+        path_id(&request, 2),
+        &body_json(&request),
+        admin["id"].as_i64().unwrap_or_default(),
+    )
+    .await
+    {
         Ok(_) => flash("Hari libur diperbarui."),
         Err(_) => flash("Hari libur gagal diperbarui."),
     }
@@ -188,7 +218,8 @@ pub async fn delete_holiday(request: Request) -> Response {
         return r;
     }
     if let Some(id) = path_id(&request, 2) {
-        let month = holidays::holiday_json(id).await["date"].as_str()
+        let month = holidays::holiday_json(id).await["date"]
+            .as_str()
             .and_then(crate::services::cache::month_of_date);
         let _ = holidays_repo::delete_holiday(id).await;
         if let Some(month) = month {
@@ -198,7 +229,6 @@ pub async fn delete_holiday(request: Request) -> Response {
     }
     redirect("/admin/holidays")
 }
-
 
 pub async fn update_settings(request: Request) -> Response {
     if let Err(r) = require_admin(&request).await {
@@ -224,7 +254,6 @@ pub async fn reject_face_change(request: Request) -> Response {
     review_action(&request, "face_change_requests", false).await
 }
 
-
 pub async fn approve_attendance(request: Request) -> Response {
     review_action(&request, "attendances", true).await
 }
@@ -242,11 +271,10 @@ async fn registration_action(request: &Request, approve: bool) -> Response {
     };
     let body = body_json(request);
     let note = body["note"].as_str().unwrap_or_default().trim();
-    match review_registration(
-        id, approve, admin["id"].as_i64().unwrap_or_default(), note,
-    ).await {
-        Ok(v) if v["status"].as_str() == Some("approved") =>
-            flash("Pendaftaran diterima. Notifikasi lanjut sudah dikirim ke karyawan."),
+    match review_registration(id, approve, admin["id"].as_i64().unwrap_or_default(), note).await {
+        Ok(v) if v["status"].as_str() == Some("approved") => {
+            flash("Pendaftaran diterima. Notifikasi lanjut sudah dikirim ke karyawan.")
+        }
         Ok(_) => flash("Pendaftaran ditolak. Notifikasi sudah dikirim ke pendaftar."),
         Err(_) => flash("Pendaftaran gagal diputuskan (mungkin sudah diputuskan)."),
     }

@@ -3,7 +3,7 @@
 //! repository (ORM/query builder bawaan Laravel-Rust).
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::repositories::{offices, users};
 use crate::services::clock;
@@ -20,10 +20,7 @@ pub(crate) fn resp(status: u16, body: Value) -> Response {
 /// (proxy meneruskan X-Forwarded-Proto: https). Tanpa itu header
 /// tidak dikirim agar HTTP lokal tidak terkunci browser.
 pub(crate) fn with_hsts(request: &Request, response: Response) -> Response {
-    let forwarded_https = request
-        .header("x-forwarded-proto")
-        .is_some_and(|v| v.split(',').next().map(str::trim) == Some("https"));
-    if forwarded_https {
+    if crate::http::v020_common::request_is_https(request) {
         response.with_header(
             "strict-transport-security",
             "max-age=31536000; includeSubDomains",
@@ -160,13 +157,29 @@ pub(crate) async fn issue_token_device(user_id: i64, device: Option<&str>) -> St
     users::issue_token(user_id, device).await
 }
 
+/// JSON pengguna untuk klien non-admin: tanpa gaji pokok.
 pub(crate) async fn user_json(id: i64) -> Value {
+    users::strip_base_salary(users::user_json(id).await)
+}
+
+/// JSON pengguna lengkap (termasuk gaji pokok) HANYA panel/API
+/// owner-HR yang sudah memeriksa admin-like.
+pub(crate) async fn user_json_admin(id: i64) -> Value {
     users::user_json(id).await
 }
 
 /// Semua pengguna dalam satu query. `order` hanya dari daftar putih
 /// internal (bukan masukan pengguna).
 pub(crate) async fn users_json(order: &str) -> Vec<Value> {
+    users::users_json(order)
+        .await
+        .into_iter()
+        .map(users::strip_base_salary)
+        .collect()
+}
+
+/// Daftar pengguna lengkap hanya untuk panel owner-HR.
+pub(crate) async fn users_json_admin(order: &str) -> Vec<Value> {
     users::users_json(order).await
 }
 
@@ -197,8 +210,42 @@ pub(crate) fn query_param(request: &Request, key: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
-        (k == key).then(|| v.to_string())
+        (percent_decode(k) == key).then(|| percent_decode(v))
     })
+}
+
+/// Percent-decode query string (+ = spasi); urutan %xx tidak sah
+/// dibiarkan apa adanya, hasil bukan UTF-8 diganti lossy.
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hex = |b: u8| (b as char).to_digit(16);
+                match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                    (Some(hi), Some(lo)) => {
+                        out.push((hi * 16 + lo) as u8);
+                        i += 3;
+                    }
+                    _ => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub(crate) fn month_param(request: &Request) -> String {

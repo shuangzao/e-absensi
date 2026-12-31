@@ -2,12 +2,12 @@
 //! wajah) + handler pendaftaran/status wajah dengan PIN.
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::common::*;
 use crate::infrastructure::notifications;
 use crate::repositories::{attendances, face as face_repo, offices};
-use crate::services::{auth as authsvc, db, face, geo};
+use crate::services::{auth as authsvc, db, face, geo, security};
 
 // ---------- Absensi: geofence + anti fake GPS + selfie ----------
 
@@ -516,14 +516,32 @@ pub async fn face_enroll(request: Request) -> Response {
     if !valid_pin(&pin) {
         return err_code(422, "pin_invalid", "PIN wajah harus tepat 6 digit angka.");
     }
+    let pin_key = security::attempt_key(&request, "face-pin", &user_id.to_string());
+    if let Err(r) = security::check_not_locked(&pin_key).await {
+        return r;
+    }
     match &existing_pin_hash {
         Some(hash) => {
             if !authsvc::verify_password(&pin, hash) {
+                if let Some(locked) = security::record_failure(
+                    &pin_key,
+                    security::PIN_MAX_FAILURES,
+                    security::WINDOW_SECONDS,
+                    security::LOCK_SECONDS,
+                )
+                .await
+                {
+                    return locked;
+                }
                 return err_code(
                     403,
                     "pin_invalid",
                     "PIN wajah salah. Pengajuan ganti wajah ditolak.",
                 );
+            }
+            security::clear(&pin_key).await;
+            if authsvc::needs_rehash(hash) {
+                face_repo::set_pin_hash(user_id, &authsvc::hash_password(&pin)).await;
             }
         }
         None => {
@@ -621,6 +639,17 @@ pub(crate) async fn verify_face(user_id: i64, body: &Value) -> Result<(f64, Stri
     if !face::face_required() {
         return Ok((1.0, String::new()));
     }
+    verify_face_strict(user_id, body).await
+}
+
+/// Verifikasi wajah TANPA pengecualian FACE_REQUIRED: gerbang
+/// slip gaji tidak boleh ikut mati oleh saklar darurat absensi.
+/// Template kandidat wajib cocok template terdaftar di server +
+/// liveness kedip; flag klien saja tidak pernah cukup.
+pub(crate) async fn verify_face_strict(
+    user_id: i64,
+    body: &Value,
+) -> Result<(f64, String), ApiError> {
     // Liveness kedip wajib tiap selfie absen (foto tidak berkedip).
     if body["liveness"].as_str() != Some("blink") {
         return Err(api_err_code(

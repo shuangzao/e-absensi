@@ -246,3 +246,7 @@ form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,
     .hr-detail > div { grid-template-columns: 1fr; gap: 2px; }
     .hr-table-wrap td .row-actions { flex-wrap: wrap; }
 }
+.hr-decision {
+    background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--ok);
+    border-radius: 12px; padding: 12px 14px; font-weight: 700;
+}

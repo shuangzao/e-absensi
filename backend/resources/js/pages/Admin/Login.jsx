@@ -5,8 +5,11 @@ export default function Login({ error }) {
 
     const submit = (e) => {
         e.preventDefault();
-        form.post('/admin/login');
+        // Error server (termasuk 429 throttle login) ditampilkan apa
+        // adanya lewat prop error / form.errors; tidak ditebak panel.
+        form.post('/admin/login', { preserveScroll: true });
     };
+    const serverError = error ?? form.errors?.username ?? form.errors?.password;
 
     return (
         <div className="login-wrap">
@@ -14,7 +17,7 @@ export default function Login({ error }) {
                 <h1>E-Absensi Admin</h1>
                 <p className="sub">Masuk dengan akun administrator.</p>
                 <form onSubmit={submit}>
-                    {error ? <div className="error">{error}</div> : null}
+                    {serverError ? <div className="error" role="alert">{serverError}</div> : null}
                     <div className="field">
                         <label htmlFor="username">Username</label>
                         <input

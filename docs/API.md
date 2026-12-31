@@ -374,3 +374,49 @@ menerima flag tunggal Android `formal:true`/`formal_face:true`
 (pose formal divalidasi klien) selain `formal_checks` rinci;
 panel admin boleh memanggil API HR dengan cookie sesi admin
 HttpOnly SameSite=Lax yang sama (hanya akun owner/HR/admin lama).
+
+### Kontrak keamanan v0.2.1
+
+- Slip gaji: daftar generik/`GET api/payslips` non-admin terkunci
+  (`locked:true`, tanpa components/gross/deduction/net/file_path).
+  `GET api/payroll` ringkasan terkunci tanpa nominal. JSON user
+  non-admin tanpa `base_salary`; JSON lembur non-admin tanpa
+  snapshot gaji/tarif jam.
+- Unlock/download slip wajib `pin` 6 digit + template wajah
+  (`face_template`/`template` array) yang cocok terdaftar +
+  `liveness:"blink"`. Flag `face_verified` saja ditolak.
+  PIN salah berulang: lockout persisten, respons 429
+  `too_many_attempts` + `Retry-After`.
+- `unlock_token` sekali pakai, umur 300 detik, terikat
+  user+slip+sesi: `GET api/payslips/{id}/pdf?unlock_token=...`.
+  Pemakaian kedua ditolak 403.
+- Cookie panel `eabsensi_admin` HttpOnly SameSite=Lax, Secure
+  hanya HTTPS. Mutasi berbasis cookie wajib header
+  `X-XSRF-TOKEN` sama dengan cookie `XSRF-TOKEN`, atau request
+  same-origin (Origin/Referer/Sec-Fetch-Site). Bearer bebas CSRF.
+  Login panel: owner/HR penuh; manager/supervisor hanya halaman
+  tugas/WFH/reimbursement/pengumuman lingkup bawahannya.
+- Role owner/HR hanya diubah owner; HR tidak bisa menaikkan
+  diri/sesama; semua perubahan role diaudit
+  `employee.role_change`.
+- RBAC generik: issue/pay slip, aset, survei, pengumuman
+  kelola = owner/HR. Manager/supervisor hanya bawahan/divisi
+  yang dipimpin. Edit slip menurut `id` (user/periode tidak bisa
+  diganti lewat edit), error DB dipropagasi jujur.
+- Pengumuman `audience: all|division|office` eksplisit;
+  office/division hanya terlihat anggota audiens itu.
+- Pinjam aset menerima `user_id`/`employee_id`/`borrower_id`;
+  peminjam eksplisit dihormati; satu pinjaman aktif per aset
+  (race ditolak konflik). Survei anonim tetap satu respons per
+  pengguna (dedup hash). WFH overlap dicek atomik.
+- Finish lembur idempotent: pengulangan mengembalikan sesi
+  selesai (`idempotent:true`) tanpa baris lembur kedua.
+- CORS hanya origin `CORS_ALLOWED_ORIGINS`/`APP_URL`/localhost
+  dev; CSP + header keamanan global; HSTS hanya HTTPS nyata.
+- Chat: JID `user-{id}@{XMPP_DOMAIN}`, JWT `sub`+`jid` JID
+  penuh, secret `XMPP_JWT_SECRET` atau berkas JWK
+  `XMPP_JWT_KEY_PATH`; alias lama `XMPP_HOST`/`XMPP_WS_URL`
+  tetap dibaca.
+- Hash password/PIN baru PBKDF2-HMAC-SHA256 600.000 iterasi;
+  hash lama diverifikasi lalu di-upgrade transparan.
+  Login/register/Google/PIN punya throttle+lockout persisten.

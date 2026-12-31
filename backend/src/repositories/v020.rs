@@ -6,7 +6,7 @@
 //! di berkas ini.
 
 use laravel::db::{self, col, values};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::now_string;
 use crate::domain::hr::decision_label;
@@ -503,30 +503,65 @@ pub async fn wfh_overlap_count(user_id: i64, start: &str, end: &str) -> i64 {
         .unwrap_or(0) as i64
 }
 
-pub async fn insert_wfh(
+/// Hasil insert WFH atomik: tumpang tindih diperiksa di dalam
+/// transaksi yang sama dengan insert, jadi dua pengajuan bersamaan
+/// tidak bisa sama-sama lolos pemeriksaan overlap.
+pub enum WfhInsert {
+    Created(i64),
+    Overlap,
+    Failed,
+}
+
+pub async fn insert_wfh_checked(
     user_id: i64,
     start_date: &str,
     end_date: &str,
     reason: &str,
     location_note: &str,
-) -> Option<i64> {
-    let now = now_string();
-    db::table("wfh_requests")
-        .insert_get_id(
-            values! {
-                user_id: user_id,
-                start_date: start_date,
-                end_date: end_date,
-                reason: reason,
-                location_note: location_note,
-                status: "pending",
-                created_at: now.clone(),
-                updated_at: now,
-            },
-            "id",
-        )
-        .await
-        .ok()
+) -> WfhInsert {
+    let (start, end, reason, note) = (
+        start_date.to_string(),
+        end_date.to_string(),
+        reason.to_string(),
+        location_note.to_string(),
+    );
+    let result = db::transaction(async move |_tx| {
+        let overlap = db::table("wfh_requests")
+            .filter(
+                col("user_id").eq(user_id)
+                    & col("status").is_in(["pending", "disetujui"])
+                    & col("start_date").le(end.as_str())
+                    & col("end_date").ge(start.as_str()),
+            )
+            .count()
+            .await
+            .unwrap_or(0);
+        if overlap > 0 {
+            return Ok(WfhInsert::Overlap);
+        }
+        let now = now_string();
+        match db::table("wfh_requests")
+            .insert_get_id(
+                values! {
+                    user_id: user_id,
+                    start_date: start.as_str(),
+                    end_date: end.as_str(),
+                    reason: reason.as_str(),
+                    location_note: note.as_str(),
+                    status: "pending",
+                    created_at: now.clone(),
+                    updated_at: now,
+                },
+                "id",
+            )
+            .await
+        {
+            Ok(id) => Ok(WfhInsert::Created(id)),
+            Err(error) => Err(error),
+        }
+    })
+    .await;
+    result.unwrap_or(WfhInsert::Failed)
 }
 
 /// (user_id, status) pemilik pengajuan WFH.
@@ -666,12 +701,20 @@ pub async fn task_json(id: i64) -> Value {
         .unwrap_or_else(|| json!(null))
 }
 
-/// Tugas yang terlihat aktor: miliknya, divisi-nya, yang ia beri,
-/// atau semua bila admin/HR.
+/// Tugas yang terlihat aktor: miliknya, yang ia beri, tugas
+/// bawahan langsungnya, dan tugas divisi yang ia pimpin
+/// (division_id hanya diteruskan handler bila aktor memimpin
+/// divisi itu; anggota biasa tidak melihat semua tugas divisi),
+/// atau semua bila owner/HR.
 pub async fn tasks_visible(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
     let mut query = task_query().order_by(col("t.id").desc()).limit(200);
     if !see_all {
-        let mut condition = col("t.assignee_id").eq(user_id) | col("t.assigned_by").eq(user_id);
+        let subordinates = db::table("users")
+            .select(["id"])
+            .filter(col("supervisor_id").eq(user_id));
+        let mut condition = col("t.assignee_id").eq(user_id)
+            | col("t.assigned_by").eq(user_id)
+            | col("t.assignee_id").is_in(subordinates);
         if let Some(division_id) = division_id {
             condition = condition | col("t.division_id").eq(division_id);
         }
@@ -825,15 +868,20 @@ pub async fn progress_list(task_id: i64) -> Vec<Value> {
 }
 
 /// Laporan progress yang terlihat pengguna: milik sendiri, pada
-/// tugas yang ia berikan, atau tugas divisinya. Owner/HR/manager
-/// melihat semua (see_all dari handler).
+/// tugas yang ia berikan, laporan bawahan langsung, atau tugas
+/// divisi yang ia pimpin. Hanya owner/HR melihat semua.
 pub async fn progress_visible(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
     let mut query = progress_query()
         .join("tasks as t", col("t.id").eq(col("p.task_id")))
         .order_by(col("p.id").desc())
         .limit(200);
     if !see_all {
-        let mut condition = col("p.user_id").eq(user_id) | col("t.assigned_by").eq(user_id);
+        let subordinates = db::table("users")
+            .select(["id"])
+            .filter(col("supervisor_id").eq(user_id));
+        let mut condition = col("p.user_id").eq(user_id)
+            | col("t.assigned_by").eq(user_id)
+            | col("p.user_id").is_in(subordinates);
         if let Some(division_id) = division_id {
             condition = condition | col("t.division_id").eq(division_id);
         }
@@ -922,6 +970,8 @@ row!(AnnouncementRow {
     audience: String,
     division_id: Option<i64>,
     division_name: Option<String>,
+    office_id: Option<i64>,
+    office_name: Option<String>,
     created_by: Option<i64>,
     creator_name: Option<String>,
     pinned: i64,
@@ -941,6 +991,8 @@ fn announcement_query() -> db::Builder {
             "a.audience as audience",
             "a.division_id as division_id",
             "d.name as division_name",
+            "a.office_id as office_id",
+            "o.name as office_name",
             "a.created_by as created_by",
             "u.name as creator_name",
             "a.pinned as pinned",
@@ -951,6 +1003,7 @@ fn announcement_query() -> db::Builder {
             "a.updated_at as updated_at",
         ])
         .left_join("divisions as d", col("d.id").eq(col("a.division_id")))
+        .left_join("offices as o", col("o.id").eq(col("a.office_id")))
         .left_join("users as u", col("u.id").eq(col("a.created_by")))
 }
 
@@ -960,9 +1013,15 @@ fn announcement_json_from(row: AnnouncementRow) -> Value {
     item
 }
 
-/// Pengumuman untuk aktor: semua karyawan + divisi aktor, belum
-/// kedaluwarsa. Pengelola melihat semuanya termasuk kedaluwarsa.
-pub async fn announcements_for(division_id: Option<i64>, manage: bool, today: &str) -> Vec<Value> {
+/// Pengumuman untuk aktor: audiens semua, divisi aktor, atau
+/// kantor aktor, belum kedaluwarsa. Pengelola (owner/HR) melihat
+/// semuanya termasuk draft/kedaluwarsa.
+pub async fn announcements_for(
+    division_id: Option<i64>,
+    office_id: Option<i64>,
+    manage: bool,
+    today: &str,
+) -> Vec<Value> {
     let mut query = announcement_query()
         .order_by(col("a.pinned").desc())
         .order_by(col("a.id").desc())
@@ -970,7 +1029,12 @@ pub async fn announcements_for(division_id: Option<i64>, manage: bool, today: &s
     if !manage {
         let mut condition = col("a.audience").eq("all");
         if let Some(division_id) = division_id {
-            condition = condition | col("a.division_id").eq(division_id);
+            condition = condition
+                | (col("a.audience").eq("division") & col("a.division_id").eq(division_id));
+        }
+        if let Some(office_id) = office_id {
+            condition =
+                condition | (col("a.audience").eq("office") & col("a.office_id").eq(office_id));
         }
         query = query.filter(
             condition
@@ -1003,6 +1067,7 @@ pub struct NewAnnouncement<'a> {
     pub body: &'a str,
     pub audience: &'a str,
     pub division_id: Option<i64>,
+    pub office_id: Option<i64>,
     pub created_by: i64,
     pub pinned: bool,
     pub status: &'a str,
@@ -1018,6 +1083,7 @@ pub async fn insert_announcement(item: &NewAnnouncement<'_>) -> Option<i64> {
                 body: item.body,
                 audience: item.audience,
                 division_id: item.division_id,
+                office_id: item.office_id,
                 created_by: item.created_by,
                 pinned: if item.pinned { 1i64 } else { 0 },
                 status: item.status,
@@ -1225,11 +1291,9 @@ fn reimbursement_query() -> db::Builder {
 
 fn reimbursement_json_from(row: ReimbursementRow) -> Value {
     let mut item = with_decision(row.into_json());
-    item["has_evidence"] = json!(
-        item["attachment_path"]
-            .as_str()
-            .is_some_and(|v| !v.is_empty())
-    );
+    item["has_evidence"] = json!(item["attachment_path"]
+        .as_str()
+        .is_some_and(|v| !v.is_empty()));
     item["attachment_url"] = json!(files::url_of(
         "attachments",
         item["attachment_path"].as_str()
@@ -1544,47 +1608,113 @@ pub async fn active_loan_for_asset(asset_id: i64) -> bool {
         .unwrap_or(false)
 }
 
-pub async fn insert_asset_loan(
+/// Pinjam aset atomik: klaim status aset available->borrowed,
+/// insert loan, satu transaksi. Indeks unik parsial satu loan
+/// aktif per aset (migrasi v0.2.1) adalah pengaman terakhir;
+/// dua request bersamaan tidak bisa sama-sama berhasil.
+pub enum AssetBorrow {
+    Created(i64),
+    Unavailable,
+    Failed,
+}
+
+pub async fn borrow_asset_atomic(
     asset_id: i64,
     user_id: i64,
     due_at: Option<&str>,
     condition_out: &str,
     notes: &str,
     approved_by: i64,
-) -> Option<i64> {
-    let now = now_string();
-    db::table("asset_loans")
-        .insert_get_id(
-            values! {
-                asset_id: asset_id,
-                user_id: user_id,
-                borrowed_at: now.clone(),
-                due_at: due_at,
-                condition_out: condition_out,
-                notes: notes,
+) -> AssetBorrow {
+    let (due, condition, notes) = (
+        due_at.map(str::to_string),
+        condition_out.to_string(),
+        notes.to_string(),
+    );
+    let result = db::transaction(async move |_tx| {
+        let now = now_string();
+        let claimed = db::table("assets")
+            .filter(col("id").eq(asset_id) & col("status").eq("available"))
+            .update(values! {
                 status: "borrowed",
-                approved_by: approved_by,
-                created_at: now.clone(),
-                updated_at: now,
-            },
-            "id",
-        )
-        .await
-        .ok()
+                condition: condition.as_str(),
+                updated_at: now.clone(),
+            })
+            .await
+            .unwrap_or(0);
+        if claimed != 1 {
+            return Ok(AssetBorrow::Unavailable);
+        }
+        match db::table("asset_loans")
+            .insert_get_id(
+                values! {
+                    asset_id: asset_id,
+                    user_id: user_id,
+                    borrowed_at: now.clone(),
+                    due_at: due.as_deref(),
+                    condition_out: condition.as_str(),
+                    notes: notes.as_str(),
+                    status: "borrowed",
+                    approved_by: approved_by,
+                    created_at: now.clone(),
+                    updated_at: now,
+                },
+                "id",
+            )
+            .await
+        {
+            Ok(id) => Ok(AssetBorrow::Created(id)),
+            Err(error) => Err(error),
+        }
+    })
+    .await;
+    result.unwrap_or(AssetBorrow::Failed)
 }
 
-pub async fn return_asset_loan(id: i64, condition_in: &str) -> u64 {
-    let now = now_string();
-    db::table("asset_loans")
-        .filter(col("id").eq(id) & col("status").eq("borrowed"))
-        .update(values! {
-            status: "returned",
-            returned_at: now.clone(),
-            condition_in: condition_in,
-            updated_at: now,
-        })
-        .await
-        .unwrap_or(0)
+/// Kembalikan aset atomik: transisi loan borrowed->returned dan
+/// status aset borrowed->available satu transaksi.
+pub async fn return_asset_loan_atomic(id: i64, condition_in: &str) -> u64 {
+    let condition = condition_in.to_string();
+    let result = db::transaction(async move |_tx| {
+        #[derive(db::FromRow)]
+        struct Row {
+            asset_id: i64,
+        }
+        let Some(loan) = db::table("asset_loans")
+            .select(["asset_id"])
+            .filter(col("id").eq(id) & col("status").eq("borrowed"))
+            .first::<Row>()
+            .await
+            .ok()
+            .flatten()
+        else {
+            return Ok(0u64);
+        };
+        let now = now_string();
+        let updated = db::table("asset_loans")
+            .filter(col("id").eq(id) & col("status").eq("borrowed"))
+            .update(values! {
+                status: "returned",
+                returned_at: now.clone(),
+                condition_in: condition.as_str(),
+                updated_at: now.clone(),
+            })
+            .await
+            .unwrap_or(0);
+        if updated == 1 {
+            db::table("assets")
+                .filter(col("id").eq(loan.asset_id))
+                .update(values! {
+                    status: "available",
+                    condition: condition.as_str(),
+                    updated_at: now,
+                })
+                .await?;
+        }
+        Ok(updated)
+    })
+    .await;
+    result.unwrap_or(0)
 }
 
 // ---------- Survei ----------
@@ -1703,9 +1833,25 @@ pub async fn update_survey_status(id: i64, status: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Hash dedup respons survei: HMAC atas (survey, user) dengan
+/// kunci aplikasi; tidak mengungkap identitas, tetapi indeks unik
+/// (survey_id, dedup_hash) menegakkan satu orang satu respons
+/// termasuk survei anonim yang user_id-nya NULL.
+pub fn survey_dedup_hash(survey_id: i64, user_id: i64) -> String {
+    let key = std::env::var("APP_KEY").unwrap_or_default();
+    crate::services::auth::hmac_sha256_hex(
+        key.as_bytes(),
+        format!("survey-response:{survey_id}:{user_id}").as_bytes(),
+    )
+}
+
 pub async fn survey_has_responded(survey_id: i64, user_id: i64) -> bool {
     db::table("survey_responses")
-        .filter(col("survey_id").eq(survey_id) & col("user_id").eq(user_id))
+        .filter(
+            col("survey_id").eq(survey_id)
+                & (col("user_id").eq(user_id)
+                    | col("dedup_hash").eq(survey_dedup_hash(survey_id, user_id))),
+        )
         .exists()
         .await
         .unwrap_or(false)
@@ -1716,6 +1862,7 @@ pub async fn insert_survey_response(
     user_id: Option<i64>,
     answers_json: String,
     anonymous: bool,
+    dedup_user_id: i64,
 ) -> Option<i64> {
     let now = now_string();
     db::table("survey_responses")
@@ -1723,6 +1870,7 @@ pub async fn insert_survey_response(
             values! {
                 survey_id: survey_id,
                 user_id: user_id,
+                dedup_hash: survey_dedup_hash(survey_id, dedup_user_id),
                 answers_json: answers_json,
                 anonymous: if anonymous { 1i64 } else { 0 },
                 created_at: now.clone(),
@@ -1828,6 +1976,26 @@ fn payslip_json_from(row: PayslipRow) -> Value {
     item
 }
 
+/// Bentuk terkunci untuk pemilik/non-admin: metadata saja, tanpa
+/// komponen/nominal/berkas. Nominal hanya keluar lewat unlock
+/// wajah+PIN (atau panel owner/HR).
+pub fn payslip_locked_json(mut item: Value) -> Value {
+    if let Some(obj) = item.as_object_mut() {
+        for key in [
+            "components",
+            "components_json",
+            "gross_amount",
+            "deduction_amount",
+            "net_amount",
+            "file_path",
+        ] {
+            obj.remove(key);
+        }
+    }
+    item["locked"] = json!(true);
+    item
+}
+
 pub async fn payslip_json(id: i64) -> Value {
     payslip_query()
         .filter(col("p.id").eq(id))
@@ -1883,7 +2051,9 @@ pub struct PayslipInput<'a> {
 }
 
 /// Upsert per (user_id, period): menerbitkan ulang periode yang
-/// sama memperbarui slip, bukan menggandakannya.
+/// sama memperbarui slip, bukan menggandakannya. Error database
+/// DIPROPAGASI (None) — tidak lagi ditelan menjadi sukses palsu
+/// dengan mengembalikan baris lama.
 pub async fn upsert_payslip(item: &PayslipInput<'_>) -> Option<i64> {
     let now = now_string();
     let published_at = if item.status == "draft" {
@@ -1891,7 +2061,7 @@ pub async fn upsert_payslip(item: &PayslipInput<'_>) -> Option<i64> {
     } else {
         Some(now.clone())
     };
-    let _ = db::table("payslips")
+    db::table("payslips")
         .upsert(
             values! {
                 user_id: item.user_id,
@@ -1920,7 +2090,8 @@ pub async fn upsert_payslip(item: &PayslipInput<'_>) -> Option<i64> {
                 updated_at: now,
             },
         )
-        .await;
+        .await
+        .ok()?;
     #[derive(db::FromRow)]
     struct Row {
         id: i64,
@@ -1933,6 +2104,50 @@ pub async fn upsert_payslip(item: &PayslipInput<'_>) -> Option<i64> {
         .ok()
         .flatten()
         .map(|r| r.id)
+}
+
+/// Edit slip BENAR-BENAR menurut id (panel admin): pemilik dan
+/// periode tidak bisa diganti diam-diam lewat edit; tabrakan
+/// (user, period) dengan slip lain gagal jujur. Mengembalikan
+/// jumlah baris berubah (0 = tidak ada / konflik).
+pub async fn update_payslip_by_id(id: i64, item: &PayslipInput<'_>) -> Result<u64, ()> {
+    #[derive(db::FromRow)]
+    struct Row {
+        user_id: i64,
+        period: String,
+    }
+    let existing = db::table("payslips")
+        .select(["user_id", "period"])
+        .filter(col("id").eq(id))
+        .first::<Row>()
+        .await
+        .map_err(|_| ())?
+        .ok_or(())?;
+    if existing.user_id != item.user_id || existing.period != item.period {
+        // Edit tidak boleh memindahkan slip ke karyawan/periode
+        // lain; itu pembuatan slip baru, bukan edit.
+        return Err(());
+    }
+    let now = now_string();
+    let published_at = if item.status == "draft" {
+        None
+    } else {
+        Some(now.clone())
+    };
+    db::table("payslips")
+        .filter(col("id").eq(id))
+        .update(values! {
+            components_json: item.components_json.clone(),
+            gross_amount: item.gross_amount,
+            deduction_amount: item.deduction_amount,
+            net_amount: item.net_amount,
+            status: item.status,
+            pay_date: item.pay_date,
+            published_at: published_at,
+            updated_at: now,
+        })
+        .await
+        .map_err(|_| ())
 }
 
 // ---------- Absen lembur terpisah ----------
@@ -2131,6 +2346,202 @@ pub async fn decide_overtime_session(id: i64, status: &str, reviewer_id: i64, no
         .unwrap_or(0)
 }
 
+/// Selesai sesi lembur ATOMIK + idempotent: klaim transisi
+/// active->pending, insert baris lembur resmi, tautkan
+/// overtime_id + amount — satu transaksi. Finish kedua (balapan/
+/// retry) melihat sesi sudah pending dan mengembalikan sesi yang
+/// sama TANPA baris lembur kedua. Insert gagal = rollback penuh,
+/// sesi tetap active (tidak ada sukses palsu amount 0).
+pub enum OvertimeFinish {
+    Finished(i64),
+    AlreadyFinished(i64),
+    NotActive,
+    Failed,
+}
+
+pub async fn finish_overtime_atomic(
+    session_id: i64,
+    user_id: i64,
+    finish: &OvertimeSessionFinish<'_>,
+    overtime: &super::leave_overtime::NewOvertimeRow<'_>,
+) -> OvertimeFinish {
+    let finished_at = finish.finished_at.clone();
+    let (lat, lng, minutes) = (finish.lat, finish.lng, finish.minutes);
+    let selfie_path = finish.selfie_path.to_string();
+    let selfie_hash = finish.selfie_hash.to_string();
+    // Salin baris lembur ke owned agar bisa masuk closure transaksi.
+    let row = (
+        overtime.date.to_string(),
+        overtime.start_time.to_string(),
+        overtime.end_time.to_string(),
+        overtime.hours,
+        overtime.reason.to_string(),
+        overtime.amount,
+        overtime.source.to_string(),
+        overtime.minutes,
+        overtime.base_salary_snapshot,
+        overtime.rate_divisor,
+        overtime.first_multiplier,
+        overtime.next_multiplier,
+        overtime.hourly_rate,
+        overtime.first_hours,
+        overtime.next_hours,
+        overtime.first_amount,
+        overtime.next_amount,
+    );
+    let result = db::transaction(async move |_tx| {
+        #[derive(db::FromRow)]
+        struct Row {
+            status: String,
+            overtime_id: Option<i64>,
+        }
+        let Some(session) = db::table("overtime_sessions")
+            .select(["status", "overtime_id"])
+            .filter(col("id").eq(session_id) & col("user_id").eq(user_id))
+            .first::<Row>()
+            .await
+            .ok()
+            .flatten()
+        else {
+            return Ok(OvertimeFinish::NotActive);
+        };
+        if session.status != "active" {
+            // Idempotent: sudah selesai sebelumnya (pending/
+            // disetujui/ditolak) -> kembalikan apa adanya.
+            return Ok(match session.overtime_id {
+                Some(_) => OvertimeFinish::AlreadyFinished(session_id),
+                None => OvertimeFinish::NotActive,
+            });
+        }
+        let now = now_string();
+        let claimed = db::table("overtime_sessions")
+            .filter(col("id").eq(session_id) & col("status").eq("active"))
+            .update(values! {
+                finished_at: finished_at.clone(),
+                finish_lat: lat,
+                finish_lng: lng,
+                finish_selfie_path: selfie_path.as_str(),
+                finish_selfie_hash: selfie_hash.as_str(),
+                minutes: minutes,
+                status: "pending",
+                updated_at: now.clone(),
+            })
+            .await
+            .unwrap_or(0);
+        if claimed != 1 {
+            return Ok(OvertimeFinish::AlreadyFinished(session_id));
+        }
+        let overtime_id =
+            super::leave_overtime::insert_overtime(&super::leave_overtime::NewOvertimeRow {
+                user_id,
+                date: &row.0,
+                start_time: &row.1,
+                end_time: &row.2,
+                hours: row.3,
+                reason: &row.4,
+                amount: row.5,
+                source: &row.6,
+                attendance_id: None,
+                minutes: row.7,
+                evidence_selfie_path: Some(selfie_path.as_str()),
+                evidence_selfie_hash: Some(selfie_hash.as_str()),
+                evidence_lat: Some(lat),
+                evidence_lng: Some(lng),
+                base_salary_snapshot: row.8,
+                rate_divisor: row.9,
+                first_multiplier: row.10,
+                next_multiplier: row.11,
+                hourly_rate: row.12,
+                first_hours: row.13,
+                next_hours: row.14,
+                first_amount: row.15,
+                next_amount: row.16,
+                attachment_name: None,
+                attachment_path: None,
+                attachment_mime: None,
+            })
+            .await;
+        let Some(overtime_id) = overtime_id else {
+            // Rollback: sesi kembali active, tidak ada baris yatim.
+            return Err(laravel::Error::msg("baris lembur resmi gagal disimpan"));
+        };
+        db::table("overtime_sessions")
+            .filter(col("id").eq(session_id))
+            .update(values! {
+                overtime_id: overtime_id,
+                amount: row.5,
+                updated_at: now_string(),
+            })
+            .await?;
+        Ok(OvertimeFinish::Finished(session_id))
+    })
+    .await;
+    result.unwrap_or(OvertimeFinish::Failed)
+}
+
+/// Putuskan sesi + baris lembur resmi ATOMIK: keduanya berubah
+/// atau tidak sama sekali, tidak pernah divergen.
+pub async fn decide_overtime_atomic(
+    session_id: i64,
+    status: &str,
+    reviewer_id: i64,
+    note: &str,
+) -> u64 {
+    let (status, note) = (status.to_string(), note.to_string());
+    let result = db::transaction(async move |_tx| {
+        #[derive(db::FromRow)]
+        struct Row {
+            overtime_id: Option<i64>,
+        }
+        let Some(session) = db::table("overtime_sessions")
+            .select(["overtime_id"])
+            .filter(col("id").eq(session_id) & col("status").eq("pending"))
+            .first::<Row>()
+            .await
+            .ok()
+            .flatten()
+        else {
+            return Ok(0u64);
+        };
+        let now = now_string();
+        let updated = db::table("overtime_sessions")
+            .filter(col("id").eq(session_id) & col("status").eq("pending"))
+            .update(values! {
+                status: status.as_str(),
+                reviewed_by: reviewer_id,
+                reviewed_at: now.clone(),
+                review_note: note.as_str(),
+                updated_at: now.clone(),
+            })
+            .await
+            .unwrap_or(0);
+        if updated != 1 {
+            return Ok(0u64);
+        }
+        if let Some(overtime_id) = session.overtime_id {
+            let linked = db::table("overtimes")
+                .filter(col("id").eq(overtime_id) & col("status").eq("pending"))
+                .update(values! {
+                    status: status.as_str(),
+                    reviewed_by: reviewer_id,
+                    reviewed_at: now.clone(),
+                    review_note: note.as_str(),
+                    updated_at: now,
+                })
+                .await
+                .unwrap_or(0);
+            if linked != 1 {
+                // Baris resmi sudah diputuskan jalur lain dengan
+                // hasil yang mungkin beda: rollback keputusan sesi.
+                return Err(laravel::Error::msg("baris lembur resmi sudah diputuskan"));
+            }
+        }
+        Ok(1u64)
+    })
+    .await;
+    result.unwrap_or(0)
+}
+
 // ---------- Antrean job / scheduler ----------
 
 row!(JobRow {
@@ -2251,23 +2662,94 @@ pub async fn claim_due_jobs(limit: u64) -> Vec<Value> {
             .await
             .unwrap_or(0);
         if updated == 1 {
+            let mut item = item;
+            item["attempts"] = json!(attempts);
             claimed.push(item);
         }
     }
     claimed
 }
 
-pub async fn finish_job(id: i64, error: Option<&str>) {
+/// Selesaikan job yang sedang running pada percobaan ini saja;
+/// job yang sudah di-requeue/diambil tick lain tidak ditimpa.
+/// Gagal dengan attempts < batas maksimum diantrekan ulang dengan
+/// backoff (available_at mundur), bukan langsung failed permanen.
+pub async fn finish_job(id: i64, attempts: i64, error: Option<&str>) {
+    const MAX_ATTEMPTS: i64 = 5;
     let now = now_string();
-    let _ = db::table("jobs")
-        .filter(col("id").eq(id))
-        .update(values! {
-            status: if error.is_none() { "done" } else { "failed" },
+    let values = match error {
+        None => values! {
+            status: "done",
             finished_at: now.clone(),
-            last_error: error,
+            last_error: Option::<String>::None,
+            updated_at: now.clone(),
+        },
+        Some(message) if attempts < MAX_ATTEMPTS => {
+            let backoff = 60i64 << attempts.clamp(0, 4);
+            let available = crate::services::clock::format_unix_utc(
+                crate::services::clock::now_unix() + backoff,
+            );
+            values! {
+                status: "pending",
+                available_at: available,
+                locked_at: Option::<String>::None,
+                last_error: message,
+                updated_at: now.clone(),
+            }
+        }
+        Some(message) => values! {
+            status: "failed",
+            finished_at: now.clone(),
+            last_error: message,
+            updated_at: now.clone(),
+        },
+    };
+    let _ = db::table("jobs")
+        .filter(col("id").eq(id) & col("status").eq("running") & col("attempts").eq(attempts))
+        .update(values)
+        .await;
+}
+
+/// Requeue job `running` yang terkunci lebih lama dari batas
+/// (proses mati/timeout di tengah jalan) agar tidak macet
+/// selamanya; attempts melewati batas menjadi failed.
+pub async fn requeue_stuck_jobs(stale_seconds: i64) -> u64 {
+    const MAX_ATTEMPTS: i64 = 5;
+    let cutoff = crate::services::clock::format_unix_utc(
+        crate::services::clock::now_unix() - stale_seconds.max(60),
+    );
+    let now = now_string();
+    let failed = db::table("jobs")
+        .filter(
+            col("status").eq("running")
+                & col("locked_at").is_not_null()
+                & col("locked_at").le(cutoff.as_str())
+                & col("attempts").ge(MAX_ATTEMPTS),
+        )
+        .update(values! {
+            status: "failed",
+            finished_at: now.clone(),
+            last_error: "Job macet melewati batas waktu dan percobaan maksimum.",
+            updated_at: now.clone(),
+        })
+        .await
+        .unwrap_or(0);
+    let requeued = db::table("jobs")
+        .filter(
+            col("status").eq("running")
+                & col("locked_at").is_not_null()
+                & col("locked_at").le(cutoff.as_str()),
+        )
+        .update(values! {
+            status: "pending",
+            available_at: now.clone(),
+            locked_at: Option::<String>::None,
+            last_error: "Job macet di-requeue otomatis.",
             updated_at: now,
         })
-        .await;
+        .await
+        .unwrap_or(0);
+    failed + requeued
 }
 
 /// Pekerjaan scheduler bawaan: hapus token kedaluwarsa/tercabut
@@ -2363,7 +2845,13 @@ pub async fn sessions_for_user(user_id: i64, current_token_hash: &str) -> Vec<Va
 
 /// Cabut sesi menurut awalan hash (session_id). Hanya sesi milik
 /// pengguna itu sendiri yang bisa dicabut lewat jalur ini.
+/// Prefix kosong/pendek/non-hex DITOLAK: tanpa guard ini
+/// `LIKE '%'` mencabut SEMUA sesi pengguna (logout cookie tanpa
+/// Bearer pernah memicu persis itu).
 pub async fn revoke_session_by_prefix(user_id: i64, prefix: &str) -> u64 {
+    if prefix.len() < 16 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return 0;
+    }
     let now = now_string();
     db::table("tokens")
         .filter(
@@ -2399,7 +2887,35 @@ pub async fn touch_token(token_hash: &str) {
 
 // ---------- Helper generik admin HR ----------
 
-/// Hapus baris resource generik; tabel dibatasi whitelist handler.
+/// Jumlah baris anak yang bergantung pada baris induk; delete
+/// generik menolak bila masih ada relasi agar cascade database
+/// tidak menghapus data penting diam-diam.
+pub async fn related_count(table: &str, column: &str, id: i64) -> i64 {
+    db::table(table)
+        .filter(col(column).eq(id))
+        .count()
+        .await
+        .unwrap_or(0) as i64
+}
+
+/// Status baris generik (untuk guard delete menurut status).
+pub async fn row_status(table: &str, id: i64) -> Option<String> {
+    #[derive(db::FromRow)]
+    struct Row {
+        status: String,
+    }
+    db::table(table)
+        .select(["status"])
+        .filter(col("id").eq(id))
+        .first::<Row>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.status)
+}
+
+/// Hapus baris resource generik; tabel dibatasi whitelist handler
+/// dan relasi/status sudah diperiksa handler sebelum memanggil.
 pub async fn delete_by_id(table: &str, id: i64) -> u64 {
     db::table(table)
         .filter(col("id").eq(id))
@@ -2489,6 +3005,7 @@ pub struct AnnouncementUpdate<'a> {
     pub body: &'a str,
     pub audience: &'a str,
     pub division_id: Option<i64>,
+    pub office_id: Option<i64>,
     pub pinned: bool,
     pub status: &'a str,
     pub expires_at: Option<&'a str>,
@@ -2502,6 +3019,7 @@ pub async fn update_announcement(id: i64, item: &AnnouncementUpdate<'_>) -> u64 
             body: item.body,
             audience: item.audience,
             division_id: item.division_id,
+            office_id: item.office_id,
             pinned: if item.pinned { 1i64 } else { 0 },
             status: item.status,
             expires_at: item.expires_at,
@@ -2625,4 +3143,68 @@ pub async fn active_loan_id_for_asset(asset_id: i64) -> Option<i64> {
         .ok()
         .flatten()
         .map(|row| row.id)
+}
+
+// ---------- Edit generik panel: WFH / reimbursement / dokumen ----------
+
+pub async fn update_wfh_fields(
+    id: i64,
+    start_date: &str,
+    end_date: &str,
+    reason: &str,
+    location_note: &str,
+) -> u64 {
+    db::table("wfh_requests")
+        .filter(col("id").eq(id))
+        .update(values! {
+            start_date: start_date,
+            end_date: end_date,
+            reason: reason,
+            location_note: location_note,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn update_reimbursement_fields(
+    id: i64,
+    title: &str,
+    category: &str,
+    amount: i64,
+    expense_date: &str,
+    description: &str,
+) -> u64 {
+    db::table("reimbursements")
+        .filter(col("id").eq(id))
+        .update(values! {
+            title: title,
+            category: category,
+            amount: amount,
+            expense_date: expense_date,
+            description: description,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn update_document_fields(
+    id: i64,
+    user_id: i64,
+    title: &str,
+    category: &str,
+    expires_at: Option<&str>,
+) -> u64 {
+    db::table("employee_documents")
+        .filter(col("id").eq(id))
+        .update(values! {
+            user_id: user_id,
+            title: title,
+            category: category,
+            expires_at: expires_at,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
 }

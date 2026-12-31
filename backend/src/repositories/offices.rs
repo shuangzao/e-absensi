@@ -2,7 +2,7 @@
 //! simpan/hapus admin, dan info shift untuk kebijakan absensi.
 
 use laravel::db::{self, col, values};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::now_string;
 use crate::models::{Attendance, Office, Shift, User};
@@ -30,9 +30,7 @@ impl OfficeRow {
 }
 
 fn office_query() -> db::Builder {
-    db::table("offices").select([
-        "id", "name", "address", "latitude", "longitude", "radius_m",
-    ])
+    db::table("offices").select(["id", "name", "address", "latitude", "longitude", "radius_m"])
 }
 
 pub async fn office_json(id: i64) -> Value {
@@ -84,9 +82,14 @@ impl ShiftRow {
 
 fn shift_query() -> db::Builder {
     db::table("shifts").select([
-        "id", "name", "start_time", "end_time",
-        "late_tolerance_minutes", "break_start_time",
-        "break_end_time", "break_duration_minutes",
+        "id",
+        "name",
+        "start_time",
+        "end_time",
+        "late_tolerance_minutes",
+        "break_start_time",
+        "break_end_time",
+        "break_duration_minutes",
     ])
 }
 
@@ -115,7 +118,12 @@ pub async fn shifts_json() -> Vec<Value> {
 /// Id kantor eksplisit bila ada, selain itu baris pertama (seed).
 pub async fn resolve_office_id(requested: Option<i64>) -> Option<i64> {
     if let Some(id) = requested {
-        if Office::query().filter(Office::id.eq(id)).exists().await.unwrap_or(false) {
+        if Office::query()
+            .filter(Office::id.eq(id))
+            .exists()
+            .await
+            .unwrap_or(false)
+        {
             return Some(id);
         }
     }
@@ -130,7 +138,12 @@ pub async fn resolve_office_id(requested: Option<i64>) -> Option<i64> {
 /// Id shift eksplisit bila ada, selain itu baris pertama (seed).
 pub async fn resolve_shift_id(requested: Option<i64>) -> Option<i64> {
     if let Some(id) = requested {
-        if Shift::query().filter(Shift::id.eq(id)).exists().await.unwrap_or(false) {
+        if Shift::query()
+            .filter(Shift::id.eq(id))
+            .exists()
+            .await
+            .unwrap_or(false)
+        {
             return Some(id);
         }
     }
@@ -337,4 +350,33 @@ pub async fn shift_in_use(id: i64) -> bool {
 
 pub async fn delete_shift(id: i64) {
     let _ = Shift::query().filter(Shift::id.eq(id)).delete().await;
+}
+
+pub async fn office_exists(id: i64) -> bool {
+    db::table("offices")
+        .filter(col("id").eq(id))
+        .exists()
+        .await
+        .unwrap_or(false)
+}
+
+/// Id karyawan approved di satu kantor (audiens pengumuman office).
+pub async fn office_member_ids(office_id: i64) -> Vec<i64> {
+    #[derive(db::FromRow)]
+    struct Row {
+        id: i64,
+    }
+    db::table("users")
+        .select(["id"])
+        .filter(
+            col("office_id").eq(office_id)
+                & (col("account_status").is_null() | col("account_status").eq("approved")),
+        )
+        .limit(1000)
+        .get::<Row>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
 }

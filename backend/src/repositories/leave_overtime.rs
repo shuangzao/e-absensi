@@ -3,7 +3,7 @@
 //! breakdown tarif lembur.
 
 use laravel::db::{self, col, values};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::now_string;
 use crate::models::LeaveRequest;
@@ -71,13 +71,17 @@ impl LeaveRow {
 pub fn leave_query() -> db::Builder {
     db::table("leave_requests as l")
         .select([
-            "l.id as id", "l.type as type",
-            "l.start_date as start_date", "l.end_date as end_date",
-            "l.reason as reason", "l.status as status",
+            "l.id as id",
+            "l.type as type",
+            "l.start_date as start_date",
+            "l.end_date as end_date",
+            "l.reason as reason",
+            "l.status as status",
             "l.created_at as created_at",
             "l.reviewed_by as reviewed_by",
             "l.reviewed_at as reviewed_at",
-            "l.review_note as review_note", "l.user_id as user_id",
+            "l.review_note as review_note",
+            "l.user_id as user_id",
             "l.attachment_name as attachment_name",
             "l.attachment_path as attachment_path",
             "l.attachment_mime as attachment_mime",
@@ -279,15 +283,21 @@ impl OvertimeRow {
 pub fn overtime_query() -> db::Builder {
     db::table("overtimes as o")
         .select([
-            "o.id as id", "o.date as date",
-            "o.start_time as start_time", "o.end_time as end_time",
-            "o.hours as hours", "o.reason as reason",
-            "o.status as status", "o.amount as amount",
+            "o.id as id",
+            "o.date as date",
+            "o.start_time as start_time",
+            "o.end_time as end_time",
+            "o.hours as hours",
+            "o.reason as reason",
+            "o.status as status",
+            "o.amount as amount",
             "o.created_at as created_at",
             "o.reviewed_by as reviewed_by",
             "o.reviewed_at as reviewed_at",
-            "o.review_note as review_note", "o.user_id as user_id",
-            "o.source as source", "o.attendance_id as attendance_id",
+            "o.review_note as review_note",
+            "o.user_id as user_id",
+            "o.source as source",
+            "o.attendance_id as attendance_id",
             "o.minutes as minutes",
             "o.evidence_selfie_path as evidence_selfie_path",
             "o.evidence_selfie_hash as evidence_selfie_hash",
@@ -426,4 +436,15 @@ pub async fn insert_overtime(item: &NewOvertimeRow<'_>) -> Option<i64> {
         )
         .await
         .ok()
+}
+
+/// Buang snapshot gaji dari JSON lembur untuk batas non-admin:
+/// amount lembur sendiri boleh terlihat pemiliknya, gaji pokok/
+/// tarif per jam tidak (itu gerbang slip gaji).
+pub fn strip_salary_snapshot(mut item: Value) -> Value {
+    if let Some(breakdown) = item["breakdown"].as_object_mut() {
+        breakdown.remove("base_salary");
+        breakdown.remove("hourly_rate");
+    }
+    item
 }

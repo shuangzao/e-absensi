@@ -1,9 +1,15 @@
 import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
 
+// Nilai aksi nyata dari audit() backend: "approval.wfh" dst. Filter
+// backend mencocokkan awalan, jadi opsi grup di bawah menyaring semua
+// aksi berawalan sama.
 const ACTIONS = [
-    ['create', 'Buat'], ['update', 'Ubah'], ['delete', 'Hapus'],
-    ['approve', 'Setujui'], ['reject', 'Tolak'], ['login', 'Masuk'],
-    ['export', 'Ekspor'], ['pay', 'Bayar'],
+    ['approval', 'Persetujuan'], ['division', 'Divisi'],
+    ['announcement', 'Pengumuman'], ['document', 'Dokumen'],
+    ['reimbursement', 'Reimbursement'], ['asset', 'Aset'],
+    ['survey', 'Survei'], ['payslip', 'Slip gaji'],
+    ['task', 'Tugas'], ['employee', 'Karyawan'],
+    ['scheduler', 'Scheduler'], ['system', 'Sistem'],
 ];
 
 export default function Audit() {
@@ -23,8 +29,8 @@ export default function Audit() {
                 { key: 'created_at', label: 'Waktu', type: 'datetime' },
                 { key: ['actor_name', 'user_name'], label: 'Pelaku' },
                 { key: 'actor_position', label: 'Jabatan' },
-                { key: 'action', label: 'Aksi',
-                  render: (row, v) => ACTIONS.find(([a]) => a === v)?.[1] ?? v ?? '-' },
+                { key: 'action', label: 'Aksi' },
+                { key: 'decision_label', label: 'Keputusan' },
                 { key: 'entity_type', label: 'Jenis data' },
                 { key: 'entity_id', label: 'ID data' },
                 { key: ['note', 'description'], label: 'Catatan' },
@@ -42,12 +48,6 @@ export default function Audit() {
                     </div>
                 );
             }}
-            summary={(rows) => (rows.length ? (
-                <p className="hr-summary">
-                    Menampilkan jejak audit halaman ini. Gunakan pencarian untuk nama pelaku,
-                    jenis data, atau kata kunci; filter di atas menyaring jenis aksi.
-                </p>
-            ) : null)}
         />
     );
 }

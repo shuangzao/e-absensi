@@ -104,7 +104,9 @@ impl Role {
             out.extend(["approvals.subordinates", "tasks.assign", "tasks.review"]);
         }
         if self.can_manage_content() {
-            out.extend(["announcements.manage", "surveys.manage", "assets.manage"]);
+            // Manager mengumumkan ke divisi/kantornya sendiri saja;
+            // kelola penuh pengumuman/survei/aset owner/HR.
+            out.extend(["announcements.create_scoped"]);
         }
         if self.is_admin_like() {
             out.extend([

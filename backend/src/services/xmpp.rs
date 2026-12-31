@@ -1,19 +1,22 @@
 //! Token chat ejabberd (XMPP over WebSocket).
 //!
 //! Backend hanya menerbitkan JWT HS256 berumur pendek yang
-//! diverifikasi ejabberd (`mod_auth_jwt` / `jwt_auth` dengan
-//! `jwt_jid_field: jid`); server ejabberd-nya sendiri dideploy
-//! terpisah. Secret dari env `XMPP_JWT_SECRET`, fallback `APP_KEY`;
+//! diverifikasi ejabberd (auth JWT, `jwt_jid_field: "jid"`,
+//! `sub` juga JID penuh); server ejabberd-nya sendiri dideploy
+//! terpisah. Secret dari env `XMPP_JWT_SECRET` atau berkas JWK
+//! `XMPP_JWT_KEY_PATH`, fallback `APP_KEY`;
 //! tanpa keduanya endpoint membalas 503 — secret tidak pernah
 //! dikarang di kode. Domain dari env `XMPP_DOMAIN`.
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde_json::{Value, json};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde_json::{json, Value};
 
 use crate::services::clock;
 
 pub fn domain() -> String {
+    // Env kanonik XMPP_DOMAIN; alias lama XMPP_HOST tetap dibaca.
     std::env::var("XMPP_DOMAIN")
+        .or_else(|_| std::env::var("XMPP_HOST"))
         .ok()
         .map(|v| v.trim().trim_matches('/').to_lowercase())
         .filter(|v| !v.is_empty() && v.contains('.') && !v.contains(char::is_whitespace))
@@ -22,6 +25,7 @@ pub fn domain() -> String {
 
 pub fn websocket_url() -> String {
     std::env::var("XMPP_WEBSOCKET_URL")
+        .or_else(|_| std::env::var("XMPP_WS_URL"))
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| v.starts_with("ws://") || v.starts_with("wss://"))
@@ -40,6 +44,30 @@ pub fn muc_domain() -> String {
         .unwrap_or_else(|| format!("conference.{}", domain()))
 }
 
+/// Secret HMAC sebagai byte: env XMPP_JWT_SECRET, atau berkas
+/// JWK oct di XMPP_JWT_KEY_PATH/XMPP_JWT_JWK_PATH (format yang
+/// sama dengan yang dibaca ejabberd jwt_key), atau APP_KEY.
+fn secret_bytes() -> Option<Vec<u8>> {
+    for key in ["XMPP_JWT_KEY_PATH", "XMPP_JWT_JWK_PATH"] {
+        if let Ok(path) = std::env::var(key) {
+            if let Ok(text) = std::fs::read_to_string(path.trim()) {
+                if let Ok(jwk) = serde_json::from_str::<Value>(&text) {
+                    if jwk["kty"].as_str() == Some("oct") {
+                        if let Some(k) = jwk["k"].as_str() {
+                            if let Ok(bytes) = URL_SAFE_NO_PAD.decode(k) {
+                                if bytes.len() >= 16 {
+                                    return Some(bytes);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    secret().map(String::into_bytes)
+}
+
 fn secret() -> Option<String> {
     for key in ["XMPP_JWT_SECRET", "APP_KEY"] {
         if let Ok(value) = std::env::var(key) {
@@ -56,20 +84,20 @@ fn secret() -> Option<String> {
 }
 
 pub fn configured() -> bool {
-    secret().is_some()
+    secret_bytes().is_some()
 }
 
 /// JWT HS256 untuk satu pengguna. Klaim `jid` + `username` sama-sama
 /// diisi karena konfigurasi ejabberd bisa memakai salah satunya.
 pub fn issue_token(user_id: i64, name: &str, role: &str) -> Option<(String, i64)> {
-    let secret = secret()?;
+    let secret = secret_bytes()?;
     let now = clock::now_unix();
     let exp = now + 3600;
     let header = json!({"alg": "HS256", "typ": "JWT"});
     let claims = json!({
         "iss": "e-absensi",
         "aud": domain(),
-        "sub": format!("user-{user_id}"),
+        "sub": jid_for(user_id),
         "jid": jid_for(user_id),
         "username": format!("user-{user_id}"),
         "name": name,
@@ -81,13 +109,13 @@ pub fn issue_token(user_id: i64, name: &str, role: &str) -> Option<(String, i64)
     Some((sign_hs256(&header, &claims, &secret), exp))
 }
 
-fn sign_hs256(header: &Value, claims: &Value, secret: &str) -> String {
+fn sign_hs256(header: &Value, claims: &Value, secret: &[u8]) -> String {
     let signing_input = format!(
         "{}.{}",
         URL_SAFE_NO_PAD.encode(header.to_string()),
         URL_SAFE_NO_PAD.encode(claims.to_string())
     );
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
     let tag = ring::hmac::sign(&key, signing_input.as_bytes());
     format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(tag.as_ref()))
 }
@@ -125,7 +153,7 @@ mod tests {
     fn jwt_hs256_bolak_balik_dan_tamper_ditolak() {
         let header = json!({"alg": "HS256", "typ": "JWT"});
         let claims = json!({"jid": "user-7@chat.example.id", "exp": clock::now_unix() + 600});
-        let token = sign_hs256(&header, &claims, "secret-test-1234567890");
+        let token = sign_hs256(&header, &claims, b"secret-test-1234567890");
         let verified = verify_hs256(&token, "secret-test-1234567890").expect("token sah");
         assert_eq!(verified["jid"], "user-7@chat.example.id");
         assert!(verify_hs256(&token, "secret-lain-1234567890").is_none());

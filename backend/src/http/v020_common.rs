@@ -3,12 +3,14 @@
 //! audit + log terstruktur, dan validasi field sederhana.
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::domain::rbac::Role;
 use crate::http::handlers::{auth, err_code, resp, unauthorized, user_json, with_hsts};
 use crate::repositories::v020 as repo;
-use crate::services::ops_log;
+use crate::services::{auth as authsvc, ops_log};
+
+pub const ADMIN_COOKIE: &str = "eabsensi_admin";
 
 pub fn role_of(user: &Value) -> Role {
     Role::parse(user["role"].as_str().unwrap_or_default())
@@ -32,10 +34,26 @@ pub async fn require_auth(request: &Request) -> Result<Value, Response> {
     // cookie masih berupa ciphertext dan harus didekripsi dulu;
     // tanpa ini sesi admin yang sah selalu ditolak 401 di
     // endpoint HR padahal halaman adminnya sendiri terbuka.
-    if let Some(raw) = request.cookie("eabsensi_admin") {
-        for token in admin_cookie_tokens(raw.trim()) {
+    // Prefix hasil dekripsi divalidasi terhadap HMAC nama cookie
+    // (format framework) agar ciphertext cookie lain yang
+    // dipindahkan ke nama ini tidak diterima.
+    if let Some(raw) = request.cookie(ADMIN_COOKIE) {
+        for token in admin_cookie_tokens(request, raw.trim()) {
             if let Some(user) = crate::repositories::users::user_by_token(&token).await {
-                if role_of(&user).is_admin_like() {
+                // Cookie panel diterbitkan untuk owner/HR/manager/
+                // supervisor; RBAC per handler membatasi lingkupnya.
+                if role_of(&user).can_approve() {
+                    // Mutasi berbasis cookie wajib anti-CSRF:
+                    // Bearer tidak perlu (header kustom), cookie
+                    // dikirim browser otomatis jadi harus dibuktikan
+                    // same-origin / token XSRF double-submit.
+                    if is_mutating(request) && !csrf_ok(request) {
+                        return Err(err_code(
+                            403,
+                            "csrf_mismatch",
+                            "Token CSRF tidak valid. Muat ulang halaman admin lalu coba lagi.",
+                        ));
+                    }
                     return Ok(user);
                 }
             }
@@ -44,37 +62,116 @@ pub async fn require_auth(request: &Request) -> Result<Value, Response> {
     Err(unauthorized())
 }
 
-/// Kandidat token sesi dari nilai cookie admin: nilai polos
-/// (bila suatu saat cookie tidak terenkripsi) dan hasil dekripsi
-/// cookie terenkripsi framework. Nilai terenkripsi cookie
-/// framework berbentuk `prefix|token` sesudah didekripsi;
-/// prefix mengikat nilai ke nama cookie. Token sesi kita
-/// 64 karakter hex, jadi hanya kandidat berbentuk itu yang
-/// diteruskan ke lookup database.
-fn admin_cookie_tokens(raw: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    if is_session_token(raw) {
-        out.push(raw.to_string());
+fn is_mutating(request: &Request) -> bool {
+    !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS")
+}
+
+/// CSRF untuk mutasi cookie admin. Lolos bila salah satu:
+/// 1. header X-XSRF-TOKEN persis nilai cookie XSRF-TOKEN yang
+///    diterbitkan grup web (double-submit; panel admin mengirim
+///    header ini dari cookie non-HttpOnly), atau
+/// 2. Sec-Fetch-Site same-origin/same-site/none, atau
+/// 3. Origin/Referer se-host dengan Host request.
+/// Permintaan cross-site dari form/fetch situs lain gagal di
+/// ketiganya; SameSite=Lax adalah lapis tambahan, bukan satu-satunya.
+fn csrf_ok(request: &Request) -> bool {
+    if let (Some(header), Some(cookie)) =
+        (request.header("x-xsrf-token"), request.cookie("XSRF-TOKEN"))
+    {
+        if !header.trim().is_empty()
+            && authsvc::constant_time_eq(header.trim().as_bytes(), cookie.trim().as_bytes())
+        {
+            return true;
+        }
     }
-    if let Ok(decrypted) = laravel::crypt::decrypt_string(raw) {
-        if let Some(token) = token_from_decrypted_cookie(&decrypted) {
-            if !out.iter().any(|v| v == token) {
-                out.push(token.to_string());
+    if let Some(site) = request.header("sec-fetch-site") {
+        return matches!(site.trim(), "same-origin" | "same-site" | "none");
+    }
+    let host = request.header("host").unwrap_or_default().trim();
+    if host.is_empty() {
+        return false;
+    }
+    for header in ["origin", "referer"] {
+        if let Some(value) = request.header(header) {
+            if let Some(authority) = value
+                .trim()
+                .split_once("://")
+                .map(|(_, rest)| rest.split('/').next().unwrap_or_default())
+            {
+                return authority.eq_ignore_ascii_case(host);
             }
         }
     }
-    out
+    false
 }
 
-fn token_from_decrypted_cookie(decrypted: &str) -> Option<&str> {
+/// Prefix cookie framework: hex HMAC-SHA1(kunci aplikasi,
+/// nama_cookie + "v2") + "|". Mengikat ciphertext ke nama cookie.
+fn cookie_prefix(name: &str, key: &[u8]) -> String {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key);
+    let mut context = ring::hmac::Context::with_key(&key);
+    context.update(name.as_bytes());
+    context.update(b"v2");
+    let tag = context.sign();
+    format!(
+        "{}|",
+        tag.as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    )
+}
+
+/// Dekripsi nilai cookie terenkripsi framework untuk `name`,
+/// memvalidasi prefix nama cookie terhadap semua kunci aplikasi
+/// (kunci saat ini + APP_PREVIOUS_KEYS lewat encrypter request).
+pub fn decrypt_cookie_value(request: &Request, name: &str, raw: &str) -> Option<String> {
+    let decrypted = laravel::crypt::decrypt_string(raw).ok()?;
+    let encrypter = request.encrypter().ok()?;
+    encrypter.keys().find_map(|key| {
+        decrypted
+            .strip_prefix(cookie_prefix(name, key).as_str())
+            .map(str::to_string)
+    })
+}
+
+/// Kandidat token sesi dari nilai cookie admin: hanya hasil
+/// dekripsi cookie terenkripsi framework dengan prefix nama yang
+/// sah. Nilai polos TIDAK diterima lagi (cookie selalu diterbitkan
+/// terenkripsi grup web; token polos di cookie berarti bukan dari
+/// login panel). Token sesi 64 karakter hex.
+fn admin_cookie_tokens(request: &Request, raw: &str) -> Vec<String> {
+    match decrypt_cookie_value(request, ADMIN_COOKIE, raw) {
+        Some(token) if is_session_token(token.trim()) => vec![token.trim().to_string()],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+fn token_from_decrypted_cookie(decrypted: &str, expected_prefix: &str) -> Option<String> {
     decrypted
-        .split_once('|')
-        .map(|(_, token)| token.trim())
+        .strip_prefix(expected_prefix)
+        .map(str::trim)
         .filter(|token| is_session_token(token))
+        .map(str::to_string)
 }
 
 fn is_session_token(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Request datang lewat HTTPS (proxy loopback meneruskan
+/// X-Forwarded-Proto, atau APP_URL https, atau COOKIE_SECURE=1)?
+/// Dipakai atribut Secure cookie + HSTS kondisional.
+pub fn request_is_https(request: &Request) -> bool {
+    if request
+        .header("x-forwarded-proto")
+        .is_some_and(|v| v.split(',').next().map(str::trim) == Some("https"))
+    {
+        return true;
+    }
+    std::env::var("COOKIE_SECURE").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+        || std::env::var("APP_URL").is_ok_and(|v| v.trim().starts_with("https://"))
 }
 
 pub async fn require_admin_like(request: &Request) -> Result<Value, Response> {
@@ -192,6 +289,37 @@ pub fn opt_str_field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
     body[key].as_str().map(str::trim).filter(|v| !v.is_empty())
 }
 
+/// Teks wajib dengan batas panjang (karakter, bukan byte).
+pub fn bounded_text<'a>(
+    body: &'a Value,
+    key: &str,
+    max_chars: usize,
+    label: &str,
+) -> Result<&'a str, Response> {
+    let value = str_field(body, key);
+    if value.is_empty() || value.chars().count() > max_chars {
+        return Err(validation(&format!(
+            "{label} wajib diisi (maks {max_chars} karakter)."
+        )));
+    }
+    Ok(value)
+}
+
+/// Teks opsional dengan batas panjang; kosong = None.
+pub fn bounded_opt_text<'a>(
+    body: &'a Value,
+    key: &str,
+    max_chars: usize,
+    label: &str,
+) -> Result<Option<&'a str>, Response> {
+    match opt_str_field(body, key) {
+        Some(value) if value.chars().count() > max_chars => Err(validation(&format!(
+            "{label} maksimal {max_chars} karakter."
+        ))),
+        other => Ok(other),
+    }
+}
+
 pub fn validation(message: &str) -> Response {
     err_code(422, "validation", message)
 }
@@ -251,20 +379,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn token_cookie_admin_terdekripsi_diterima() {
+    fn token_cookie_admin_prefix_sah_diterima() {
         let token = "a".repeat(64);
-        let decrypted = format!("0123abcd|{token}");
-        assert_eq!(token_from_decrypted_cookie(&decrypted), Some(token.as_str()));
+        let prefix = cookie_prefix(ADMIN_COOKIE, &[7u8; 32]);
+        assert_eq!(prefix.len(), 41);
+        let decrypted = format!("{prefix}{token}");
+        assert_eq!(
+            token_from_decrypted_cookie(&decrypted, &prefix),
+            Some(token.clone())
+        );
         assert!(is_session_token(&token));
     }
 
     #[test]
-    fn nilai_cookie_lain_ditolak() {
-        // Ciphertext mentah, nilai cookie lain, dan token cacat
-        // tidak boleh lolos ke lookup sesi.
-        assert_eq!(token_from_decrypted_cookie("eyJpdiI6InRlc3QifQ=="), None);
-        assert_eq!(token_from_decrypted_cookie("prefix|bukan-token"), None);
-        assert_eq!(token_from_decrypted_cookie(&"a".repeat(64)), None);
+    fn prefix_cookie_lain_dan_nilai_cacat_ditolak() {
+        // Ciphertext cookie lain (prefix nama berbeda), token
+        // cacat, dan nilai tanpa prefix tidak boleh lolos.
+        let token = "a".repeat(64);
+        let prefix_admin = cookie_prefix(ADMIN_COOKIE, &[7u8; 32]);
+        let prefix_lain = cookie_prefix("XSRF-TOKEN", &[7u8; 32]);
+        assert_ne!(prefix_admin, prefix_lain);
+        assert_eq!(
+            token_from_decrypted_cookie(&format!("{prefix_lain}{token}"), &prefix_admin),
+            None
+        );
+        assert_eq!(
+            token_from_decrypted_cookie(&format!("{prefix_admin}bukan-token"), &prefix_admin),
+            None
+        );
+        assert_eq!(token_from_decrypted_cookie(&token, &prefix_admin), None);
         assert!(!is_session_token("pendek"));
         assert!(!is_session_token(&"g".repeat(64)));
     }

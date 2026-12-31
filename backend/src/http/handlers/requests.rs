@@ -4,7 +4,7 @@
 
 use laravel::db::col;
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::common::*;
 use crate::application::overtime as overtime_app;
@@ -26,15 +26,24 @@ pub(crate) fn attachment_from_body(
     body: &Value,
     owner_id: i64,
 ) -> Result<Option<SavedAttachment>, Response> {
-    let base64 = body["attachment_base64"].as_str().filter(|v| !v.trim().is_empty());
-    let name = body["attachment_name"].as_str().filter(|v| !v.trim().is_empty());
-    let mime = body["attachment_mime"].as_str().filter(|v| !v.trim().is_empty());
+    let base64 = body["attachment_base64"]
+        .as_str()
+        .filter(|v| !v.trim().is_empty());
+    let name = body["attachment_name"]
+        .as_str()
+        .filter(|v| !v.trim().is_empty());
+    let mime = body["attachment_mime"]
+        .as_str()
+        .filter(|v| !v.trim().is_empty());
     if base64.is_none() && name.is_none() && mime.is_none() {
         return Ok(None);
     }
     let Some(base64) = base64 else {
-        return Err(err_code(422, "attachment_invalid",
-            "Lampiran wajib menyertakan attachment_base64."));
+        return Err(err_code(
+            422,
+            "attachment_invalid",
+            "Lampiran wajib menyertakan attachment_base64.",
+        ));
     };
     let decoded = files::decode_upload(
         base64,
@@ -51,7 +60,11 @@ pub(crate) fn attachment_from_body(
         &decoded.bytes,
         decoded.ext,
     ) else {
-        return Err(err_code(500, "server_error", "Lampiran gagal disimpan di server."));
+        return Err(err_code(
+            500,
+            "server_error",
+            "Lampiran gagal disimpan di server.",
+        ));
     };
     Ok(Some(SavedAttachment {
         name: display_name,
@@ -67,32 +80,60 @@ pub(crate) async fn leave_json(id: i64) -> Value {
 }
 
 pub async fn create_leave(request: Request) -> Response {
-    let Some(user) = auth(&request).await else { return unauthorized() };
+    let Some(user) = auth(&request).await else {
+        return unauthorized();
+    };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
-    let kind = body["type"].as_str().unwrap_or_default().trim().to_lowercase();
+    let kind = body["type"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     let start = body["start_date"].as_str().unwrap_or_default().trim();
     let end = body["end_date"].as_str().unwrap_or(start).trim();
     let reason = body["reason"].as_str().unwrap_or_default().trim();
     if !["izin", "sakit", "cuti"].contains(&kind.as_str()) {
-        return resp(422, json!({"message":"Jenis pengajuan harus izin, sakit, atau cuti."}));
+        return resp(
+            422,
+            json!({"message":"Jenis pengajuan harus izin, sakit, atau cuti."}),
+        );
     }
     if !clock::valid_date(start) || !clock::valid_date(end) || end < start {
         return resp(422, json!({"message":"Tanggal mulai/selesai tidak valid."}));
     }
-    if reason.is_empty() {
-        return resp(422, json!({"message":"Alasan wajib diisi."}));
+    if reason.is_empty() || reason.chars().count() > 1000 {
+        return resp(
+            422,
+            json!({"message":"Alasan wajib diisi (maks 1000 karakter)."}),
+        );
+    }
+    let span_ok = crate::domain::calendar::parse_date(start)
+        .zip(crate::domain::calendar::parse_date(end))
+        .is_some_and(|(a, b)| b.3 - a.3 <= 366);
+    if !span_ok {
+        return resp(
+            422,
+            json!({"message":"Rentang izin/cuti maksimal 366 hari."}),
+        );
     }
     let overlap = leave_overtime::overlapping_leave_count(user_id, start, end).await;
     if overlap > 0 {
-        return resp(409, json!({"message":"Sudah ada pengajuan izin/cuti pada tanggal tersebut."}));
+        return resp(
+            409,
+            json!({"message":"Sudah ada pengajuan izin/cuti pada tanggal tersebut."}),
+        );
     }
     let attachment = match attachment_from_body(&body, user_id) {
         Ok(v) => v,
         Err(r) => return r,
     };
     let (att_name, att_path, att_mime) = match &attachment {
-        Some(a) => (Some(a.name.as_str()), Some(a.path.as_str()), Some(a.mime.as_str())),
+        Some(a) => (
+            Some(a.name.as_str()),
+            Some(a.path.as_str()),
+            Some(a.mime.as_str()),
+        ),
         None => (None, None, None),
     };
     match leave_overtime::insert_leave(&leave_overtime::NewLeave {
@@ -108,13 +149,28 @@ pub async fn create_leave(request: Request) -> Response {
     .await
     {
         Some(id) => {
-            db::notify(user_id, "Pengajuan terkirim",
-                &format!("Pengajuan {kind} {start} s.d. {end} menunggu persetujuan."), "leave").await;
-            notifications::notify_approvers(user_id, "Pengajuan izin menunggu persetujuan",
-                &format!("{} mengajukan {kind} {start} s.d. {end}: {reason}",
-                    user["name"].as_str().unwrap_or("Karyawan")),
-                "leave", false).await;
-            resp(201, json!({"message":"Pengajuan izin/cuti terkirim.","leave":leave_json(id).await}))
+            db::notify(
+                user_id,
+                "Pengajuan terkirim",
+                &format!("Pengajuan {kind} {start} s.d. {end} menunggu persetujuan."),
+                "leave",
+            )
+            .await;
+            notifications::notify_approvers(
+                user_id,
+                "Pengajuan izin menunggu persetujuan",
+                &format!(
+                    "{} mengajukan {kind} {start} s.d. {end}: {reason}",
+                    user["name"].as_str().unwrap_or("Karyawan")
+                ),
+                "leave",
+                false,
+            )
+            .await;
+            resp(
+                201,
+                json!({"message":"Pengajuan izin/cuti terkirim.","leave":leave_json(id).await}),
+            )
         }
         None => {
             if let Some(a) = &attachment {
@@ -126,7 +182,9 @@ pub async fn create_leave(request: Request) -> Response {
 }
 
 pub async fn list_leave(request: Request) -> Response {
-    let Some(user) = auth(&request).await else { return unauthorized() };
+    let Some(user) = auth(&request).await else {
+        return unauthorized();
+    };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let items = leave_overtime::leaves_from(
         leave_overtime::leave_query()
@@ -135,28 +193,50 @@ pub async fn list_leave(request: Request) -> Response {
             .limit(100),
     )
     .await;
-    resp(200, json!({"leave_requests": items.clone(), "leaves": items}))
+    resp(
+        200,
+        json!({"leave_requests": items.clone(), "leaves": items}),
+    )
 }
 
 // ---------- Lembur ----------
 
+/// JSON lembur untuk pemilik/non-admin: tanpa snapshot gaji.
 pub(crate) async fn overtime_json(id: i64) -> Value {
-    leave_overtime::overtime_json(id).await
+    leave_overtime::strip_salary_snapshot(leave_overtime::overtime_json(id).await)
 }
 
 pub async fn create_overtime(request: Request) -> Response {
-    let Some(user) = auth(&request).await else { return unauthorized() };
+    let Some(user) = auth(&request).await else {
+        return unauthorized();
+    };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let date = body["date"].as_str().unwrap_or_default().trim().to_string();
-    let start = body["start_time"].as_str().unwrap_or_default().trim().to_string();
-    let end = body["end_time"].as_str().unwrap_or_default().trim().to_string();
-    let reason = body["reason"].as_str().unwrap_or_default().trim().to_string();
+    let start = body["start_time"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let end = body["end_time"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let reason = body["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if !clock::valid_date(&date) {
         return resp(422, json!({"message":"Tanggal lembur tidak valid."}));
     }
-    let (Some(start_min), Some(end_min)) = (clock::parse_hhmm(&start), clock::parse_hhmm(&end)) else {
-        return resp(422, json!({"message":"Jam mulai/selesai lembur tidak valid (format HH:MM)."}));
+    let (Some(start_min), Some(end_min)) = (clock::parse_hhmm(&start), clock::parse_hhmm(&end))
+    else {
+        return resp(
+            422,
+            json!({"message":"Jam mulai/selesai lembur tidak valid (format HH:MM)."}),
+        );
     };
     let mut minutes = end_min - start_min;
     if minutes <= 0 {
@@ -165,8 +245,11 @@ pub async fn create_overtime(request: Request) -> Response {
     if minutes > 12 * 60 {
         return resp(422, json!({"message":"Durasi lembur maksimal 12 jam."}));
     }
-    if reason.is_empty() {
-        return resp(422, json!({"message":"Alasan lembur wajib diisi."}));
+    if reason.is_empty() || reason.chars().count() > 1000 {
+        return resp(
+            422,
+            json!({"message":"Alasan lembur wajib diisi (maks 1000 karakter)."}),
+        );
     }
     let attachment = match attachment_from_body(&body, user_id) {
         Ok(v) => v,
@@ -193,13 +276,28 @@ pub async fn create_overtime(request: Request) -> Response {
     {
         Some(id) => {
             let hours = (minutes as f64 / 60.0 * 100.0).round() / 100.0;
-            db::notify(user_id, "Pengajuan lembur terkirim",
-                &format!("Lembur {date} {start}-{end} ({hours} jam) menunggu persetujuan."), "overtime").await;
-            notifications::notify_approvers(user_id, "Lembur menunggu persetujuan",
-                &format!("{} mengajukan lembur {date} {start}-{end} ({hours} jam): {reason}",
-                    user["name"].as_str().unwrap_or("Karyawan")),
-                "overtime", false).await;
-            resp(201, json!({"message":"Pengajuan lembur terkirim.","overtime":overtime_json(id).await}))
+            db::notify(
+                user_id,
+                "Pengajuan lembur terkirim",
+                &format!("Lembur {date} {start}-{end} ({hours} jam) menunggu persetujuan."),
+                "overtime",
+            )
+            .await;
+            notifications::notify_approvers(
+                user_id,
+                "Lembur menunggu persetujuan",
+                &format!(
+                    "{} mengajukan lembur {date} {start}-{end} ({hours} jam): {reason}",
+                    user["name"].as_str().unwrap_or("Karyawan")
+                ),
+                "overtime",
+                false,
+            )
+            .await;
+            resp(
+                201,
+                json!({"message":"Pengajuan lembur terkirim.","overtime":overtime_json(id).await}),
+            )
         }
         None => {
             if let Some(a) = &attachment {
@@ -211,14 +309,19 @@ pub async fn create_overtime(request: Request) -> Response {
 }
 
 pub async fn list_overtime(request: Request) -> Response {
-    let Some(user) = auth(&request).await else { return unauthorized() };
+    let Some(user) = auth(&request).await else {
+        return unauthorized();
+    };
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let items = leave_overtime::overtimes_from(
+    let items: Vec<Value> = leave_overtime::overtimes_from(
         leave_overtime::overtime_query()
             .filter(col("o.user_id").eq(user_id))
             .order_by(col("o.id").desc())
             .limit(100),
     )
-    .await;
+    .await
+    .into_iter()
+    .map(leave_overtime::strip_salary_snapshot)
+    .collect();
     resp(200, json!({"overtimes": items}))
 }

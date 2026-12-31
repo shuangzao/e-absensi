@@ -1,9 +1,10 @@
 [Unit]
-Description=Jalankan scheduler E-Absensi tiap menit
+Description=Jalankan scheduler tick E-Absensi tiap 5 menit
 
 [Timer]
-OnCalendar=*-*-* *:*:00
-AccuracySec=5s
+OnBootSec=2m
+OnUnitActiveSec=5m
+AccuracySec=30s
 Persistent=true
 Unit=e-absensi-scheduler.service
 

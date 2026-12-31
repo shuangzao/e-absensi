@@ -3,18 +3,17 @@
 //! terpisah (start/finish selfie + lokasi + approval atasan).
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::v020_common::*;
-use crate::domain::approval::ApprovalKind;
 use crate::domain::hr::{decision_label, payslip_totals};
 use crate::http::handlers::{
     attachment_from_body, body_json, check_device, err_code, query_param, require_selfie,
-    user_json, verify_face, with_hsts,
+    user_json, verify_face, verify_face_strict, with_hsts,
 };
 use crate::infrastructure::notifications as notify_infra;
 use crate::repositories::{face as face_repo, v020 as repo};
-use crate::services::{auth as authsvc, clock, db, files, geo, pdf};
+use crate::services::{auth as authsvc, clock, db, files, geo, pdf, security};
 
 // ---------- Reimbursement ----------
 
@@ -30,8 +29,13 @@ pub async fn reimbursements_create(request: Request) -> Response {
         "" => str_field(&body, "date"),
         other => other,
     };
-    if title.is_empty() {
-        return validation("Judul reimbursement wajib diisi.");
+    if title.is_empty() || title.chars().count() > 200 {
+        return validation("Judul reimbursement wajib diisi (maks 200 karakter).");
+    }
+    if opt_str_field(&body, "category").is_some_and(|v| v.chars().count() > 64)
+        || str_field(&body, "description").chars().count() > 2000
+    {
+        return validation("Kategori/keterangan reimbursement terlalu panjang.");
     }
     if amount <= 0 || amount > 1_000_000_000 {
         return validation("Nominal reimbursement harus lebih dari 0.");
@@ -140,6 +144,9 @@ async fn reimbursement_decide(request: &Request, approve: bool) -> Response {
     }
     let body = body_json(request);
     let note = str_field(&body, "note");
+    if note.chars().count() > 1000 {
+        return validation("Catatan keputusan maksimal 1000 karakter.");
+    }
     let status = if approve { "disetujui" } else { "ditolak" };
     if repo::decide_reimbursement(id, status, uid(&user), note).await == 0 {
         return err_code(
@@ -206,6 +213,9 @@ pub async fn reimbursements_pay(request: Request) -> Response {
     }
     let body = body_json(&request);
     let note = str_field(&body, "note");
+    if note.chars().count() > 1000 {
+        return validation("Catatan pembayaran maksimal 1000 karakter.");
+    }
     if repo::pay_reimbursement(id, uid(&user), note).await == 0 {
         return conflict("Reimbursement belum disetujui atau sudah dibayar.");
     }
@@ -253,7 +263,7 @@ pub async fn assets_list(request: Request) -> Response {
 }
 
 pub async fn assets_create(request: Request) -> Response {
-    let user = match require_manager(&request).await {
+    let user = match require_admin_like(&request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
@@ -264,13 +274,32 @@ pub async fn assets_create(request: Request) -> Response {
         "" => str_field(&body, "title"),
         other => other,
     };
-    if name.is_empty() {
-        return validation("Nama aset wajib diisi.");
+    if name.is_empty() || name.chars().count() > 200 {
+        return validation("Nama aset wajib diisi (maks 200 karakter).");
+    }
+    let condition = opt_str_field(&body, "condition").unwrap_or("baik");
+    if !["baik", "rusak_ringan", "rusak_berat", "hilang"].contains(&condition) {
+        return validation("Kondisi aset tidak dikenal.");
+    }
+    if opt_str_field(&body, "category").is_some_and(|v| v.chars().count() > 100)
+        || str_field(&body, "serial_number").chars().count() > 128
+        || str_field(&body, "notes").chars().count() > 1000
+        || str_field(&body, "description").chars().count() > 1000
+        || str_field(&body, "code").chars().count() > 64
+    {
+        return validation("Data aset terlalu panjang.");
     }
     let generated_code;
     let code = match str_field(&body, "code") {
         "" => {
-            generated_code = format!("AST-{}-{}", clock::now_wib().2.replace(':', ""), uid(&user));
+            // Sufiks acak: kode otomatis tidak tabrakan walau user
+            // yang sama membuat dua aset dalam detik yang sama.
+            generated_code = format!(
+                "AST-{}-{}-{}",
+                clock::now_wib().2.replace(':', ""),
+                uid(&user),
+                &authsvc::random_token()[..8]
+            );
             generated_code.as_str()
         }
         other => other,
@@ -280,7 +309,7 @@ pub async fn assets_create(request: Request) -> Response {
         name,
         category: opt_str_field(&body, "category").unwrap_or("umum"),
         serial_number: str_field(&body, "serial_number"),
-        condition: opt_str_field(&body, "condition").unwrap_or("baik"),
+        condition,
         notes: match str_field(&body, "notes") {
             "" => str_field(&body, "description"),
             other => other,
@@ -313,9 +342,11 @@ pub async fn assets_create(request: Request) -> Response {
     }
 }
 
-/// POST /api/assets/{id}/borrow {user_id?, due_at?, notes?}
-/// Karyawan meminjam untuk diri sendiri; manager/HR/owner boleh
-/// meminjamkan ke karyawan lain.
+/// POST /api/assets/{id}/borrow {user_id|employee_id|borrower_id?,
+/// due_at?, notes?} Karyawan meminjam untuk diri sendiri;
+/// owner/HR boleh meminjamkan ke karyawan lain (peminjam eksplisit
+/// dari panel dihormati, tidak jatuh ke admin sendiri). Manager
+/// hanya bawahan langsungnya.
 pub async fn assets_borrow(request: Request) -> Response {
     let user = match require_auth(&request).await {
         Ok(user) => user,
@@ -328,26 +359,35 @@ pub async fn assets_borrow(request: Request) -> Response {
     if asset.is_null() {
         return not_found("Aset tidak ditemukan.");
     }
-    if asset["status"].as_str() != Some("available") || repo::active_loan_for_asset(asset_id).await
-    {
-        return conflict("Aset sedang dipinjam/tidak tersedia.");
-    }
     let body = body_json(&request);
-    let borrower_id = body["user_id"].as_i64().unwrap_or_else(|| uid(&user));
-    if borrower_id != uid(&user) && !role_of(&user).can_manage_content() {
-        return forbidden("Hanya manager/HR/owner yang boleh meminjamkan aset ke karyawan lain.");
+    let borrower_id = body["user_id"]
+        .as_i64()
+        .or_else(|| body["employee_id"].as_i64())
+        .or_else(|| body["borrower_id"].as_i64())
+        .unwrap_or_else(|| uid(&user));
+    if borrower_id != uid(&user) {
+        let allowed = role_of(&user).is_admin_like()
+            || (role_of(&user).can_approve() && can_decide_for(&user, borrower_id).await);
+        if !allowed {
+            return forbidden(
+                "Hanya owner/HR (atau atasan langsung peminjam) yang boleh meminjamkan aset ke karyawan lain.",
+            );
+        }
     }
     if user_json(borrower_id).await.is_null() {
         return validation("Karyawan peminjam tidak ditemukan.");
     }
     let due_at = opt_str_field(&body, "due_at");
     if let Some(due_at) = due_at {
-        if !clock::valid_date(due_at.get(..10).unwrap_or(due_at)) {
-            return validation("Tanggal pengembalian aset tidak valid.");
+        if !clock::valid_date(due_at) {
+            return validation("Tanggal pengembalian aset tidak valid (YYYY-MM-DD).");
         }
     }
+    if str_field(&body, "notes").chars().count() > 1000 {
+        return validation("Catatan peminjaman maksimal 1000 karakter.");
+    }
     let (today, _, _) = clock::now_wib();
-    match repo::insert_asset_loan(
+    match repo::borrow_asset_atomic(
         asset_id,
         borrower_id,
         due_at,
@@ -357,13 +397,7 @@ pub async fn assets_borrow(request: Request) -> Response {
     )
     .await
     {
-        Some(loan_id) => {
-            repo::update_asset_status(
-                asset_id,
-                "borrowed",
-                asset["condition"].as_str().unwrap_or("baik"),
-            )
-            .await;
+        repo::AssetBorrow::Created(loan_id) => {
             audit(
                 &user,
                 "asset.borrow",
@@ -376,6 +410,18 @@ pub async fn assets_borrow(request: Request) -> Response {
                 }),
             )
             .await;
+            if borrower_id != uid(&user) {
+                db::notify(
+                    borrower_id,
+                    "Aset dipinjamkan untukmu",
+                    &format!(
+                        "Aset {} dipinjamkan atas namamu.",
+                        asset["name"].as_str().unwrap_or_default()
+                    ),
+                    "system",
+                )
+                .await;
+            }
             secure_resp(
                 &request,
                 201,
@@ -386,7 +432,10 @@ pub async fn assets_borrow(request: Request) -> Response {
                 }),
             )
         }
-        None => err_code(500, "server_error", "Peminjaman aset gagal disimpan."),
+        repo::AssetBorrow::Unavailable => conflict("Aset sedang dipinjam/tidak tersedia."),
+        repo::AssetBorrow::Failed => {
+            err_code(500, "server_error", "Peminjaman aset gagal disimpan.")
+        }
     }
 }
 
@@ -396,7 +445,7 @@ pub async fn asset_loans_list(request: Request) -> Response {
         Err(r) => return r,
     };
     let (today, _, _) = clock::now_wib();
-    let scope = if role_of(&user).can_manage_content() {
+    let scope = if role_of(&user).is_admin_like() {
         None
     } else {
         Some(uid(&user))
@@ -424,18 +473,18 @@ pub async fn asset_loans_return(request: Request) -> Response {
     if loan.is_null() {
         return not_found("Peminjaman tidak ditemukan.");
     }
-    if loan["user_id"].as_i64() != Some(uid(&user)) && !role_of(&user).can_manage_content() {
-        return forbidden(
-            "Hanya peminjam atau manager/HR/owner yang boleh mengembalikan aset ini.",
-        );
+    if loan["user_id"].as_i64() != Some(uid(&user)) && !role_of(&user).is_admin_like() {
+        return forbidden("Hanya peminjam atau owner/HR yang boleh mengembalikan aset ini.");
     }
     let body = body_json(&request);
     let condition_in = opt_str_field(&body, "condition_in").unwrap_or("baik");
-    if repo::return_asset_loan(loan_id, condition_in).await == 0 {
+    if !["baik", "rusak_ringan", "rusak_berat", "hilang"].contains(&condition_in) {
+        return validation("Kondisi aset saat kembali tidak dikenal.");
+    }
+    if repo::return_asset_loan_atomic(loan_id, condition_in).await == 0 {
         return conflict("Aset ini sudah dikembalikan sebelumnya.");
     }
     let asset_id = loan["asset_id"].as_i64().unwrap_or_default();
-    repo::update_asset_status(asset_id, "available", condition_in).await;
     audit(
         &user,
         "asset.return",
@@ -470,20 +519,31 @@ pub async fn surveys_list(request: Request) -> Response {
         &request,
         200,
         json!({
-            "surveys": repo::surveys_list(role_of(&user).can_manage_content()).await,
+            "surveys": repo::surveys_list(role_of(&user).is_admin_like()).await,
         }),
     )
 }
 
 pub async fn surveys_create(request: Request) -> Response {
-    let user = match require_manager(&request).await {
+    let user = match require_admin_like(&request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
     let body = body_json(&request);
     let title = str_field(&body, "title");
-    if title.is_empty() {
-        return validation("Judul survei wajib diisi.");
+    if title.is_empty() || title.chars().count() > 200 {
+        return validation("Judul survei wajib diisi (maks 200 karakter).");
+    }
+    if str_field(&body, "description").chars().count() > 5000 {
+        return validation("Deskripsi survei maksimal 5000 karakter.");
+    }
+    let starts_at = opt_str_field(&body, "starts_at");
+    let ends_at = opt_str_field(&body, "ends_at");
+    if starts_at.is_some_and(|v| !clock::valid_date(v))
+        || ends_at.is_some_and(|v| !clock::valid_date(v))
+        || matches!((starts_at, ends_at), (Some(a), Some(b)) if b < a)
+    {
+        return validation("Rentang tanggal survei tidak valid.");
     }
     // Form generik Android hanya judul+keterangan: jadikan satu
     // pertanyaan teks terbuka agar survei langsung bisa diisi.
@@ -491,13 +551,12 @@ pub async fn surveys_create(request: Request) -> Response {
         body["questions"].clone()
     } else if let Some(text) = body["questions"].as_str().filter(|v| !v.trim().is_empty()) {
         // Panel admin mengirim satu pertanyaan per baris.
-        json!(
-            text.lines()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(|line| json!({"text": line, "type": "text"}))
-                .collect::<Vec<_>>()
-        )
+        json!(text
+            .lines()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|line| json!({"text": line, "type": "text"}))
+            .collect::<Vec<_>>())
     } else {
         let prompt = match str_field(&body, "description") {
             "" => "Pendapat kamu?",
@@ -513,7 +572,7 @@ pub async fn surveys_create(request: Request) -> Response {
     };
     for item in items {
         let text = item["text"].as_str().or_else(|| item["question"].as_str());
-        if text.is_none_or(|v| v.trim().is_empty()) {
+        if text.is_none_or(|v| v.trim().is_empty() || v.chars().count() > 500) {
             return validation("Setiap pertanyaan survei wajib punya teks.");
         }
         let kind = item["type"].as_str().unwrap_or("text");
@@ -542,8 +601,8 @@ pub async fn surveys_create(request: Request) -> Response {
         questions_json: questions.to_string(),
         anonymous: body["anonymous"].as_bool().unwrap_or(false),
         status,
-        starts_at: opt_str_field(&body, "starts_at"),
-        ends_at: opt_str_field(&body, "ends_at"),
+        starts_at,
+        ends_at,
         created_by: uid(&user),
     })
     .await
@@ -576,7 +635,7 @@ pub async fn surveys_create(request: Request) -> Response {
 
 /// POST /api/surveys/{id}/status {status}
 pub async fn surveys_status(request: Request) -> Response {
-    let user = match require_manager(&request).await {
+    let user = match require_admin_like(&request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
@@ -632,13 +691,13 @@ pub async fn surveys_respond(request: Request) -> Response {
     let (today, _, _) = clock::now_wib();
     if survey["starts_at"]
         .as_str()
-        .is_some_and(|v| v.get(..10).unwrap_or(v) > today.as_str())
+        .is_some_and(|v| v > today.as_str())
     {
         return conflict("Survei ini belum dimulai.");
     }
     if survey["ends_at"]
         .as_str()
-        .is_some_and(|v| v.get(..10).unwrap_or(v) < today.as_str())
+        .is_some_and(|v| v < today.as_str())
     {
         return conflict("Survei ini sudah berakhir.");
     }
@@ -652,12 +711,43 @@ pub async fn surveys_respond(request: Request) -> Response {
     if !answers.is_object() || answers.as_object().is_some_and(|v| v.is_empty()) {
         return validation("Jawaban survei wajib dikirim (answers).");
     }
+    // Batas jawaban: maks 100 kunci, teks maks 2000 karakter,
+    // total payload maks 64 KiB; kunci tidak dikenal ditolak bila
+    // survei punya daftar pertanyaan terstruktur.
+    let answers_text = answers.to_string();
+    if answers_text.len() > 65_536 {
+        return validation("Jawaban survei terlalu besar.");
+    }
+    if let Some(map) = answers.as_object() {
+        if map.len() > 100 {
+            return validation("Jawaban survei terlalu banyak.");
+        }
+        for (key, value) in map {
+            if key.chars().count() > 128 {
+                return validation("Kunci jawaban survei tidak valid.");
+            }
+            match value {
+                Value::String(text) if text.chars().count() > 2000 => {
+                    return validation("Jawaban teks maksimal 2000 karakter.");
+                }
+                Value::Array(items) if items.len() > 50 => {
+                    return validation("Pilihan jawaban terlalu banyak.");
+                }
+                Value::Object(_) => {
+                    return validation("Format jawaban survei tidak valid.");
+                }
+                _ => {}
+            }
+        }
+    }
     let anonymous = survey["anonymous"].as_bool().unwrap_or(false);
-    if !anonymous && repo::survey_has_responded(id, uid(&user)).await {
+    // Dedup termasuk anonim: hash (survey,user) dicek + indeks
+    // unik menegakkannya saat balapan; identitas tidak disimpan.
+    if repo::survey_has_responded(id, uid(&user)).await {
         return conflict("Kamu sudah mengisi survei ini.");
     }
     let stored_user = if anonymous { None } else { Some(uid(&user)) };
-    match repo::insert_survey_response(id, stored_user, answers.to_string(), anonymous).await {
+    match repo::insert_survey_response(id, stored_user, answers_text, anonymous, uid(&user)).await {
         Some(response_id) => secure_resp(
             &request,
             201,
@@ -675,9 +765,9 @@ pub async fn surveys_respond(request: Request) -> Response {
     }
 }
 
-/// GET /api/surveys/{id}/responses — manager/HR/owner.
+/// GET /api/surveys/{id}/responses — owner/HR saja.
 pub async fn surveys_responses(request: Request) -> Response {
-    if let Err(r) = require_manager(&request).await {
+    if let Err(r) = require_admin_like(&request).await {
         return r;
     }
     let Some(id) = path_id(&request, 2) else {
@@ -723,12 +813,16 @@ pub async fn payslips_list(request: Request) -> Response {
     secure_resp(&request, 200, json!({"payslips": items}))
 }
 
-/// Verifikasi gerbang sensitif slip gaji: PIN wajah benar +
-/// verifikasi wajah. Bila klien mengirim template wajah, server
-/// membandingkannya sendiri (verify_face); bila hanya flag
-/// face_verified + liveness blink, itu klaim klien yang dicatat
-/// apa adanya di audit (jujur: bukan bukti server).
-async fn payslip_gate(user: &Value, body: &Value) -> Result<&'static str, Response> {
+/// Gerbang sensitif slip gaji: PIN benar (KDF kuat, lockout
+/// percobaan) + template wajah yang cocok dengan template
+/// terdaftar di SERVER + liveness kedip. Flag klien
+/// `face_verified=true` tanpa template DITOLAK (audit v0.2.0),
+/// dan saklar darurat FACE_REQUIRED absensi tidak berlaku di sini.
+async fn payslip_gate(
+    request: &Request,
+    user: &Value,
+    body: &Value,
+) -> Result<&'static str, Response> {
     let pin = body["pin"]
         .as_str()
         .or_else(|| body["face_pin"].as_str())
@@ -741,14 +835,37 @@ async fn payslip_gate(user: &Value, body: &Value) -> Result<&'static str, Respon
                 "PIN wajah wajib untuk membuka slip gaji.",
             )
         })?;
+    if pin.len() != 6 || !pin.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(err_code(
+            422,
+            "pin_invalid_format",
+            "PIN wajah harus 6 digit angka.",
+        ));
+    }
+    let key = security::attempt_key(request, "payslip-pin", &uid(user).to_string());
+    security::check_not_locked(&key).await?;
     match face_repo::existing_pin_hash(uid(user)).await {
         Some(Some(hash)) => {
             if !authsvc::verify_password(pin, &hash) {
+                if let Some(locked) = security::record_failure(
+                    &key,
+                    security::PIN_MAX_FAILURES,
+                    security::WINDOW_SECONDS,
+                    security::LOCK_SECONDS,
+                )
+                .await
+                {
+                    return Err(locked);
+                }
                 return Err(err_code(
                     403,
                     "pin_invalid",
                     "PIN wajah salah. Slip gaji tidak dibuka.",
                 ));
+            }
+            // Upgrade hash PIN lama ke KDF kuat secara transparan.
+            if authsvc::needs_rehash(&hash) {
+                face_repo::set_pin_hash(uid(user), &authsvc::hash_password(pin)).await;
             }
         }
         _ => {
@@ -759,22 +876,31 @@ async fn payslip_gate(user: &Value, body: &Value) -> Result<&'static str, Respon
             ));
         }
     }
-    if body["face_template"].is_array() || body["template"].is_array() {
-        verify_face(uid(user), body)
-            .await
-            .map_err(|e| e.into_response())?;
-        Ok("server_template")
-    } else if body["face_verified"].as_bool() == Some(true)
-        && body["liveness"].as_str() == Some("blink")
-    {
-        Ok("client_liveness_flag")
-    } else {
-        Err(err_code(
+    if !(body["face_template"].is_array() || body["template"].is_array()) {
+        return Err(err_code(
             422,
-            "face_verification_required",
-            "Verifikasi wajah (liveness kedip) wajib untuk membuka slip gaji.",
-        ))
+            "face_template_required",
+            "Verifikasi wajah wajib: kirim template wajah + liveness kedip. \
+             Flag face_verified saja tidak diterima.",
+        ));
     }
+    if let Err(error) = verify_face_strict(uid(user), body).await {
+        // Kegagalan wajah berulang ikut dihitung lockout yang sama
+        // agar tebakan template tidak bebas tanpa batas.
+        if let Some(locked) = security::record_failure(
+            &key,
+            security::PIN_MAX_FAILURES,
+            security::WINDOW_SECONDS,
+            security::LOCK_SECONDS,
+        )
+        .await
+        {
+            return Err(locked);
+        }
+        return Err(error.into_response());
+    }
+    security::clear(&key).await;
+    Ok("server_template")
 }
 
 async fn payslip_for_owner(request: &Request, user: &Value) -> Result<Value, Response> {
@@ -791,7 +917,13 @@ async fn payslip_for_owner(request: &Request, user: &Value) -> Result<Value, Res
     Ok(payslip)
 }
 
-/// POST /api/payslips/{id}/unlock {pin, face_verified, liveness}
+/// Hash sesi pemilik saat ini (Bearer; cookie admin tidak dipakai
+/// untuk slip pribadi) untuk mengikat unlock_token.
+fn session_hash(request: &Request) -> String {
+    authsvc::sha256_hex(request.bearer_token().unwrap_or_default())
+}
+
+/// POST /api/payslips/{id}/unlock {pin, face_template, liveness:"blink"}
 pub async fn payslips_unlock(request: Request) -> Response {
     let user = match require_auth(&request).await {
         Ok(user) => user,
@@ -802,7 +934,7 @@ pub async fn payslips_unlock(request: Request) -> Response {
         Err(r) => return r,
     };
     let body = body_json(&request);
-    let method = match payslip_gate(&user, &body).await {
+    let method = match payslip_gate(&request, &user, &body).await {
         Ok(v) => v,
         Err(r) => return r,
     };
@@ -816,7 +948,15 @@ pub async fn payslips_unlock(request: Request) -> Response {
         json!({"period": payslip["period"], "face_method": method}),
     )
     .await;
-    let unlock_token = payslip_unlock_token(&request, payslip["id"].as_i64().unwrap_or_default());
+    // Token PDF sekali pakai, 5 menit, terikat user+slip+sesi;
+    // hanya hash-nya yang disimpan di database.
+    let unlock_token = crate::repositories::security::issue_payslip_unlock(
+        uid(&user),
+        payslip["id"].as_i64().unwrap_or_default(),
+        &session_hash(&request),
+        300,
+    )
+    .await;
     secure_resp(
         &request,
         200,
@@ -825,48 +965,13 @@ pub async fn payslips_unlock(request: Request) -> Response {
             "payslip": payslip,
             "face_method": method,
             "unlock_token": unlock_token,
+            "unlock_token_expires_in_seconds": 300,
             "pdf_url": format!(
                 "/api/payslips/{}/pdf",
                 payslip["id"].as_i64().unwrap_or_default()
             ),
         }),
     )
-}
-
-/// Token unduh PDF berumur 10 menit, terikat token sesi pemilik:
-/// "{exp}.{sha256(hash_bearer:payslip_id:exp:secret_env)}".
-/// Tanpa unlock (PIN+wajah) token ini tidak pernah diterbitkan.
-fn payslip_unlock_token(request: &Request, payslip_id: i64) -> String {
-    let exp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64 + 600)
-        .unwrap_or_default();
-    format!(
-        "{exp}.{}",
-        payslip_unlock_signature(request, payslip_id, exp)
-    )
-}
-
-fn payslip_unlock_signature(request: &Request, payslip_id: i64, exp: i64) -> String {
-    let bearer_hash = authsvc::sha256_hex(request.bearer_token().unwrap_or_default());
-    let secret = std::env::var("APP_KEY")
-        .or_else(|_| std::env::var("XMPP_JWT_SECRET"))
-        .unwrap_or_default();
-    authsvc::sha256_hex(&format!("{bearer_hash}:{payslip_id}:{exp}:{secret}"))
-}
-
-fn payslip_unlock_token_valid(request: &Request, payslip_id: i64, token: &str) -> bool {
-    let Some((exp, signature)) = token.split_once('.') else {
-        return false;
-    };
-    let Ok(exp) = exp.parse::<i64>() else {
-        return false;
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
-    exp >= now && signature == payslip_unlock_signature(request, payslip_id, exp)
 }
 
 fn rupiah(amount: i64) -> String {
@@ -881,9 +986,10 @@ fn rupiah(amount: i64) -> String {
     format!("{}Rp{}", if amount < 0 { "-" } else { "" }, grouped)
 }
 
-/// POST /api/payslips/{id}/download {pin, face_verified, liveness}
-/// PDF dibuat server saat itu juga. PDF TIDAK terenkripsi/
-/// berpassword; perlindungan = gerbang PIN+wajah + audit log.
+/// POST /api/payslips/{id}/download {pin, face_template, liveness}
+/// PDF dibuat server saat itu juga sesudah gerbang penuh.
+/// PDF TIDAK terenkripsi/berpassword; perlindungan = gerbang
+/// PIN+wajah server-side + audit log.
 pub async fn payslips_download(request: Request) -> Response {
     let user = match require_auth(&request).await {
         Ok(user) => user,
@@ -894,16 +1000,15 @@ pub async fn payslips_download(request: Request) -> Response {
         Err(r) => return r,
     };
     let body = body_json(&request);
-    let method = match payslip_gate(&user, &body).await {
+    let method = match payslip_gate(&request, &user, &body).await {
         Ok(v) => v,
         Err(r) => return r,
     };
     payslip_pdf_response(&request, &user, &payslip, method).await
 }
 
-/// GET /api/payslips/{id}/pdf?unlock_token=... — jalur Android:
-/// PDF hanya sesudah unlock PIN+wajah menerbitkan unlock_token
-/// berumur 10 menit yang terikat token sesi pemilik.
+/// GET /api/payslips/{id}/pdf?unlock_token=...
+/// Token sekali pakai dari unlock; pemakaian kedua ditolak.
 pub async fn payslips_pdf(request: Request) -> Response {
     let user = match require_auth(&request).await {
         Ok(user) => user,
@@ -914,14 +1019,21 @@ pub async fn payslips_pdf(request: Request) -> Response {
         Err(r) => return r,
     };
     let token = query_param(&request, "unlock_token").unwrap_or_default();
-    if !payslip_unlock_token_valid(&request, payslip["id"].as_i64().unwrap_or_default(), &token) {
+    let consumed = crate::repositories::security::consume_payslip_unlock(
+        uid(&user),
+        payslip["id"].as_i64().unwrap_or_default(),
+        &session_hash(&request),
+        &token,
+    )
+    .await;
+    if !consumed {
         return err_code(
             403,
             "payslip_locked",
             "Slip gaji terkunci. Buka dulu dengan PIN dan verifikasi wajah.",
         );
     }
-    payslip_pdf_response(&request, &user, &payslip, "unlock_token").await
+    payslip_pdf_response(&request, &user, &payslip, "unlock_token_once").await
 }
 
 async fn payslip_pdf_response(
@@ -1032,22 +1144,28 @@ pub async fn payslips_admin_list(request: Request) -> Response {
     )
 }
 
-/// POST /api/admin/payslips {user_id, period, components, status, pay_date}
-pub async fn payslips_admin_create(request: Request) -> Response {
-    let user = match require_admin_like(&request).await {
-        Ok(user) => user,
-        Err(r) => return r,
-    };
-    let body = body_json(&request);
+/// Input slip panel admin yang sudah divalidasi penuh.
+struct PayslipAdminInput {
+    employee_id: i64,
+    period: String,
+    components: Value,
+    gross: i64,
+    deduction: i64,
+    net: i64,
+    status: &'static str,
+    pay_date: Option<String>,
+}
+
+async fn payslip_admin_input(body: &Value) -> Result<PayslipAdminInput, Response> {
     let Some(employee_id) = body["user_id"].as_i64() else {
-        return validation("user_id karyawan wajib diisi.");
+        return Err(validation("user_id karyawan wajib diisi."));
     };
     if user_json(employee_id).await.is_null() {
-        return validation("Karyawan tidak ditemukan.");
+        return Err(validation("Karyawan tidak ditemukan."));
     }
-    let period = str_field(&body, "period");
+    let period = str_field(body, "period");
     if !clock::valid_month(period) {
-        return validation("Periode slip gaji harus YYYY-MM.");
+        return Err(validation("Periode slip gaji harus YYYY-MM."));
     }
     // Panel admin mengirim bruto/potongan tanpa komponen: susun
     // komponen dari nominal itu, total tetap dihitung server.
@@ -1057,7 +1175,7 @@ pub async fn payslips_admin_create(request: Request) -> Response {
         let gross = body["gross_amount"].as_i64().unwrap_or(0);
         let deduction = body["deduction_amount"].as_i64().unwrap_or(0);
         if gross <= 0 && deduction <= 0 {
-            return validation("Komponen atau bruto slip gaji wajib diisi.");
+            return Err(validation("Komponen atau bruto slip gaji wajib diisi."));
         }
         let mut rows = vec![json!({"name": "Gaji bruto", "type": "earning", "amount": gross})];
         if deduction > 0 {
@@ -1069,37 +1187,76 @@ pub async fn payslips_admin_create(request: Request) -> Response {
         .as_array()
         .filter(|v| !v.is_empty() && v.len() <= 50)
     else {
-        return validation("Komponen slip gaji wajib 1-50 baris.");
+        return Err(validation("Komponen slip gaji wajib 1-50 baris."));
     };
     for item in items {
-        if item["name"].as_str().is_none_or(|v| v.trim().is_empty()) {
-            return validation("Setiap komponen slip gaji wajib punya nama.");
-        }
-        if item["amount"].as_i64().is_none_or(|v| v < 0) {
-            return validation("Nominal komponen slip gaji harus angka >= 0.");
+        if item["name"]
+            .as_str()
+            .is_none_or(|v| v.trim().is_empty() || v.chars().count() > 128)
+        {
+            return Err(validation(
+                "Setiap komponen slip gaji wajib punya nama (maks 128 karakter).",
+            ));
         }
         let kind = item["type"].as_str().unwrap_or("earning");
         if !["earning", "deduction"].contains(&kind) {
-            return validation("Tipe komponen harus earning atau deduction.");
+            return Err(validation("Tipe komponen harus earning atau deduction."));
         }
     }
-    let status = match opt_str_field(&body, "status").unwrap_or("published") {
+    let status = match opt_str_field(body, "status").unwrap_or("published") {
         "issued" => "published",
-        other => other,
+        "draft" => "draft",
+        "published" => "published",
+        "paid" => "paid",
+        _ => {
+            return Err(validation(
+                "Status slip gaji harus draft, published, atau paid.",
+            ));
+        }
     };
-    if !["draft", "published", "paid"].contains(&status) {
-        return validation("Status slip gaji harus draft, published, atau paid.");
+    let pay_date = opt_str_field(body, "pay_date").map(str::to_string);
+    if pay_date.as_deref().is_some_and(|v| !clock::valid_date(v)) {
+        return Err(validation("Tanggal bayar slip gaji tidak valid."));
     }
-    let (gross, deduction, net) = payslip_totals(&components);
-    match repo::upsert_payslip(&repo::PayslipInput {
-        user_id: employee_id,
-        period,
-        components_json: components.to_string(),
-        gross_amount: gross,
-        deduction_amount: deduction,
-        net_amount: net,
+    // Checked arithmetic + batas nominal: overflow ditolak 422.
+    let Some((gross, deduction, net)) = payslip_totals(&components) else {
+        return Err(validation(
+            "Nominal komponen slip gaji tidak valid atau terlalu besar.",
+        ));
+    };
+    Ok(PayslipAdminInput {
+        employee_id,
+        period: period.to_string(),
+        components,
+        gross,
+        deduction,
+        net,
         status,
-        pay_date: opt_str_field(&body, "pay_date"),
+        pay_date,
+    })
+}
+
+/// POST /api/admin/payslips {user_id, period, components, status, pay_date}
+/// Upsert per karyawan+periode; error database dipropagasi jujur.
+pub async fn payslips_admin_create(request: Request) -> Response {
+    let user = match require_admin_like(&request).await {
+        Ok(user) => user,
+        Err(r) => return r,
+    };
+    let body = body_json(&request);
+    let input = match payslip_admin_input(&body).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    match repo::upsert_payslip(&repo::PayslipInput {
+        user_id: input.employee_id,
+        period: &input.period,
+        components_json: input.components.to_string(),
+        gross_amount: input.gross,
+        deduction_amount: input.deduction,
+        net_amount: input.net,
+        status: input.status,
+        pay_date: input.pay_date.as_deref(),
         created_by: uid(&user),
     })
     .await
@@ -1110,18 +1267,22 @@ pub async fn payslips_admin_create(request: Request) -> Response {
                 "payslip.upsert",
                 "payslip",
                 Some(id),
-                status,
+                input.status,
                 "",
                 json!({
-                    "employee_id": employee_id, "period": period, "net_amount": net,
+                    "employee_id": input.employee_id, "period": input.period,
+                    "net_amount": input.net,
                 }),
             )
             .await;
-            if status != "draft" {
+            if input.status != "draft" {
                 db::notify(
-                    employee_id,
+                    input.employee_id,
                     "Slip gaji tersedia",
-                    &format!("Slip gaji periode {period} sudah bisa dibuka dengan PIN + verifikasi wajah."),
+                    &format!(
+                        "Slip gaji periode {} sudah bisa dibuka dengan PIN + verifikasi wajah.",
+                        input.period
+                    ),
                     "system",
                 )
                 .await;
@@ -1136,6 +1297,85 @@ pub async fn payslips_admin_create(request: Request) -> Response {
             )
         }
         None => err_code(500, "server_error", "Slip gaji gagal disimpan."),
+    }
+}
+
+/// POST /api/hr/payslips/{id} — edit slip BENAR-BENAR menurut id.
+/// Karyawan/periode tidak bisa diganti lewat edit; konflik/error
+/// dipropagasi, bukan sukses palsu dari baris lain.
+pub async fn payslips_admin_update(request: Request, id: i64) -> Response {
+    let user = match require_admin_like(&request).await {
+        Ok(user) => user,
+        Err(r) => return r,
+    };
+    let current = repo::payslip_json(id).await;
+    if current.is_null() {
+        return not_found("Slip gaji tidak ditemukan.");
+    }
+    let mut body = body_json(&request);
+    // Panel boleh tidak mengirim ulang user_id/period saat edit:
+    // pakai nilai slip yang ada, tetapi bila dikirim dan berbeda
+    // itu ditolak repository (bukan upsert diam-diam).
+    if body["user_id"].as_i64().is_none() {
+        body["user_id"] = current["user_id"].clone();
+    }
+    if opt_str_field(&body, "period").is_none() {
+        body["period"] = current["period"].clone();
+    }
+    if !body["components"].is_array()
+        && body["gross_amount"].as_i64().is_none()
+        && body["deduction_amount"].as_i64().is_none()
+    {
+        body["components"] = current["components"].clone();
+    }
+    let input = match payslip_admin_input(&body).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    match repo::update_payslip_by_id(
+        id,
+        &repo::PayslipInput {
+            user_id: input.employee_id,
+            period: &input.period,
+            components_json: input.components.to_string(),
+            gross_amount: input.gross,
+            deduction_amount: input.deduction,
+            net_amount: input.net,
+            status: input.status,
+            pay_date: input.pay_date.as_deref(),
+            created_by: uid(&user),
+        },
+    )
+    .await
+    {
+        Ok(1) => {
+            audit(
+                &user,
+                "payslip.update",
+                "payslip",
+                Some(id),
+                input.status,
+                "",
+                json!({
+                    "employee_id": input.employee_id, "period": input.period,
+                    "net_amount": input.net,
+                }),
+            )
+            .await;
+            secure_resp(
+                &request,
+                200,
+                json!({
+                    "message": "Slip gaji diperbarui.",
+                    "payslip": repo::payslip_json(id).await,
+                }),
+            )
+        }
+        Ok(_) => not_found("Slip gaji tidak ditemukan."),
+        Err(()) => conflict(
+            "Slip gaji gagal diperbarui: karyawan/periode tidak bisa diganti lewat edit, \
+             atau data bertabrakan dengan slip lain.",
+        ),
     }
 }
 
@@ -1194,8 +1434,8 @@ pub async fn overtime_session_start(request: Request) -> Response {
     };
     let body = body_json(&request);
     let reason = str_field(&body, "reason");
-    if reason.is_empty() {
-        return validation("Alasan lembur wajib diisi.");
+    if reason.is_empty() || reason.chars().count() > 1000 {
+        return validation("Alasan lembur wajib diisi (maks 1000 karakter).");
     }
     if !repo::active_overtime_session(uid(&user)).await.is_null() {
         return conflict("Kamu masih punya sesi lembur aktif. Selesaikan dulu sebelum mulai lagi.");
@@ -1235,7 +1475,7 @@ pub async fn overtime_session_start(request: Request) -> Response {
                 "overtime_session": repo::overtime_session_json(id).await,
             }),
         ),
-        None => err_code(500, "server_error", "Sesi lembur gagal disimpan."),
+        None => conflict("Kamu masih punya sesi lembur aktif. Selesaikan dulu sebelum mulai lagi."),
     }
 }
 
@@ -1249,6 +1489,26 @@ pub async fn overtime_session_finish(request: Request) -> Response {
     let body = body_json(&request);
     let active = repo::active_overtime_session(uid(&user)).await;
     if active.is_null() {
+        // Idempotent: finish ulang sesudah sesi selesai
+        // mengembalikan sesi terakhir yang sudah selesai tanpa
+        // membuat baris lembur kedua (retry jaringan aman).
+        let mine = repo::overtime_sessions_mine(uid(&user)).await;
+        if let Some(done) = mine.iter().find(|item| {
+            matches!(
+                item["status"].as_str(),
+                Some("pending" | "disetujui" | "ditolak")
+            ) && item["overtime_id"].as_i64().is_some()
+        }) {
+            return secure_resp(
+                &request,
+                200,
+                json!({
+                    "message": "Absen lembur sudah selesai sebelumnya.",
+                    "overtime_session": done,
+                    "idempotent": true,
+                }),
+            );
+        }
         return conflict("Tidak ada sesi lembur aktif.");
     }
     let (lat, lng) = match location_from(&body) {
@@ -1261,7 +1521,7 @@ pub async fn overtime_session_finish(request: Request) -> Response {
     if let Err(e) = verify_face(uid(&user), &body).await {
         return e.into_response();
     }
-    let (today, now_minutes, hms) = clock::now_wib();
+    let (today, _, hms) = clock::now_wib();
     let selfie = match require_selfie(&body, uid(&user), &today, "overtime-finish").await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
@@ -1271,50 +1531,39 @@ pub async fn overtime_session_finish(request: Request) -> Response {
         .unwrap_or_default()
         .to_string();
     let start_date = started_at.get(..10).unwrap_or(&today).to_string();
-    let start_minutes = started_at
-        .get(11..16)
-        .and_then(clock::parse_hhmm)
-        .unwrap_or(now_minutes);
-    let mut minutes = now_minutes - start_minutes;
-    if today != start_date {
-        minutes += 24 * 60;
-    }
+    // Durasi dari timestamp penuh tanggal+jam: sesi lintas hari
+    // (termasuk >1 hari) dihitung benar, bukan +24 jam membabi buta.
+    let minutes = match (
+        crate::domain::calendar::parse_date(&start_date),
+        crate::domain::calendar::parse_date(&today),
+        started_at.get(11..16).and_then(clock::parse_hhmm),
+        clock::parse_hhmm(&hms[..5]),
+    ) {
+        (Some(start), Some(end), Some(start_min), Some(end_min)) => {
+            (end.3 - start.3) * 24 * 60 + (end_min - start_min)
+        }
+        _ => 0,
+    };
     if minutes <= 0 {
         return validation("Durasi lembur belum tercatat (kurang dari 1 menit).");
     }
     if minutes > 12 * 60 {
         return validation("Durasi lembur maksimal 12 jam per sesi.");
     }
-    // Baris lembur resmi (pending) agar payroll memakai amount
-    // snapshot yang sama seperti lembur manual/luar jam.
-    let overtime_id =
-        crate::application::overtime::insert_overtime(&crate::application::overtime::NewOvertime {
-            user_id: uid(&user),
-            date: &start_date,
-            start_time: started_at.get(11..16).unwrap_or("00:00"),
-            end_time: &hms[..5],
-            minutes,
-            reason: active["reason"].as_str().unwrap_or("Lembur"),
-            source: "overtime_session",
-            attendance_id: None,
-            evidence_selfie_path: Some(&selfie.0),
-            evidence_selfie_hash: Some(&selfie.1),
-            evidence_lat: Some(lat),
-            evidence_lng: Some(lng),
-            attachment_name: None,
-            attachment_path: None,
-            attachment_mime: None,
-        })
-        .await;
-    let amount = match overtime_id {
-        Some(id) => crate::repositories::leave_overtime::overtime_json(id).await["amount"]
-            .as_i64()
-            .unwrap_or(0),
-        None => 0,
-    };
+    // Breakdown tarif snapshot; insert baris resmi + transisi sesi
+    // dilakukan atomik di repository (satu transaksi).
+    let base_salary = crate::repositories::users::base_salary_of(uid(&user))
+        .await
+        .unwrap_or_else(db::default_base_salary);
+    let hours = (minutes as f64 / 60.0 * 100.0).round() / 100.0;
+    let breakdown = crate::application::overtime::breakdown_for(base_salary, hours).await;
+    let reason = active["reason"].as_str().unwrap_or("Lembur").to_string();
+    let start_time = started_at.get(11..16).unwrap_or("00:00").to_string();
+    let end_time = hms[..5].to_string();
     let session_id = active["id"].as_i64().unwrap_or_default();
-    if repo::finish_overtime_session(
+    let outcome = repo::finish_overtime_atomic(
         session_id,
+        uid(&user),
         &repo::OvertimeSessionFinish {
             finished_at: format!("{today} {hms}"),
             lat,
@@ -1322,34 +1571,77 @@ pub async fn overtime_session_finish(request: Request) -> Response {
             selfie_path: &selfie.0,
             selfie_hash: &selfie.1,
             minutes,
-            amount,
-            overtime_id,
+            amount: breakdown.amount,
+            overtime_id: None,
+        },
+        &crate::repositories::leave_overtime::NewOvertimeRow {
+            user_id: uid(&user),
+            date: &start_date,
+            start_time: &start_time,
+            end_time: &end_time,
+            hours: breakdown.hours,
+            reason: &reason,
+            amount: breakdown.amount,
+            source: "overtime_session",
+            attendance_id: None,
+            minutes,
+            evidence_selfie_path: Some(&selfie.0),
+            evidence_selfie_hash: Some(&selfie.1),
+            evidence_lat: Some(lat),
+            evidence_lng: Some(lng),
+            base_salary_snapshot: breakdown.base_salary,
+            rate_divisor: breakdown.rates.divisor,
+            first_multiplier: breakdown.rates.first_multiplier,
+            next_multiplier: breakdown.rates.next_multiplier,
+            hourly_rate: breakdown.hourly_rate,
+            first_hours: breakdown.first_hours,
+            next_hours: breakdown.next_hours,
+            first_amount: breakdown.first_amount,
+            next_amount: breakdown.next_amount,
+            attachment_name: None,
+            attachment_path: None,
+            attachment_mime: None,
         },
     )
-    .await
-        == 0
-    {
-        return conflict("Sesi lembur ini sudah diselesaikan sebelumnya.");
-    }
-    notify_infra::notify_approvers(
-        uid(&user),
-        "Absen lembur menunggu persetujuan",
-        &format!(
-            "{} selesai lembur {minutes} menit pada {start_date} dan menunggu persetujuan.",
-            user["name"].as_str().unwrap_or("Karyawan")
-        ),
-        "overtime",
-        false,
-    )
     .await;
-    secure_resp(
-        &request,
-        200,
-        json!({
-            "message": "Absen lembur selesai dan menunggu persetujuan atasan/admin.",
-            "overtime_session": repo::overtime_session_json(session_id).await,
-        }),
-    )
+    match outcome {
+        repo::OvertimeFinish::Finished(_) => {
+            notify_infra::notify_approvers(
+                uid(&user),
+                "Absen lembur menunggu persetujuan",
+                &format!(
+                    "{} selesai lembur {minutes} menit pada {start_date} dan menunggu persetujuan.",
+                    user["name"].as_str().unwrap_or("Karyawan")
+                ),
+                "overtime",
+                false,
+            )
+            .await;
+            secure_resp(
+                &request,
+                200,
+                json!({
+                    "message": "Absen lembur selesai dan menunggu persetujuan atasan/admin.",
+                    "overtime_session": repo::overtime_session_json(session_id).await,
+                }),
+            )
+        }
+        repo::OvertimeFinish::AlreadyFinished(id) => secure_resp(
+            &request,
+            200,
+            json!({
+                "message": "Absen lembur sudah selesai sebelumnya.",
+                "overtime_session": repo::overtime_session_json(id).await,
+                "idempotent": true,
+            }),
+        ),
+        repo::OvertimeFinish::NotActive => conflict("Tidak ada sesi lembur aktif."),
+        repo::OvertimeFinish::Failed => err_code(
+            500,
+            "server_error",
+            "Sesi lembur gagal diselesaikan. Coba lagi.",
+        ),
+    }
 }
 
 pub async fn overtime_sessions_list(request: Request) -> Response {
@@ -1401,31 +1693,23 @@ async fn overtime_session_decide(request: &Request, approve: bool) -> Response {
     }
     let body = body_json(request);
     let note = str_field(&body, "note");
+    if note.chars().count() > 1000 {
+        return validation("Catatan keputusan maksimal 1000 karakter.");
+    }
     let status = if approve { "disetujui" } else { "ditolak" };
-    if repo::decide_overtime_session(id, status, uid(&user), note).await == 0 {
+    // Sesi + baris lembur resmi berubah atomik; tidak ada lagi
+    // keputusan divergen atau linked_overtime_status error.
+    if repo::decide_overtime_atomic(id, status, uid(&user), note).await == 0 {
         return err_code(
             409,
             "already_reviewed",
             "Sesi lembur ini sudah diputuskan sebelumnya.",
         );
     }
-    // Samakan keputusan baris lembur resmi agar payroll konsisten.
-    let mut linked_status = Value::Null;
-    if let Some(overtime_id) = session["overtime_id"].as_i64() {
-        match crate::application::approvals::review(
-            uid(&user),
-            user["role"].as_str().unwrap_or("karyawan"),
-            ApprovalKind::Overtime,
-            overtime_id,
-            approve,
-            note,
-        )
-        .await
-        {
-            Ok(result) => linked_status = result["status"].clone(),
-            Err((_, body)) => linked_status = body["code"].clone(),
-        }
-    }
+    let linked_status = session["overtime_id"]
+        .as_i64()
+        .map(|_| json!(status))
+        .unwrap_or(Value::Null);
     audit(
         &user,
         "approval.overtime_session",

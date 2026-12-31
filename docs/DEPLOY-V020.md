@@ -19,12 +19,20 @@ bundle ini; installer tidak dijalankan di sandbox/VPS oleh penulisnya.
   pencarian (debounce), filter status, chip hitungan status,
   pagination + pilihan ukuran halaman, skeleton, toast, sheet
   (Drawer) buat/ubah/detail, dialog konfirmasi approval dengan
-  catatan, bulk approve/reject (Dokumen, Reimbursement, WFH),
-  aksi khusus per halaman (terbitkan pengumuman, pinjam/kembalikan
-  aset, aktifkan/tutup survei, terbitkan/bayar/PDF slip, tandai
-  dibayar reimbursement, selesaikan tugas).
+  catatan, bulk approve/reject (Reimbursement, WFH), aksi khusus
+  per halaman (terbitkan pengumuman, pinjamkan aset dengan pilihan
+  peminjam/kembalikan, aktifkan/tutup survei, terbitkan/bayar slip,
+  tandai dibayar reimbursement, selesaikan tugas), picker karyawan/
+  divisi dari data nyata, unggah berkas dokumen, validasi inline,
+  label keputusan "Disetujui oleh Nama (Jabatan)", menu+aksi per
+  role (owner/HR/manager/supervisor), token CSRF pada mutasi cookie
+  bila backend menyediakannya, dan error server tampil di sheet
+  tanpa menutup form.
 - Build: `cd backend && npm install && npm run build`
-  (chunk per halaman; hasil di `backend/public/build`).
+  (chunk per halaman + vendor react/inertia terpisah; hasil di
+  `backend/public/build`, aset `.gz`/`.br` pra-kompresi di samping
+  berkas asli untuk gzip_static/brotli_static nginx).
+  Tes kontrak panel: `npm run test:contract`.
 
 ### Kontrak API HR (backend worker)
 
@@ -42,26 +50,41 @@ Auth: cookie sesi admin panel yang sama (`credentials: same-origin`).
 Resource: `divisions tasks announcements documents reimbursements
 assets surveys payslips wfh audit`.
 
+Enum status panel sama persis dengan backend: persetujuan
+`pending/disetujui/ditolak` (+`paid` reimbursement), slip
+`draft/issued(=published)/paid`, pengumuman `draft/published/
+archived` audiens hanya `all/division`, tugas `todo/in_progress/
+submitted/done`. Dokumen dibuat dengan `attachment_*` atau
+`description`; edit slip mengirim `id`; peminjaman aset mengirim
+`user_id` peminjam terpilih.
+
 Perilaku UI bila API belum ada: 404/501 → empty state jujur
 "API HR belum tersedia" (tanpa data mock); 401/403 → pesan akses;
-error lain → pesan server + tombol coba lagi. Nama kolom UI toleran
-terhadap variasi kunci (`employee_name`/`user_name`, `title`/`name`,
-`file_path` → `/files/...`, `questions_json`, `components_json`,
-`metadata_json`).
+error lain → pesan server + tombol coba lagi.
+
+Dependensi backend yang masih terbuka (panel sudah mengirim payload
+benar): cabang `hr_update` untuk wfh/reimbursements/documents,
+shared prop Inertia `auth.user` (role) + login panel manager/
+supervisor, dan upsert slip yang menghormati `id` serta tidak
+menelan error.
 
 ## 2. Bundle deploy (`deploy/`)
 
 ```
 deploy/
   install.sh              installer idempotent Debian/Ubuntu (root)
-  backup.sh               SQLite .backup + uploads/selfies + config + ejabberd
-  healthcheck.sh          backend/nginx/ejabberd/disk + webhook opsional
-  certbot-https.sh        HTTPS Let's Encrypt (manual, tidak otomatis)
-  env.example             contoh /etc/e-absensi/e-absensi.env
-  nginx/e-absensi.conf.template    satu pintu /api /admin /xmpp-websocket
-  ejabberd/ejabberd.yml.template   JWT/MAM/MUC/upload/push
-  systemd/                backend, queue, scheduler+timer, backup+timer, health+timer
-  NOTICE-GPLv2.md         pemberitahuan lisensi ejabberd + source offer
+  backup.sh               SQLite .backup+integrity + uploads/selfies + config + ejabberd + SHA256SUMS
+  restore.sh              restore terverifikasi checksum (CONFIRM=1), jaring pengaman pre-restore
+  healthcheck.sh          backend/nginx/ejabberd/5280-lokal/scheduler/backup/job-macet/disk + webhook
+  scheduler-tick.sh       POST /api/internal/scheduler/tick (X-Scheduler-Secret)
+  jobs-unstick.sh         lihat/lepaskan job running yatim (CONFIRM=1)
+  certbot-https.sh        HTTPS Let's Encrypt (manual) + hook sertifikat ejabberd
+  certbot-deploy-hook.sh  salin sertifikat perpanjangan ke /etc/ejabberd/certs
+  env.example             contoh /etc/e-absensi/e-absensi.env (nama env yang dibaca backend)
+  nginx/e-absensi.conf.template    satu pintu + gzip/CSP/cache aset/upload chat/rate-limit login
+  ejabberd/ejabberd.yml.template   JWT (jid penuh, JWK)/MAM/MUC/upload/push, 5280 localhost
+  systemd/                backend, scheduler+timer, backup+timer, health+timer (tanpa queue worker)
+  NOTICE-GPLv2.md         pemberitahuan lisensi ejabberd + source offer 3 tahun
 ```
 
 ### Urutan deploy di server tujuan
@@ -78,11 +101,14 @@ deploy/
    ```
    Installer memasang nginx/ejabberd/certbot/sqlite3/redis, membuat
    user `eabsensi`, direktori `/opt/e-absensi`, `/var/lib/e-absensi`,
-   `/etc/e-absensi` (env tidak ditimpa bila sudah ada), kunci JWT XMPP
-   sekali buat, render konfigurasi ejabberd + nginx, memasang unit
-   systemd, mengaktifkan redis/nginx/ejabberd + timer scheduler/
-   backup/health. Unit queue hanya diaktifkan bila subcommand
-   `queue:work` terbukti ada di biner.
+   `/etc/e-absensi` (env tidak ditimpa; kunci yang kurang —
+   `XMPP_DOMAIN/MUC_DOMAIN/WEBSOCKET_URL/JWT_SECRET`,
+   `SCHEDULER_SECRET` — ditambahkan dengan secret yang dibuat
+   sekali), menurunkan berkas JWK ejabberd dari `XMPP_JWT_SECRET`
+   yang sama persis dengan backend, render konfigurasi ejabberd +
+   nginx (konfigurasi lama dicadangkan `.bak-*` bila berubah),
+   memasang unit systemd, mengaktifkan redis/nginx/ejabberd + timer
+   scheduler/backup/health, dan menghapus unit queue lama.
 4. Isi `APP_KEY` dan `ADMIN_PASSWORD` di `/etc/e-absensi/e-absensi.env`
    (640, jangan commit), lalu `systemctl start e-absensi`.
 5. HTTPS (manual, setelah DNS benar):
@@ -100,26 +126,31 @@ deploy/
 ### Operasional
 
 - Backup harian 02.30 (`e-absensi-backup.timer`), retensi
-  `BACKUP_KEEP_DAYS` (bawaan 14) di `/var/backups/e-absensi`.
-  Restore: hentikan backend, salin `e-absensi.sqlite`, ekstrak
-  `uploads.tar.gz`/`selfies.tar.gz`, `ejabberdctl restore` bila ada,
-  nyalakan lagi. Uji restore berkala di mesin terpisah.
+  `BACKUP_KEEP_DAYS` (bawaan 14) di `/var/backups/e-absensi`,
+  dengan `integrity_check` + `SHA256SUMS`. Restore:
+  `bash deploy/restore.sh <folder-backup>` untuk memeriksa, lalu
+  `CONFIRM=1 bash deploy/restore.sh <folder-backup>` untuk restore
+  sungguhan (keadaan sekarang diamankan ke `pre-restore-*`, layanan
+  dihentikan/dinyalakan, healthcheck di akhir). Uji restore berkala
+  di mesin terpisah.
 - Healthcheck tiap 5 menit; kegagalan masuk journal
   (`journalctl -t e-absensi-health`) dan webhook bila
   `HEALTH_WEBHOOK_URL` diisi.
-- Scheduler tiap menit (`schedule:run`), queue worker terpisah.
-  **Verifikasi nama subcommand** pada biner terpasang
-  (`./e-absensi-backend --help`) sebelum mengaktifkan; unit sudah
-  diberi catatan yang sama.
+- Scheduler timer tiap 5 menit memanggil endpoint tick backend
+  (`POST /api/internal/scheduler/tick`, header `X-Scheduler-Secret`
+  dari env); tick memproses job jatuh tempo + pemeliharaan, jadi
+  tidak ada queue worker/subcommand terpisah. Job `running` yatim:
+  healthcheck menandainya, lepaskan dengan
+  `CONFIRM=1 bash deploy/jobs-unstick.sh`.
 - Rollback: simpan biner + `public/build` versi sebelumnya; tukar
   berkas, `systemctl restart e-absensi`. Migrasi database tidak
   di-rollback otomatis — backup dulu sebelum upgrade.
 
 ## 3. Catatan jujur
 
-- Bundle ini belum dijalankan di server mana pun; `bash -n` lolos
-  untuk semua script, tetapi apt/systemd/ejabberd nyata belum diuji.
+- Bundle ini belum dijalankan di server mana pun; `bash -n`, render
+  template, penurunan JWK, backup/restore periksa, tick ke server
+  lokal, dan jobs-unstick teruji di sandbox, tetapi
+  apt/systemd/ejabberd/nginx nyata belum diuji.
 - Opsi JWT ejabberd berbeda antar rilis; installer menjalankan
   `ejabberdctl check config` dan berhenti bila ditolak.
-- Panel HR menunggu rute web + `/api/hr/*` dari backend; sampai itu
-  ada, halaman menampilkan empty state API-belum-tersedia.

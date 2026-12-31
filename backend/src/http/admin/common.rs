@@ -6,13 +6,13 @@
 
 use laravel::inertia;
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::application::approvals as approvals_app;
 use crate::domain::approval::ApprovalKind;
 use crate::http::handlers::{
     auth, err_code, month_range, office_json, offices_json, resp, shift_json, shifts_json,
-    user_json, users_json,
+    user_json_admin, users_json_admin,
 };
 use crate::http::reports;
 use crate::repositories::{
@@ -57,6 +57,24 @@ pub(crate) async fn require_admin(request: &Request) -> Result<Value, Response> 
         .ok_or_else(|| redirect("/admin/login"))
 }
 
+/// Pengguna panel: owner/HR penuh; manager/supervisor hanya
+/// halaman HR lingkupnya (tugas/WFH/reimbursement/pengumuman).
+pub(crate) async fn panel_from_cookie(request: &Request) -> Option<Value> {
+    let token = request.cookie(ADMIN_COOKIE)?;
+    let user = users::user_by_token(token.trim()).await?;
+    crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default())
+        .can_approve()
+        .then_some(user)
+}
+
+pub(crate) fn panel_home(user: &Value) -> &'static str {
+    if crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default()).is_admin_like() {
+        "/admin"
+    } else {
+        "/admin/hr/tasks"
+    }
+}
+
 pub(crate) fn path_id(request: &Request, segment: usize) -> Option<i64> {
     request
         .path()
@@ -70,7 +88,7 @@ pub(crate) fn path_id(request: &Request, segment: usize) -> Option<i64> {
 
 pub(crate) async fn employees_data() -> Value {
     // Satu query JOIN (kantor/shift/atasan/status wajah ikut).
-    json!(users_json("role").await)
+    json!(users_json_admin("role").await)
 }
 
 pub(crate) async fn attendance_data(date: &str) -> Value {
@@ -86,15 +104,13 @@ pub(crate) async fn approvals_data() -> (Value, Value, Value, Value, Value) {
     let shift_swaps = shift_swaps::shift_swaps_pending_first().await;
     let face_changes = face_changes::face_changes_pending_first().await;
     let tag = |items: Vec<Value>, kind: &str| -> Value {
-        json!(
-            items
-                .into_iter()
-                .map(|mut item| {
-                    item["kind"] = json!(kind);
-                    item
-                })
-                .collect::<Vec<_>>()
-        )
+        json!(items
+            .into_iter()
+            .map(|mut item| {
+                item["kind"] = json!(kind);
+                item
+            })
+            .collect::<Vec<_>>())
     };
     (
         tag(attendances, "attendance"),
@@ -196,7 +212,7 @@ pub(crate) async fn review_registration(
         db::notify(id, "Pendaftaran ditolak", &body, "registration_rejected").await;
     }
     Ok(json!({"id": id, "status": status, "account_status": status,
-              "user": user_json(id).await}))
+              "user": user_json_admin(id).await}))
 }
 
 pub(crate) async fn review(
@@ -225,6 +241,8 @@ pub(crate) async fn save_office(id: Option<i64>, body: &Value) -> Result<Value, 
         return Err(err_code(422, "validation", "Koordinat kantor wajib diisi."));
     };
     if name.is_empty()
+        || name.chars().count() > 128
+        || address.chars().count() > 500
         || !crate::services::geo::valid_coord(lat, lng)
         || !(10..=100_000).contains(&radius)
     {
@@ -266,6 +284,7 @@ pub(crate) async fn save_shift(id: Option<i64>, body: &Value) -> Result<Value, R
     let break_end = body["break_end_time"].as_str().unwrap_or("13:00").trim();
     let break_duration = body["break_duration_minutes"].as_i64().unwrap_or(60);
     if name.is_empty()
+        || name.chars().count() > 128
         || clock::parse_hhmm(start).is_none()
         || clock::parse_hhmm(end).is_none()
         || clock::parse_hhmm(break_start).is_none()
@@ -304,8 +323,15 @@ pub(crate) async fn save_shift(id: Option<i64>, body: &Value) -> Result<Value, R
     }
 }
 
-pub(crate) async fn update_employee(id: i64, body: &Value) -> Result<Value, Response> {
-    let current = user_json(id).await;
+/// Ubah karyawan oleh aktor admin-like. Perubahan role owner/HR
+/// (naik maupun turun) HANYA owner; HR tidak bisa menaikkan diri
+/// sendiri/sesama menjadi owner. Semua perubahan role diaudit.
+pub(crate) async fn update_employee(
+    actor: &Value,
+    id: i64,
+    body: &Value,
+) -> Result<Value, Response> {
+    let current = user_json_admin(id).await;
     if current.is_null() {
         return Err(err_code(404, "not_found", "Karyawan tidak ditemukan."));
     }
@@ -319,16 +345,71 @@ pub(crate) async fn update_employee(id: i64, body: &Value) -> Result<Value, Resp
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| current["position"].as_str().unwrap_or("Karyawan"));
+    if body.get("role").is_some()
+        && !body["role"]
+            .as_str()
+            .is_some_and(crate::domain::rbac::is_storable_role)
+    {
+        return Err(err_code(422, "validation", "Role karyawan tidak dikenal."));
+    }
     let role = body["role"]
         .as_str()
         .filter(|v| crate::domain::rbac::is_storable_role(v))
         .unwrap_or_else(|| current["role"].as_str().unwrap_or("karyawan"));
+    let actor_role = crate::domain::rbac::Role::parse(actor["role"].as_str().unwrap_or_default());
+    let old_role = crate::domain::rbac::Role::parse(current["role"].as_str().unwrap_or_default());
+    let new_role = crate::domain::rbac::Role::parse(role);
+    if new_role != old_role {
+        let touches_privileged = matches!(
+            old_role,
+            crate::domain::rbac::Role::Owner | crate::domain::rbac::Role::Hr
+        ) || matches!(
+            new_role,
+            crate::domain::rbac::Role::Owner | crate::domain::rbac::Role::Hr
+        );
+        if touches_privileged && actor_role != crate::domain::rbac::Role::Owner {
+            return Err(err_code(
+                403,
+                "role_escalation_forbidden",
+                "Hanya owner yang boleh mengubah role owner/HR. HR tidak bisa menaikkan diri sendiri atau sesama menjadi owner.",
+            ));
+        }
+        // Owner tidak menurunkan dirinya sendiri (mengunci panel).
+        if actor["id"].as_i64() == Some(id)
+            && old_role == crate::domain::rbac::Role::Owner
+            && new_role != crate::domain::rbac::Role::Owner
+        {
+            return Err(err_code(
+                422,
+                "validation",
+                "Owner tidak bisa menurunkan role dirinya sendiri.",
+            ));
+        }
+    }
+    if name.chars().count() > 128 || position.chars().count() > 128 {
+        return Err(err_code(
+            422,
+            "validation",
+            "Nama/jabatan karyawan maksimal 128 karakter.",
+        ));
+    }
     let office_id = body["office_id"]
         .as_i64()
         .or_else(|| current["office_id"].as_i64());
     let shift_id = body["shift_id"]
         .as_i64()
         .or_else(|| current["shift_id"].as_i64());
+    if body.get("base_salary").is_some()
+        && !body["base_salary"]
+            .as_i64()
+            .is_some_and(|v| (0..=1_000_000_000_000).contains(&v))
+    {
+        return Err(err_code(
+            422,
+            "validation",
+            "Gaji pokok harus 0 sampai Rp1 triliun.",
+        ));
+    }
     let base_salary = body["base_salary"]
         .as_i64()
         .filter(|v| *v >= 0)
@@ -422,7 +503,23 @@ pub(crate) async fn update_employee(id: i64, body: &Value) -> Result<Value, Resp
         },
     )
     .await;
-    Ok(user_json(id).await)
+    if new_role != old_role {
+        crate::repositories::v020::audit(
+            actor,
+            "employee.role_change",
+            "user",
+            Some(id),
+            new_role.as_str(),
+            "",
+            json!({
+                "old_role": old_role.as_str(),
+                "new_role": new_role.as_str(),
+                "actor_id": actor["id"],
+            }),
+        )
+        .await;
+    }
+    Ok(user_json_admin(id).await)
 }
 
 /// Reset wajah admin: hapus template + PIN + pengajuan ganti wajah

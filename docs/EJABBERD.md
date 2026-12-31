@@ -20,20 +20,30 @@ Backend E-Absensi ── menerbitkan JWT + menjembatani push FCM
 ```
 
 - nginx mem-proxy `/xmpp-websocket` ke ejabberd HTTP localhost 5280
-  (`ejabberd_http_ws`), timeout 3600 detik untuk koneksi panjang.
+  (`ejabberd_http_ws`), timeout 3600 detik untuk koneksi panjang,
+  dan `/upload` ke `mod_http_upload` di listener yang sama.
+  Listener 5280 diikat eksplisit `ip: 127.0.0.1`.
 - `/.well-known/host-meta` mengiklankan endpoint WebSocket.
 - Federasi S2S mati (`s2s_access: none`): chat internal saja.
 - Registrasi publik mati (`mod_register access: none`).
 
 ## Autentikasi JWT
 
-Backend menerbitkan token berumur pendek (disarankan ≤ 1 jam) untuk
-karyawan yang sudah login di aplikasi; ejabberd memverifikasi tanda
-tangan dengan kunci bersama `/etc/e-absensi/xmpp-jwt.key` (640,
-dibuat installer sekali, tidak ditimpa saat install ulang).
+Backend menerbitkan token 1 jam untuk karyawan yang sudah login
+(`src/services/xmpp.rs`); secret dari env `XMPP_JWT_SECRET`
+(fallback `APP_KEY`), domain dari `XMPP_DOMAIN`, URL WebSocket dari
+`XMPP_WEBSOCKET_URL`, grup dari `XMPP_MUC_DOMAIN`
+(bawaan `conference.<XMPP_DOMAIN>`).
 
-Klaim yang diharapkan: `sub` = username XMPP (mis. `user-123`),
-`iss` = `e-absensi`, `aud` = `CHAT_DOMAIN`, `exp` wajib.
+Klaim token: `iss` = `e-absensi`, `aud` = `XMPP_DOMAIN`,
+`sub` = `user-<id>`, `jid` = `user-<id>@<XMPP_DOMAIN>`, `exp` wajib.
+Konfigurasi ejabberd karena itu `jwt_jid_field: "jid"` (JID penuh;
+`sub` tidak punya domain). `jwt_key` menunjuk berkas **JWK JSON**
+`/etc/e-absensi/xmpp-jwt.jwk` (640 root:ejabberd) yang diturunkan
+installer dari secret yang sama persis:
+`{"kty":"oct","k":"<base64url byte UTF-8 secret>","alg":"HS256","use":"sig"}`.
+Mengubah `XMPP_JWT_SECRET` wajib menjalankan ulang installer agar
+JWK ikut berubah; token lama gugur.
 
 **Peringatan versi:** nama opsi JWT berbeda antar rilis ejabberd
 (template memakai `auth_method: jwt`, `jwt_key`, `jwt_jid_field`).
@@ -52,7 +62,7 @@ token lama gugur; lakukan di jam sepi dan perbarui backend bersamaan.
 | `mod_push` + `mod_push_keepalive` | Node push; **pengiriman FCM tetap tugas backend** |
 | `mod_carboncopy`, `mod_stream_mgmt`, `mod_client_state` | Multi-perangkat & koneksi mobile |
 | `mod_offline`, `mod_roster`, `mod_blocking`, `mod_privacy` | Dasar chat |
-| `mod_bosh` | Fallback BOSH di `/bosh` (localhost) |
+| `mod_offline` | Kompatibilitas klien; dengan auth JWT akun tidak ada di DB ejabberd sehingga offline tidak bekerja — riwayat mengandalkan MAM |
 
 MAM bawaan memakai penyimpanan internal ejabberd (Mnesia). Untuk
 skala besar pindahkan ke SQL (`db_type: sql`) dengan perencanaan
@@ -68,8 +78,9 @@ Dua pilihan, pilih satu:
    relay 49152–65535), buka **UDP 3478 + rentang relay** di firewall
    dan panel VPS, sertifikat TLS untuk TURNS bila diperlukan.
 2. **coturn eksternal** — jalankan coturn terpisah (UDP 3478, TLS
-   5349, relay range yang sama), backend membagikan kredensial TURN
-   berumur pendek (`TURN_URLS`/`TURN_SECRET` di env contoh).
+   5349, relay range yang sama). Catatan jujur: backend saat ini
+   belum membaca/membagikan kredensial TURN ke aplikasi, jadi jalur
+   ini butuh pekerjaan backend dulu sebelum panggilan bisa dijanjikan.
 
 Catatan: banyak panel VPS memblokir UDP masuk; uji dari jaringan
 seluler nyata sebelum menjanjikan panggilan. Tanpa TURN, panggilan
@@ -80,7 +91,7 @@ hanya berhasil di jaringan yang ramah NAT (STUN saja).
 - Status: `ejabberdctl status`, konfigurasi: `ejabberdctl check config`.
 - Log: journal systemd unit `ejabberd` + `/var/log/ejabberd/`.
 - Backup: `deploy/backup.sh` menyertakan dump ejabberd; restore
-  dengan `ejabberdctl restore <berkas>` saat layanan berhenti.
+  lewat `deploy/restore.sh` (menangani ejabberd juga).
 - Healthcheck bundle memeriksa `ejabberdctl status` tiap 5 menit.
 - Upgrade ejabberd: baca catatan rilis soal opsi JWT/modul, uji
   `check config` di staging, backup dulu.

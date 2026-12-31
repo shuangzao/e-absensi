@@ -1,6 +1,7 @@
 [Unit]
-Description=E-Absensi scheduler (sekali jalan, dipicu timer)
-After=network-online.target
+Description=E-Absensi scheduler tick (sekali jalan, dipicu timer)
+After=network-online.target e-absensi.service
+Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -8,9 +9,12 @@ User=eabsensi
 Group=eabsensi
 WorkingDirectory=/opt/e-absensi
 EnvironmentFile=/etc/e-absensi/e-absensi.env
-# CATATAN: verifikasi nama subcommand scheduler pada biner backend
-# terpasang (./e-absensi-backend --help) sebelum mengaktifkan timer ini.
-ExecStart=/opt/e-absensi/e-absensi-backend schedule:run
+# Backend tidak punya subcommand schedule:run; tick adalah endpoint
+# HTTP internal POST /api/internal/scheduler/tick dengan header
+# X-Scheduler-Secret (SCHEDULER_SECRET). Tick memproses job jatuh
+# tempo (claim_due_jobs) + pemeliharaan berkala, jadi tidak ada
+# unit queue worker terpisah.
+ExecStart=/opt/e-absensi/deploy/scheduler-tick.sh
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

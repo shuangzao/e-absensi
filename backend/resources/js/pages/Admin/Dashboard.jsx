@@ -1,5 +1,7 @@
 import { router } from '@inertiajs/react';
-import { Badge, Button, Card } from '@astryxdesign/core';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
 import AdminLayout, { StatusBadge, timeOf } from '../../layouts/AdminLayout.jsx';
 
 const HR_SHORTCUTS = [

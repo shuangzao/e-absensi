@@ -5,18 +5,31 @@
 //! https (lihat docs/V020-CHECKLIST.md untuk cara pasang TLS).
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::v020_common::*;
 use crate::http::handlers::{body_json, err_code, query_param};
 use crate::repositories::{users, v020 as repo};
 use crate::services::{auth as authsvc, clock, ops_log, xmpp};
 
+/// Hash token sesi efektif: Bearer, atau cookie admin terenkripsi
+/// (didekripsi + prefix divalidasi). Logout/rotate/revoke-all
+/// lewat cookie mencabut sesi cookie itu sendiri — bukan semua
+/// sesi lewat prefix kosong, bukan pula tidak melakukan apa-apa.
 fn current_token_hash(request: &Request) -> String {
-    request
+    if let Some(token) = request
         .bearer_token()
-        .map(|token| authsvc::sha256_hex(token.trim()))
-        .unwrap_or_default()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        return authsvc::sha256_hex(token);
+    }
+    if let Some(raw) = request.cookie(ADMIN_COOKIE) {
+        if let Some(token) = decrypt_cookie_value(request, ADMIN_COOKIE, raw.trim()) {
+            return authsvc::sha256_hex(token.trim());
+        }
+    }
+    String::new()
 }
 
 // ---------- Session manager ----------
@@ -122,7 +135,7 @@ pub async fn sessions_revoke(request: Request) -> Response {
     else {
         return not_found("Sesi tidak ditemukan.");
     };
-    if session_id.len() < 8 || !session_id.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    if session_id.len() < 16 || !session_id.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return validation("session_id tidak valid.");
     }
     if repo::revoke_session_by_prefix(uid(&user), &session_id).await == 0 {
@@ -218,6 +231,9 @@ pub async fn jobs_enqueue(request: Request) -> Response {
             JOB_TYPES.join(", ")
         ));
     }
+    if body["payload"].to_string().len() > 65_536 {
+        return validation("Payload job terlalu besar.");
+    }
     let delay = body["delay_seconds"]
         .as_i64()
         .unwrap_or(0)
@@ -275,9 +291,11 @@ fn sqlite_path() -> Option<std::path::PathBuf> {
     ))
 }
 
-/// Salin berkas SQLite (+ WAL/SHM bila ada) ke direktori backup.
-/// Mengembalikan (nama berkas, ukuran, sha256 berkas utama).
-fn do_backup() -> Result<(String, u64, String), String> {
+/// Backup SQLite KONSISTEN lewat `VACUUM INTO`: snapshot satu
+/// transaksi oleh SQLite sendiri, bukan salin berkas + WAL/SHM
+/// terpisah yang bisa robek di tengah transaksi berjalan.
+/// Mengembalikan (nama berkas, ukuran, sha256).
+async fn do_backup() -> Result<(String, u64, String), String> {
     let source = sqlite_path()
         .ok_or_else(|| "Database bukan SQLite berkas; backup berkas tidak didukung.".to_string())?;
     if !source.exists() {
@@ -291,16 +309,21 @@ fn do_backup() -> Result<(String, u64, String), String> {
     let stamp = clock::now_utc_string().replace(['-', ':', ' '], "");
     let filename = format!("e-absensi-{stamp}-{}.sqlite", &authsvc::random_token()[..8]);
     let target = dir.join(&filename);
-    std::fs::copy(&source, &target).map_err(|e| format!("Backup gagal disalin: {e}"))?;
-    // WAL berisi transaksi yang belum checkpoint; ikut disalin
-    // agar salinan konsisten saat dibuka kembali bersama -wal/-shm.
-    for suffix in ["-wal", "-shm"] {
-        let side = std::path::PathBuf::from(format!("{}{suffix}", source.display()));
-        if side.exists() {
-            let _ = std::fs::copy(&side, dir.join(format!("{filename}{suffix}")));
-        }
+    // Path target dibuat server (bukan masukan pengguna); kutip
+    // tunggal digandakan sesuai aturan string SQLite.
+    let target_sql = target.display().to_string().replace('\'', "''");
+    laravel::db::default_connection()
+        .map_err(|e| format!("Koneksi database gagal: {e}"))?
+        .query(laravel::db::AssertSqlSafe(format!(
+            "VACUUM INTO '{target_sql}'"
+        )))
+        .statement()
+        .await
+        .map_err(|e| format!("Backup VACUUM INTO gagal: {e}"))?;
+    let bytes = std::fs::read(&target).map_err(|e| format!("Hasil backup tidak terbaca: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Hasil backup kosong.".to_string());
     }
-    let bytes = std::fs::read(&target).unwrap_or_default();
     Ok((
         filename,
         bytes.len() as u64,
@@ -323,7 +346,7 @@ async fn run_job(job: &Value) -> Result<Value, String> {
             "overdue_loans": repo::overdue_loan_count(&today).await,
         })),
         "backup_database" => {
-            let (filename, size, sha256) = do_backup()?;
+            let (filename, size, sha256) = do_backup().await?;
             Ok(json!({"filename": filename, "size_bytes": size, "sha256": sha256}))
         }
         "log_event" => {
@@ -343,9 +366,9 @@ pub async fn scheduler_tick(request: Request) -> Response {
         .ok()
         .filter(|v| v.trim().len() >= 16)
         .is_some_and(|secret| {
-            request
-                .header("x-scheduler-secret")
-                .is_some_and(|given| given.trim() == secret.trim())
+            request.header("x-scheduler-secret").is_some_and(|given| {
+                authsvc::constant_time_eq(given.trim().as_bytes(), secret.trim().as_bytes())
+            })
         });
     let actor = if secret_ok {
         json!({"id": null, "name": "Scheduler", "position": "System"})
@@ -362,7 +385,10 @@ pub async fn scheduler_tick(request: Request) -> Response {
         }
     };
     let (today, _, _) = clock::now_wib();
-    // Pemeliharaan berkala setiap tick (idempoten).
+    // Pemeliharaan berkala setiap tick (idempoten), termasuk
+    // requeue job running macet dan bersih token unlock slip.
+    let requeued_jobs = repo::requeue_stuck_jobs(15 * 60).await;
+    let _ = crate::repositories::security::cleanup_payslip_unlock_tokens().await;
     let deleted_tokens = repo::cleanup_expired_tokens().await;
     let closed_surveys = repo::close_expired_surveys(&today).await;
     let overdue_tasks = repo::overdue_task_count(&today).await;
@@ -372,19 +398,26 @@ pub async fn scheduler_tick(request: Request) -> Response {
     let mut results = Vec::new();
     for job in &claimed {
         let id = job["id"].as_i64().unwrap_or_default();
-        match run_job(job).await {
+        let attempts = job["attempts"].as_i64().unwrap_or(1);
+        // Timeout per job: job menggantung tidak membekukan tick;
+        // kegagalan diantrekan ulang dengan backoff oleh finish_job.
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(120), run_job(job))
+            .await
+            .unwrap_or_else(|_| Err("Job melewati batas waktu 120 detik.".to_string()));
+        match outcome {
             Ok(output) => {
-                repo::finish_job(id, None).await;
+                repo::finish_job(id, attempts, None).await;
                 results.push(json!({
                     "job_id": id, "type": job["type"],
                     "status": "done", "output": output,
                 }));
             }
             Err(message) => {
-                repo::finish_job(id, Some(&message)).await;
+                repo::finish_job(id, attempts, Some(&message)).await;
                 results.push(json!({
                     "job_id": id, "type": job["type"],
-                    "status": "failed", "error": message,
+                    "status": if attempts < 5 { "requeued" } else { "failed" },
+                    "error": message,
                 }));
             }
         }
@@ -392,6 +425,7 @@ pub async fn scheduler_tick(request: Request) -> Response {
     let body = json!({
         "message": "Scheduler tick selesai.",
         "maintenance": {
+            "requeued_jobs": requeued_jobs,
             "deleted_tokens": deleted_tokens,
             "closed_surveys": closed_surveys,
             "overdue_tasks": overdue_tasks,
@@ -426,7 +460,7 @@ pub async fn backup_create(request: Request) -> Response {
         Ok(user) => user,
         Err(r) => return r,
     };
-    match do_backup() {
+    match do_backup().await {
         Ok((filename, size, sha256)) => {
             audit(
                 &user,

@@ -2,13 +2,13 @@
 //! lewat repository (ORM/query builder bawaan Laravel-Rust).
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::common::*;
 use crate::application::{recap, shift_swaps};
 use crate::domain::calendar;
 use crate::repositories::{offices, push_tokens, users};
-use crate::services::{auth as authsvc, cache, clock, db, push};
+use crate::services::{auth as authsvc, cache, clock, db, push, security};
 
 pub async fn health(request: Request) -> Response {
     // Status cache/Redis ikut dilaporkan (degraded bila Redis
@@ -36,6 +36,11 @@ pub async fn health(request: Request) -> Response {
 }
 
 pub async fn register(request: Request) -> Response {
+    // Throttle pendaftaran per IP: menahan spam akun pending.
+    let register_key = security::attempt_key(&request, "register", "ip");
+    if let Err(r) = security::check_not_locked(&register_key).await {
+        return r;
+    }
     let body = body_json(&request);
     let name = body["name"].as_str().unwrap_or_default().trim();
     let username = body["username"]
@@ -69,11 +74,15 @@ pub async fn register(request: Request) -> Response {
         .filter(|v| v.len() <= 100)
         .unwrap_or("");
     if name.is_empty()
+        || name.chars().count() > 128
         || username.len() < 3
+        || username.len() > 64
         || !username
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
         || password.len() < 6
+        || password.len() > 256
+        || position.chars().count() > 128
     {
         return resp(
             422,
@@ -81,7 +90,7 @@ pub async fn register(request: Request) -> Response {
         );
     }
     if let Some(e) = &email {
-        if !e.contains('@') || !e.contains('.') {
+        if e.len() > 254 || !e.contains('@') || !e.contains('.') {
             return resp(422, json!({"message":"Format email tidak valid."}));
         }
     }
@@ -89,6 +98,16 @@ pub async fn register(request: Request) -> Response {
     // eksplisit dari body dihormati bila ada di database.
     let office_id = offices::resolve_office_id(body["office_id"].as_i64()).await;
     let shift_id = offices::resolve_shift_id(body["shift_id"].as_i64()).await;
+    if let Some(locked) = security::record_failure(
+        &register_key,
+        20,
+        security::WINDOW_SECONDS,
+        security::LOCK_SECONDS,
+    )
+    .await
+    {
+        return locked;
+    }
     let hash = authsvc::hash_password(password);
     match users::insert_user(&users::NewUser {
         name,
@@ -133,19 +152,41 @@ pub async fn login(request: Request) -> Response {
         .trim()
         .to_lowercase();
     let password = body["password"].as_str().unwrap_or_default();
+    if ident.len() > 254 || password.len() > 256 {
+        return resp(401, json!({"message":"Username atau kata sandi salah."}));
+    }
+    // Throttle login persisten: per identitas+IP dan per IP saja.
+    let key = security::attempt_key(&request, "login", &ident);
+    let ip_key = security::attempt_key(&request, "login-ip", "ip");
+    if let Err(r) = security::check_not_locked(&key).await {
+        return r;
+    }
+    if let Err(r) = security::check_not_locked(&ip_key).await {
+        return r;
+    }
     let row = users::find_login_user(&ident).await;
     let verified = match &row {
         Some((_, hash, _)) => authsvc::verify_password(password, hash),
         None => {
-            // Samakan waktu respons agar username tidak bisa ditebak dari timing.
-            let _ = authsvc::verify_password(password, "s256$00$00");
+            // Samakan waktu respons (KDF penuh) agar username
+            // tidak bisa ditebak dari timing.
+            let _ = authsvc::verify_password(
+                password,
+                "pbkdf2-sha256$600000$00000000000000000000000000000000$\
+                 0000000000000000000000000000000000000000000000000000000000000000",
+            );
             false
         }
     };
     match row {
-        Some((id, _, _)) if verified => {
+        Some((id, hash, _)) if verified => {
             if let Some(response) = registration_gate(id).await {
                 return response;
+            }
+            security::clear(&key).await;
+            // Upgrade hash kata sandi lama ke KDF kuat.
+            if authsvc::needs_rehash(&hash) {
+                users::set_password_hash(id, &authsvc::hash_password(password)).await;
             }
             let device = device_id_from(&body);
             bind_or_flag_device(id, device.as_deref()).await;
@@ -154,13 +195,39 @@ pub async fn login(request: Request) -> Response {
                 json!({"token":issue_token_device(id, device.as_deref()).await,"user":user_json(id).await}),
             )
         }
-        _ => resp(401, json!({"message":"Username atau kata sandi salah."})),
+        _ => {
+            if let Some(locked) = security::record_failure(
+                &key,
+                security::LOGIN_MAX_FAILURES,
+                security::WINDOW_SECONDS,
+                security::LOCK_SECONDS,
+            )
+            .await
+            {
+                return locked;
+            }
+            if let Some(locked) = security::record_failure(
+                &ip_key,
+                security::LOGIN_IP_MAX_FAILURES,
+                security::WINDOW_SECONDS,
+                security::LOCK_SECONDS,
+            )
+            .await
+            {
+                return locked;
+            }
+            resp(401, json!({"message":"Username atau kata sandi salah."}))
+        }
     }
 }
 
 /// Login Google: ID token diverifikasi ke Google (tokeninfo),
 /// audience harus GOOGLE_WEB_CLIENT_ID di env server. Belum diisi -> 503.
 pub async fn google_login(request: Request) -> Response {
+    let google_key = security::attempt_key(&request, "google-login", "ip");
+    if let Err(r) = security::check_not_locked(&google_key).await {
+        return r;
+    }
     let client_id = std::env::var("GOOGLE_WEB_CLIENT_ID").unwrap_or_default();
     if client_id.trim().is_empty() {
         return resp(
@@ -199,6 +266,16 @@ pub async fn google_login(request: Request) -> Response {
         .ok()
         .filter(|r| r.status().is_success());
     let Some(response) = verified else {
+        if let Some(locked) = security::record_failure(
+            &google_key,
+            security::LOGIN_MAX_FAILURES,
+            security::WINDOW_SECONDS,
+            security::LOCK_SECONDS,
+        )
+        .await
+        {
+            return locked;
+        }
         return resp(401, json!({"message":"Token Google tidak valid."}));
     };
     let Ok(claims) = response.json::<Value>().await else {

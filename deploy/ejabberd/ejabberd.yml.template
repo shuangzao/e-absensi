@@ -10,11 +10,12 @@ loglevel: info
 log_rotate_size: 10485760
 log_rotate_count: 5
 
-## Sertifikat: diisi certbot-https.sh / installer bila sudah ada.
+## Sertifikat: diisi certbot-https.sh (certfiles menunjuk salinan di
+## /etc/ejabberd/certs yang diperbarui hook perpanjangan).
 ## Tanpa TLS, aktifkan hanya di jaringan tepercaya untuk uji lokal.
 # certfiles:
-#   - "/etc/letsencrypt/live/${CHAT_DOMAIN}/fullchain.pem"
-#   - "/etc/letsencrypt/live/${CHAT_DOMAIN}/privkey.pem"
+#   - "/etc/ejabberd/certs/fullchain.pem"
+#   - "/etc/ejabberd/certs/privkey.pem"
 
 listen:
   ## XMPP client-to-server (aplikasi native). Buka 5222/tcp bila dipakai;
@@ -25,18 +26,24 @@ listen:
     max_stanza_size: 262144
     shaper: c2s_shaper
     access: c2s
-  ## HTTP: WebSocket + upload + BOSH, HANYA localhost di belakang nginx.
+  ## HTTP: WebSocket + upload, HANYA localhost di belakang nginx.
+  ## ip wajib eksplisit: tanpa ini listener membuka 0.0.0.0:5280.
   - port: 5280
+    ip: "127.0.0.1"
     module: ejabberd_http
     tls: false
     request_handlers:
       "/websocket": ejabberd_http_ws
       "/upload": mod_http_upload
-      "/bosh": mod_bosh
-  ## STUN/TURN bawaan ejabberd (mod_stun_disco + layanan TURN).
-  ## UDP 3478 (+ relay range) WAJIB dibuka di firewall bila dipakai;
-  ## alternatif coturn eksternal — lihat docs/EJABBERD.md bagian TURN.
+  ## STUN/TURN bawaan ejabberd untuk panggilan suara/video.
+  ## Mengaktifkan blok ini WAJIB membuka firewall UDP 3478 dan
+  ## rentang relay 49152-65535 (panel VPS sering memblokir UDP masuk;
+  ## uji dari jaringan seluler nyata). Alternatif coturn eksternal —
+  ## lihat docs/EJABBERD.md bagian TURN. Backend belum membagikan
+  ## kredensial TURN ke aplikasi, jadi jangan janjikan panggilan
+  ## sebelum jalur kredensialnya ada.
   # - port: 3478
+  #   ip: "0.0.0.0"
   #   transport: udp
   #   module: ejabberd_stun
   #   use_turn: true
@@ -45,18 +52,16 @@ listen:
   #   auth_realm: "${CHAT_DOMAIN}"
   #   auth_type: user
 
-## Autentikasi JWT: backend E-Absensi menerbitkan token berumur pendek
-## untuk karyawan yang sudah login; ejabberd memverifikasi tanda tangan
-## dengan kunci bersama. Format klaim yang diharapkan backend:
-##   sub = username XMPP (mis. user-123), iss = ${XMPP_JWT_ISSUER},
-##   aud = ${CHAT_DOMAIN}, exp wajib.
-## CATATAN VERSI: nama opsi JWT berbeda antar rilis ejabberd
-## (auth_method: jwt + jwt_key pada rilis baru). Bila ejabberdctl check
-## config menolak, sesuaikan dengan dokumentasi versi terpasang —
-## JANGAN turunkan ke auth internal kata sandi lemah.
+## Autentikasi JWT HS256: backend menerbitkan token 1 jam dengan
+## klaim iss=e-absensi, aud=${CHAT_DOMAIN}, sub=user-<id>,
+## jid=user-<id>@${CHAT_DOMAIN}, exp wajib (src/services/xmpp.rs).
+## jwt_jid_field HARUS "jid" (JID penuh); "sub" tidak punya domain
+## dan pasti ditolak. jwt_key menunjuk berkas JWK JSON yang dibuat
+## installer dari XMPP_JWT_SECRET yang sama persis dengan backend:
+## {"kty":"oct","k":"<base64url byte secret>","alg":"HS256","use":"sig"}
 auth_method: jwt
-jwt_key: "${XMPP_JWT_KEY_PATH}"
-jwt_jid_field: "sub"
+jwt_key: "${XMPP_JWT_JWK_PATH}"
+jwt_jid_field: "jid"
 
 ## Registrasi publik DITUTUP: akun hanya dari backend E-Absensi.
 acl:
@@ -96,7 +101,6 @@ modules:
   mod_announce:
     access: announce
   mod_blocking: {}
-  mod_bosh: {}
   mod_caps: {}
   mod_carboncopy: {}
   mod_client_state: {}
@@ -105,6 +109,7 @@ modules:
   mod_http_upload:
     docroot: "/var/lib/ejabberd/upload"
     put_url: "https://${DOMAIN}/upload"
+    get_url: "https://${DOMAIN}/upload"
     max_size: 26214400
     file_mode: "0640"
     dir_mode: "0750"
@@ -114,7 +119,8 @@ modules:
     default: always
     assume_mam_usage: true
     cache_size: 1000
-  ## MUC: grup chat divisi/tim.
+  ## MUC: grup chat divisi/tim di conference.${CHAT_DOMAIN}
+  ## (XMPP_MUC_DOMAIN backend), dibuat ejabberd otomatis.
   mod_muc:
     access:
       - allow
@@ -124,6 +130,9 @@ modules:
     access_persistent: muc_create
     history_size: 100
   mod_muc_admin: {}
+  ## CATATAN: dengan auth JWT akun tidak ada di database ejabberd,
+  ## mod_offline tidak bekerja (dokumentasi ejabberd); riwayat
+  ## mengandalkan MAM. Modul dibiarkan untuk kompatibilitas klien.
   mod_offline:
     access_max_user_messages: max_user_offline_messages
   mod_ping: {}
@@ -135,7 +144,6 @@ modules:
       - "flat"
       - "pep"
   ## Push: klien mendaftar node push; backend menjembatani ke FCM.
-  ## mod_push hanya memberi tahu node; pengiriman FCM tetap tugas backend.
   mod_push: {}
   mod_push_keepalive: {}
   mod_register:

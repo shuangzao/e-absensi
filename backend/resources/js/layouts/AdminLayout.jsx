@@ -1,50 +1,109 @@
 import { router, usePage } from '@inertiajs/react';
+import { AppShell } from '@astryxdesign/core/AppShell';
+import { Button } from '@astryxdesign/core/Button';
 import {
-    AppShell,
-    Button,
     SideNav,
     SideNavHeading,
     SideNavItem,
     SideNavSection,
-    TopNav,
-} from '@astryxdesign/core';
+} from '@astryxdesign/core/SideNav';
+import { TopNav } from '@astryxdesign/core/TopNav';
 
 // Navigasi panel admin (Astryx AppShell + SideNav; drawer mobile otomatis
 // dari AppShell di bawah breakpoint md). Rute HR: /admin/hr/{slug} —
 // halaman Inertia Admin/Hr/*, data dari /api/hr/{resource}.
+//
+// RBAC panel: menu disaring per role kanonik backend
+// (owner/hr/manager/supervisor/employee, domain/rbac.rs). Sumber role:
+// shared prop Inertia `auth.user.role_canonical` (fallback `role` lama:
+// admin->owner, hrd->hr, manajer->manager, atasan->supervisor,
+// karyawan->employee). Backend tetap penegak izin; penyembunyian menu
+// di sini hanya agar UI tidak menawarkan aksi yang pasti ditolak.
+//
+// CATATAN backend: shared prop auth + login panel untuk
+// manager/supervisor belum ada (login saat ini hanya owner/HR), jadi
+// bila prop tidak dikirim panel menganggap sesi owner/HR sesuai
+// gerbang login yang berlaku. Begitu backend mengirim prop auth,
+// saringan ini langsung aktif tanpa perubahan panel.
+export const ROLES = ['owner', 'hr', 'manager', 'supervisor', 'employee'];
+
+export function normalizeRole(raw) {
+    switch (String(raw ?? '').trim().toLowerCase()) {
+        case 'owner': case 'admin': return 'owner';
+        case 'hr': case 'hrd': case 'human_resources': return 'hr';
+        case 'manager': case 'manajer': return 'manager';
+        case 'supervisor': case 'atasan': return 'supervisor';
+        case 'employee': case 'karyawan': return 'employee';
+        default: return null;
+    }
+}
+
+export function roleOf(user) {
+    return normalizeRole(user?.role_canonical ?? user?.role);
+}
+
+export function useCurrentUser() {
+    const page = usePage();
+    const user = page.props.auth?.user ?? null;
+    // Tanpa shared prop auth, gerbang login panel hanya meloloskan
+    // owner/HR; anggap 'hr' (bukan owner) agar aksi khusus owner
+    // tidak ditawarkan atas dasar tebakan.
+    return { user, role: roleOf(user) ?? 'hr', roleKnown: roleOf(user) !== null };
+}
+
+export function canRole(role, allowed) {
+    if (!allowed) return true;
+    if (allowed === true) return true;
+    if (allowed === false) return false;
+    return Array.isArray(allowed) && allowed.includes(role);
+}
+
+export const ROLE_LABEL = {
+    owner: 'Owner', hr: 'HR', manager: 'Manager',
+    supervisor: 'Supervisor', employee: 'Karyawan',
+};
+
+const ADMIN = ['owner', 'hr'];
+const MANAGER_UP = ['owner', 'hr', 'manager'];
+const APPROVER = ['owner', 'hr', 'manager', 'supervisor'];
+
+// [href, label, role yang boleh melihat menu]
 const SECTIONS = [
     ['Utama', [
-        ['/admin', 'Dashboard'],
-        ['/admin/employees', 'Karyawan'],
-        ['/admin/attendance', 'Absensi'],
-        ['/admin/approvals', 'Approval'],
-        ['/admin/reports', 'Laporan'],
+        ['/admin', 'Dashboard', APPROVER],
+        ['/admin/employees', 'Karyawan', ADMIN],
+        ['/admin/attendance', 'Absensi', ADMIN],
+        ['/admin/approvals', 'Approval', APPROVER],
+        ['/admin/reports', 'Laporan', ADMIN],
     ]],
     ['HR', [
-        ['/admin/hr/divisions', 'Divisi'],
-        ['/admin/hr/tasks', 'Tugas'],
-        ['/admin/hr/announcements', 'Pengumuman'],
-        ['/admin/hr/documents', 'Dokumen'],
-        ['/admin/hr/reimbursements', 'Reimbursement'],
-        ['/admin/hr/assets', 'Aset'],
-        ['/admin/hr/surveys', 'Survei'],
-        ['/admin/hr/payslips', 'Slip Gaji'],
-        ['/admin/hr/wfh', 'WFH'],
-        ['/admin/hr/audit', 'Audit'],
+        ['/admin/hr/divisions', 'Divisi', MANAGER_UP],
+        ['/admin/hr/tasks', 'Tugas', APPROVER],
+        ['/admin/hr/announcements', 'Pengumuman', MANAGER_UP],
+        ['/admin/hr/documents', 'Dokumen', ADMIN],
+        ['/admin/hr/reimbursements', 'Reimbursement', APPROVER],
+        ['/admin/hr/assets', 'Aset', MANAGER_UP],
+        ['/admin/hr/surveys', 'Survei', MANAGER_UP],
+        ['/admin/hr/payslips', 'Slip Gaji', ADMIN],
+        ['/admin/hr/wfh', 'WFH', APPROVER],
+        ['/admin/hr/audit', 'Audit', ADMIN],
     ]],
     ['Sistem', [
-        ['/admin/offices', 'Kantor'],
-        ['/admin/shifts', 'Shift & Istirahat'],
-        ['/admin/holidays', 'Hari Libur'],
-        ['/admin/settings', 'Pengaturan'],
+        ['/admin/offices', 'Kantor', ADMIN],
+        ['/admin/shifts', 'Shift & Istirahat', ADMIN],
+        ['/admin/holidays', 'Hari Libur', ADMIN],
+        ['/admin/settings', 'Pengaturan', ADMIN],
     ]],
 ];
 
 export default function AdminLayout({ title, sub, actions, children }) {
     const page = usePage();
-    const user = page.props.auth?.user;
+    const { user, role } = useCurrentUser();
     const toast = page.flash?.toast;
     const url = page.url.split('?')[0];
+    const sections = SECTIONS
+        .map(([section, items]) => [section, items.filter(([, , roles]) => canRole(role, roles))])
+        .filter(([, items]) => items.length > 0);
 
     const sideNav = (
         <SideNav
@@ -59,7 +118,9 @@ export default function AdminLayout({ title, sub, actions, children }) {
                 <div className="hr-sidenav-foot">
                     <div className="who">
                         <strong>{user?.name ?? 'Admin'}</strong>
-                        <span>{user?.username ?? ''}</span>
+                        <span>
+                            {[user?.username, ROLE_LABEL[role]].filter(Boolean).join(' · ')}
+                        </span>
                     </div>
                     <Button
                         label="Keluar"
@@ -69,7 +130,7 @@ export default function AdminLayout({ title, sub, actions, children }) {
                 </div>
             )}
         >
-            {SECTIONS.map(([section, items]) => (
+            {sections.map(([section, items]) => (
                 <SideNavSection key={section} title={section}>
                     {items.map(([href, label]) => (
                         <SideNavItem
@@ -107,7 +168,12 @@ export default function AdminLayout({ title, sub, actions, children }) {
                 {typeof toast === 'string' && toast ? (
                     <div className="toast" role="status">{toast}</div>
                 ) : null}
-                {children}
+                {role === 'employee' ? (
+                    <div className="toast" role="alert">
+                        Panel admin hanya untuk owner/HR/manager/supervisor.
+                        Karyawan memakai aplikasi E-Absensi.
+                    </div>
+                ) : children}
             </main>
         </AppShell>
     );
@@ -124,6 +190,10 @@ export function StatusBadge({ status }) {
         approved: ['ok', 'Disetujui'],
         rejected: ['bad', 'Ditolak'],
         ditolak: ['bad', 'Ditolak'],
+        paid: ['ok', 'Sudah dibayar'],
+        published: ['ok', 'Terbit'],
+        issued: ['ok', 'Terbit'],
+        draft: ['', 'Draf'],
         sedang_istirahat: ['warn', 'Sedang istirahat'],
         selesai_istirahat: ['ok', 'Selesai istirahat'],
         belum_istirahat: ['', 'Belum istirahat'],

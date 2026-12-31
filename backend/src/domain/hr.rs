@@ -3,7 +3,7 @@
 //! status tugas, dan total komponen slip gaji. Tanpa DB/HTTP agar
 //! bisa diuji unit.
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// Format jejak persetujuan yang ditampilkan ke karyawan, mis.
 /// "Disetujui oleh Budi Santoso (Manager Operasional)".
@@ -161,22 +161,42 @@ pub fn task_transition_allowed(from: &str, to: &str) -> bool {
     ) && from != "done"
 }
 
+/// Batas nominal satu komponen / total slip (rupiah): jauh di
+/// atas gaji wajar, jauh di bawah overflow i64.
+pub const PAYSLIP_COMPONENT_MAX: i64 = 1_000_000_000_000;
+pub const PAYSLIP_TOTAL_MAX: i64 = 10_000_000_000_000;
+
 /// Total komponen slip gaji: komponen bertipe earning menambah,
-/// deduction mengurangi. Mengembalikan (gross, deduction, net).
-/// Komponen tanpa amount angka diabaikan (divalidasi handler).
-pub fn payslip_totals(components: &Value) -> (i64, i64, i64) {
+/// deduction mengurangi. Mengembalikan (gross, deduction, net),
+/// atau None bila nominal tidak sah / overflow (checked
+/// arithmetic; handler menolak dengan 422, bukan wrap/panic).
+pub fn payslip_totals(components: &Value) -> Option<(i64, i64, i64)> {
+    let items = components.as_array()?;
+    if items.is_empty() || items.len() > 100 {
+        return None;
+    }
     let mut gross = 0i64;
     let mut deduction = 0i64;
-    if let Some(items) = components.as_array() {
-        for item in items {
-            let amount = item["amount"].as_i64().unwrap_or(0).max(0);
-            match item["type"].as_str().unwrap_or("earning") {
-                "deduction" | "potongan" => deduction += amount,
-                _ => gross += amount,
+    for item in items {
+        let amount = item["amount"].as_i64()?;
+        if !(0..=PAYSLIP_COMPONENT_MAX).contains(&amount) {
+            return None;
+        }
+        match item["type"].as_str().unwrap_or("earning") {
+            "deduction" | "potongan" => {
+                deduction = deduction.checked_add(amount)?;
             }
+            "earning" | "pendapatan" => {
+                gross = gross.checked_add(amount)?;
+            }
+            _ => return None,
+        }
+        if gross > PAYSLIP_TOTAL_MAX || deduction > PAYSLIP_TOTAL_MAX {
+            return None;
         }
     }
-    (gross, deduction, gross - deduction)
+    let net = gross.checked_sub(deduction)?;
+    Some((gross, deduction, net))
 }
 
 #[cfg(test)]
@@ -245,6 +265,27 @@ mod tests {
             {"name": "Tunjangan", "type": "earning", "amount": 500_000},
             {"name": "BPJS", "type": "deduction", "amount": 100_000}
         ]);
-        assert_eq!(payslip_totals(&components), (5_500_000, 100_000, 5_400_000));
+        assert_eq!(
+            payslip_totals(&components),
+            Some((5_500_000, 100_000, 5_400_000))
+        );
+    }
+
+    #[test]
+    fn total_slip_overflow_dan_nominal_aneh_ditolak() {
+        let huge = json!([
+            {"type": "earning", "amount": i64::MAX},
+            {"type": "earning", "amount": i64::MAX}
+        ]);
+        assert_eq!(payslip_totals(&huge), None);
+        assert_eq!(
+            payslip_totals(&json!([{"type":"earning","amount":-1}])),
+            None
+        );
+        assert_eq!(
+            payslip_totals(&json!([{"type":"misterius","amount":1}])),
+            None
+        );
+        assert_eq!(payslip_totals(&json!([])), None);
     }
 }

@@ -8,4 +8,5 @@ pub mod geo;
 pub mod ops_log;
 pub mod pdf;
 pub mod push;
+pub mod security;
 pub mod xmpp;

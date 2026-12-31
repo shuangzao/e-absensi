@@ -1,43 +1,57 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    Badge,
-    Button,
-    Card,
-    Dialog,
-    Drawer,
-    EmptyState,
-    Pagination,
-    Skeleton,
-    TextInput,
-} from '@astryxdesign/core';
-import AdminLayout, { rupiah } from '../../layouts/AdminLayout.jsx';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Dialog } from '@astryxdesign/core/Dialog';
+import { Drawer } from '@astryxdesign/core/Drawer';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Pagination } from '@astryxdesign/core/Pagination';
+import { Skeleton } from '@astryxdesign/core/Skeleton';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import AdminLayout, { canRole, rupiah, useCurrentUser } from '../../layouts/AdminLayout.jsx';
 
-// Mesin halaman HR admin. Kontrak API (backend worker):
+// Mesin halaman HR admin. Kontrak API (handler backend v020.rs /
+// v020_hr.rs, rute generik /api/hr/{resource}):
 //   GET  /api/hr/{resource}?search=&status=&page=&per_page=
-//        -> { data: [...], meta: { total, page, per_page, total_pages,
-//             status_counts? } }   (array polos / {items} juga diterima)
-//   POST /api/hr/{resource}                 buat
-//   POST /api/hr/{resource}/{id}            ubah (pola POST existing)
-//   POST /api/hr/{resource}/{id}/approve    { note? }
-//   POST /api/hr/{resource}/{id}/reject     { note? }
+//        -> { data: [...], items: [...], meta: { total, page,
+//             per_page, total_pages } }
+//   POST /api/hr/{resource}                 buat (handler kanonik)
+//   POST /api/hr/{resource}/{id}            ubah
+//   POST /api/hr/{resource}/{id}/approve|reject  { note? }
 //   POST /api/hr/{resource}/{id}/delete
 //   POST /api/hr/{resource}/{id}/{action}   aksi khusus halaman
-// Auth: cookie sesi admin yang sama dengan panel Inertia
-// (credentials: 'same-origin'). API belum ada (404/501) -> empty state
-// jujur, TIDAK ada data mock.
+// Auth: cookie sesi admin panel (credentials: 'same-origin').
+// Mutasi cookie mengirim token CSRF bila backend menyediakannya
+// (meta[name=csrf-token] atau cookie XSRF-TOKEN) sebagai header
+// X-CSRF-TOKEN + X-XSRF-TOKEN. Error server (message/errors) selalu
+// ditampilkan apa adanya; sheet/dialog TIDAK tutup sebelum server
+// menjawab dan tetap terbuka saat gagal agar bisa diperbaiki/retry.
+// Tidak ada data mock: 404/501 -> empty state jujur.
 
 const STATUS_VARIANT = {
     pending: 'warning', draft: 'neutral', active: 'success',
     approved: 'success', disetujui: 'success', published: 'success',
-    verified: 'success', available: 'success', paid: 'success',
-    issued: 'info', borrowed: 'warning', maintenance: 'warning',
+    issued: 'info', verified: 'success', available: 'success',
+    paid: 'success', borrowed: 'warning', maintenance: 'warning',
     in_progress: 'info', todo: 'neutral', done: 'success',
+    submitted: 'warning', archived: 'neutral', inactive: 'neutral',
     rejected: 'error', ditolak: 'error', closed: 'neutral',
+    cancelled: 'neutral', retired: 'neutral',
     overdue: 'error', expired: 'error',
 };
 
+// Kunci row yang tidak ditampilkan mentah di detail (duplikat/berkas
+// privat/JSON mentah yang sudah dirender halaman).
+const DETAIL_HIDE = new Set([
+    'file_path', 'attachment_path', 'evidence_path', 'components_json',
+    'questions_json', 'metadata_json', 'can_approve', 'title',
+]);
+
 export function statusLabel(statuses, value) {
-    return statuses?.find(([v]) => v === value)?.[1] ?? value ?? '-';
+    return statuses?.find(([v]) => v === value)?.[1]
+        ?? ({ disetujui: 'Disetujui', ditolak: 'Ditolak', paid: 'Sudah dibayar',
+              published: 'Terbit', issued: 'Terbit', pending: 'Menunggu' })[value]
+        ?? value ?? '-';
 }
 
 function cellValue(row, col) {
@@ -53,39 +67,171 @@ function formatCell(row, col, statuses) {
     if (col.render) return col.render(row, v);
     if (v === null) return '-';
     if (col.type === 'money') return rupiah(v);
-    if (col.type === 'bool') return v ? 'Ya' : 'Tidak';
+    if (col.type === 'bool') return v === true || v === 1 || v === '1' ? 'Ya' : 'Tidak';
     if (col.type === 'date') return String(v).slice(0, 10);
     if (col.type === 'datetime') return String(v).slice(0, 16).replace('T', ' ');
     if (col.type === 'status') {
         return <Badge variant={STATUS_VARIANT[v] ?? 'neutral'} label={statusLabel(statuses, v)} />;
     }
     if (col.type === 'percent') return `${v}%`;
+    if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
 }
 
+function csrfTokens() {
+    // Backend memeriksa double-submit: header X-XSRF-TOKEN harus
+    // persis nilai cookie XSRF-TOKEN, jadi kirim nilai cookie mentah
+    // apa adanya (jangan di-decode). Meta csrf-token, bila ada,
+    // dikirim terpisah sebagai X-CSRF-TOKEN.
+    const meta = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    return { meta: meta || null, cookie: match ? match[1] : null };
+}
+
+export function serverMessage(body, status) {
+    if (body?.errors && typeof body.errors === 'object') {
+        const parts = Object.values(body.errors).flat().filter(Boolean);
+        if (parts.length) return parts.join(' ');
+    }
+    if (body?.message) return body.message;
+    if (status === 419) return 'Token CSRF kedaluwarsa. Muat ulang halaman lalu coba lagi.';
+    if (status === 401) return 'Sesi admin berakhir. Masuk ulang.';
+    if (status === 403) return 'Peran akun ini tidak berhak melakukan aksi tersebut.';
+    if (status === 429) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
+    return `Server menjawab ${status}.`;
+}
+
 async function api(path, options = {}) {
+    const method = options.method ?? 'GET';
+    const headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+    if (method !== 'GET') {
+        headers['Content-Type'] = 'application/json';
+        const { meta, cookie } = csrfTokens();
+        if (cookie) headers['X-XSRF-TOKEN'] = cookie;
+        if (meta) headers['X-CSRF-TOKEN'] = meta;
+        else if (cookie) headers['X-CSRF-TOKEN'] = cookie;
+    }
     const res = await fetch(path, {
         credentials: 'same-origin',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         ...options,
+        method,
+        headers: { ...headers, ...(options.headers ?? {}) },
     });
     let body = null;
     try { body = await res.json(); } catch { /* bukan JSON */ }
     return { res, body };
 }
 
+// --- Picker karyawan/divisi (data nyata, di-cache per sesi halaman) ---
+const pickerCache = {};
+async function loadPicker(kind) {
+    if (pickerCache[kind]) return pickerCache[kind];
+    let options = [];
+    try {
+        if (kind === 'employee') {
+            // Kontak chat = karyawan approved (id/nama/jabatan/divisi),
+            // diterima cookie admin oleh require_auth backend.
+            const { res, body } = await api('/api/chat/contacts');
+            if (res.ok) {
+                options = (body?.contacts ?? []).map((c) => [
+                    c.id,
+                    [c.name, c.position, c.division].filter(Boolean).join(' · '),
+                ]);
+            }
+        } else if (kind === 'division') {
+            const { res, body } = await api('/api/hr/divisions?per_page=200&page=1');
+            if (res.ok) {
+                options = (body?.data ?? body?.items ?? []).map((d) => [d.id, d.name]);
+            }
+        }
+    } catch { /* picker kosong -> pesan jujur di form */ }
+    pickerCache[kind] = options;
+    return options;
+}
+
+function usePicker(kind) {
+    const [options, setOptions] = useState(() => pickerCache[kind] ?? null);
+    useEffect(() => {
+        if (!kind) return undefined;
+        let alive = true;
+        loadPicker(kind).then((opts) => { if (alive) setOptions(opts); });
+        return () => { alive = false; };
+    }, [kind]);
+    return options;
+}
+
+// Pertanyaan survei: row.questions array objek {text,type,options?}
+// atau questions_json string. Form mengedit satu teks per baris;
+// objek asli dipertahankan bila teksnya tidak berubah.
+export function questionsToText(row) {
+    let qs = row?.questions;
+    if (!Array.isArray(qs) && typeof row?.questions_json === 'string') {
+        try { qs = JSON.parse(row.questions_json); } catch { qs = null; }
+    }
+    if (!Array.isArray(qs)) return typeof qs === 'string' ? qs : '';
+    return qs
+        .map((q) => (typeof q === 'string' ? q : q?.text ?? q?.question ?? ''))
+        .filter(Boolean)
+        .join('\n');
+}
+
+export function textToQuestions(text, originalRow) {
+    let originals = originalRow?.questions;
+    if (!Array.isArray(originals) && typeof originalRow?.questions_json === 'string') {
+        try { originals = JSON.parse(originalRow.questions_json); } catch { originals = []; }
+    }
+    const byText = new Map(
+        (Array.isArray(originals) ? originals : [])
+            .filter((q) => q && typeof q === 'object')
+            .map((q) => [q.text ?? q.question, q]),
+    );
+    return String(text ?? '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((line) => byText.get(line) ?? { text: line, type: 'text' });
+}
+
+function fieldInitial(field, row) {
+    let value;
+    if (typeof field.source === 'function') value = field.source(row);
+    else {
+        const keys = field.source
+            ? (Array.isArray(field.source) ? field.source : [field.source])
+            : [field.name];
+        for (const k of keys) {
+            if (row?.[k] !== undefined && row?.[k] !== null) { value = row[k]; break; }
+        }
+    }
+    if (value === undefined) value = field.default;
+    if (field.type === 'questions') return questionsToText(row) || (value ?? '');
+    if (field.type === 'checkbox') return value === true || value === 1 || value === '1';
+    if (field.type === 'datetime-local' && value) return String(value).slice(0, 16).replace(' ', 'T');
+    if (field.type === 'date' && value) return String(value).slice(0, 10);
+    return value ?? '';
+}
+
 export default function HrResourcePage(config) {
     const {
         resource, title, sub, columns, fields = [], statuses = [],
         canCreate = true, canEdit = true, canDelete = true,
+        createRoles, editRoles, deleteRoles, approvalRoles,
         approval = false, bulkApproval = false, extraActions = [],
         readOnly = false, detailExtra = null, summary = null,
         filterParam = 'status', filterLabel = 'Status',
+        transformPayload = null, enrichRows = null, createLabel = null,
     } = config;
+    const { role } = useCurrentUser();
+
+    const allowCreate = !readOnly && canCreate !== false && canRole(role, createRoles);
+    const allowEdit = !readOnly && canEdit !== false && canRole(role, editRoles);
+    const allowDelete = !readOnly && canDelete !== false && canRole(role, deleteRoles);
+    const allowApproval = approval && canRole(role, approvalRoles
+        ?? ['owner', 'hr', 'manager', 'supervisor']);
 
     const [rows, setRows] = useState([]);
     const [meta, setMeta] = useState({ total: 0, page: 1, per_page: 20, total_pages: 1 });
-    const [state, setState] = useState('loading'); // loading|ready|missing|forbidden|error
+    const [state, setState] = useState('loading');
     const [errorMsg, setErrorMsg] = useState('');
     const [search, setSearch] = useState('');
     const [status, setStatus] = useState('');
@@ -93,8 +239,10 @@ export default function HrResourcePage(config) {
     const [perPage, setPerPage] = useState(20);
     const [selected, setSelected] = useState(() => new Set());
     const [toasts, setToasts] = useState([]);
-    const [sheet, setSheet] = useState(null); // {mode:'create'|'edit'|'detail', row?}
-    const [confirm, setConfirm] = useState(null); // {kind, row?, action?}
+    const [sheet, setSheet] = useState(null);
+    const [sheetError, setSheetError] = useState('');
+    const [confirm, setConfirm] = useState(null);
+    const [confirmError, setConfirmError] = useState('');
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
     const seq = useRef(0);
@@ -102,7 +250,7 @@ export default function HrResourcePage(config) {
     const toast = useCallback((text, kind = 'ok') => {
         const id = Date.now() + Math.random();
         setToasts((t) => [...t, { id, text, kind }]);
-        setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
+        setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5200);
     }, []);
 
     const load = useCallback(async () => {
@@ -118,17 +266,23 @@ export default function HrResourcePage(config) {
             if (res.status === 401 || res.status === 403) { setState('forbidden'); return; }
             if (!res.ok) {
                 setState('error');
-                setErrorMsg(body?.message ?? `Server menjawab ${res.status}.`);
+                setErrorMsg(serverMessage(body, res.status));
                 return;
             }
             const data = Array.isArray(body) ? body : (body?.data ?? body?.items ?? []);
+            let list = Array.isArray(data) ? data : [];
+            if (enrichRows) {
+                try { list = await enrichRows(list, api); } catch { /* tampil apa adanya */ }
+            }
+            if (mine !== seq.current) return;
             const m = body?.meta ?? {};
-            setRows(Array.isArray(data) ? data : []);
+            setRows(list);
             setMeta({
-                total: m.total ?? data.length,
+                total: m.total ?? list.length,
                 page: m.page ?? page,
                 per_page: m.per_page ?? perPage,
-                total_pages: m.total_pages ?? Math.max(1, Math.ceil((m.total ?? data.length) / perPage)),
+                total_pages: m.total_pages
+                    ?? Math.max(1, Math.ceil((m.total ?? list.length) / perPage)),
                 status_counts: m.status_counts ?? null,
             });
             setSelected(new Set());
@@ -138,13 +292,31 @@ export default function HrResourcePage(config) {
             setState('error');
             setErrorMsg('Tidak bisa menghubungi server. Periksa koneksi lalu coba lagi.');
         }
-    }, [resource, page, perPage, search, status, filterParam]);
+    }, [resource, page, perPage, search, status, filterParam, enrichRows]);
 
     useEffect(() => {
         const t = setTimeout(load, search ? 350 : 0);
         return () => clearTimeout(t);
     }, [load, search]);
 
+    // Gabungkan baris hasil mutasi bila server mengembalikan objeknya;
+    // selain itu muat ulang halaman saat ini tanpa skeleton (granular:
+    // search/filter/halaman tidak direset).
+    const refreshAfter = useCallback(async (body) => {
+        const candidate = body && typeof body === 'object'
+            ? Object.values(body).find((v) => v && typeof v === 'object'
+                && !Array.isArray(v) && v.id !== undefined)
+            : null;
+        if (candidate && rows.some((r) => r.id === candidate.id)) {
+            setRows((prev) => prev.map((r) => (r.id === candidate.id
+                ? { ...r, ...candidate } : r)));
+            return;
+        }
+        await load();
+    }, [load, rows]);
+
+    // Jalankan mutasi; kembalikan {ok, body, message}. Tidak menutup
+    // sheet/dialog apa pun — pemanggil yang memutuskan sesudah sukses.
     const act = async (path, payload, successText) => {
         setBusy(true);
         try {
@@ -152,54 +324,85 @@ export default function HrResourcePage(config) {
                 method: 'POST',
                 body: JSON.stringify(payload ?? {}),
             });
-            if (res.status === 404 || res.status === 501) {
-                toast('API HR belum tersedia di server; perubahan tidak tersimpan.', 'bad');
-                return false;
-            }
             if (!res.ok) {
-                toast(body?.message ?? `Gagal (${res.status}).`, 'bad');
-                return false;
+                const message = res.status === 404 || res.status === 501
+                    ? 'Endpoint ini belum tersedia di server; perubahan tidak tersimpan.'
+                    : serverMessage(body, res.status);
+                return { ok: false, body, message };
             }
-            toast(successText);
-            await load();
-            return true;
+            if (successText) toast(body?.message ?? successText);
+            await refreshAfter(body);
+            return { ok: true, body, message: body?.message ?? successText ?? '' };
         } catch {
-            toast('Tidak bisa menghubungi server.', 'bad');
-            return false;
+            return { ok: false, body: null, message: 'Tidak bisa menghubungi server. Coba lagi.' };
         } finally {
             setBusy(false);
         }
     };
 
-    const runConfirm = async () => {
-        if (!confirm) return;
+    const runConfirm = async (actionValues = {}) => {
+        if (!confirm || busy) return;
         const { kind, row, action } = confirm;
-        let ok = false;
+        setConfirmError('');
+        let result;
         if (kind === 'bulk-approve' || kind === 'bulk-reject') {
             const verb = kind === 'bulk-approve' ? 'approve' : 'reject';
             let done = 0;
+            let lastError = '';
             for (const id of selected) {
                 // eslint-disable-next-line no-await-in-loop
-                if (await act(`/api/hr/${resource}/${id}/${verb}`, { note }, '')) done += 1;
+                const r = await act(`/api/hr/${resource}/${id}/${verb}`, { note }, '');
+                if (r.ok) done += 1; else lastError = r.message;
             }
-            toast(`${done} dari ${selected.size} data diproses.`, done ? 'ok' : 'bad');
-            ok = true;
-        } else if (kind === 'delete') {
-            ok = await act(`/api/hr/${resource}/${row.id}/delete`, {}, 'Data dihapus.');
+            if (done === selected.size) {
+                toast(`${done} data diproses.`);
+                setConfirm(null); setNote('');
+            } else {
+                setConfirmError(`${done} dari ${selected.size} berhasil. ${lastError}`);
+                await load();
+            }
+            return;
+        }
+        if (kind === 'delete') {
+            result = await act(`/api/hr/${resource}/${row.id}/delete`, {}, 'Data dihapus.');
         } else if (kind === 'approve' || kind === 'reject') {
-            ok = await act(
+            result = await act(
                 `/api/hr/${resource}/${row.id}/${kind}`,
                 { note },
                 kind === 'approve' ? 'Disetujui.' : 'Ditolak.',
             );
         } else if (kind === 'extra') {
-            ok = await act(
+            result = await act(
                 `/api/hr/${resource}/${row.id}/${action.action}`,
-                { note, ...(action.payload ? action.payload(row) : {}) },
+                { note, ...actionValues, ...(action.payload ? action.payload(row, actionValues) : {}) },
                 action.success ?? 'Berhasil.',
             );
         }
-        if (ok) { setConfirm(null); setNote(''); }
+        if (result?.ok) { setConfirm(null); setNote(''); }
+        else if (result) setConfirmError(result.message);
+    };
+
+    const submitSheet = async (payload) => {
+        if (busy) return;
+        setSheetError('');
+        const mode = sheet.mode;
+        const row = sheet.row ?? {};
+        let body = { ...payload };
+        // Edit selalu mengirim id baris yang diubah (path + payload),
+        // agar server tidak menebak dari kunci lain (mis. slip gaji
+        // upsert user+periode).
+        if (mode === 'edit' && row.id !== undefined) body.id = row.id;
+        if (transformPayload) body = transformPayload(body, { mode, row });
+        const path = mode === 'edit'
+            ? `/api/hr/${resource}/${row.id}`
+            : `/api/hr/${resource}`;
+        const result = await act(
+            path,
+            body,
+            mode === 'edit' ? 'Perubahan tersimpan.' : 'Data dibuat.',
+        );
+        if (result.ok) setSheet(null);
+        else setSheetError(result.message);
     };
 
     const pageCounts = useMemo(() => {
@@ -209,26 +412,36 @@ export default function HrResourcePage(config) {
         return Object.entries(counts);
     }, [rows, meta.status_counts]);
 
-    const allChecked = rows.length > 0 && rows.every((r) => selected.has(r.id));
-    const toggleAll = () => setSelected(allChecked ? new Set() : new Set(rows.map((r) => r.id)));
+    const decidable = (row) => allowApproval && row.status === 'pending'
+        && row.can_approve !== false;
+    const selectable = rows.filter(decidable);
+    const allChecked = selectable.length > 0
+        && selectable.every((r) => selected.has(r.id));
+    const toggleAll = () => setSelected(
+        allChecked ? new Set() : new Set(selectable.map((r) => r.id)),
+    );
     const toggleOne = (id) => setSelected((s) => {
         const next = new Set(s);
         if (next.has(id)) next.delete(id); else next.add(id);
         return next;
     });
 
+    const visibleActions = (row) => extraActions.filter(
+        (a) => canRole(role, a.roles) && (!a.when || a.when(row)),
+    );
+
     return (
         <AdminLayout
             title={title}
             sub={sub}
-            actions={canCreate && !readOnly ? (
-                <Button label={`+ ${title.replace(/s$/, '')} baru`} variant="primary"
-                    onClick={() => setSheet({ mode: 'create' })} />
+            actions={allowCreate ? (
+                <Button label={createLabel ?? `+ ${title} baru`} variant="primary"
+                    onClick={() => { setSheetError(''); setSheet({ mode: 'create' }); }} />
             ) : null}
         >
             <div className="hr-toast-stack" aria-live="polite">
                 {toasts.filter((t) => t.text).map((t) => (
-                    <div key={t.id} className={`hr-toast ${t.kind}`}>{t.text}</div>
+                    <div key={t.id} className={`hr-toast ${t.kind}`} role="status">{t.text}</div>
                 ))}
             </div>
 
@@ -247,19 +460,23 @@ export default function HrResourcePage(config) {
                     {statuses.length > 0 ? (
                         <label className="hr-filter">
                             <span>{filterLabel}</span>
-                            <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+                            <select value={status}
+                                onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
                                 <option value="">Semua</option>
-                                {statuses.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                                {statuses.map(([v, label]) => (
+                                    <option key={v} value={v}>{label}</option>
+                                ))}
                             </select>
                         </label>
                     ) : null}
-                    <Button label="Muat ulang" variant="ghost" onClick={load} isLoading={state === 'loading'} />
-                    {bulkApproval && selected.size > 0 ? (
+                    <Button label="Muat ulang" variant="ghost" onClick={load}
+                        isLoading={state === 'loading'} />
+                    {bulkApproval && allowApproval && selected.size > 0 ? (
                         <span className="row-actions">
                             <Button label={`Setujui ${selected.size} terpilih`} variant="primary"
-                                onClick={() => setConfirm({ kind: 'bulk-approve' })} />
+                                onClick={() => { setConfirmError(''); setConfirm({ kind: 'bulk-approve' }); }} />
                             <Button label="Tolak terpilih" variant="destructive"
-                                onClick={() => setConfirm({ kind: 'bulk-reject' })} />
+                                onClick={() => { setConfirmError(''); setConfirm({ kind: 'bulk-reject' }); }} />
                         </span>
                     ) : null}
                 </div>
@@ -288,7 +505,7 @@ export default function HrResourcePage(config) {
                 ) : state === 'missing' ? (
                     <EmptyState
                         title="API HR belum tersedia"
-                        description={`Endpoint /api/hr/${resource} belum ada di server (404/501), jadi belum ada data yang bisa ditampilkan. Halaman ini siap dipakai begitu backend v0.2.0 mendaftarkan endpoint tersebut — tidak ada data contoh yang ditampilkan.`}
+                        description={`Endpoint /api/hr/${resource} belum ada di server (404/501), jadi belum ada data yang bisa ditampilkan. Tidak ada data contoh yang ditampilkan.`}
                         actions={<Button label="Coba lagi" variant="secondary" onClick={load} />}
                     />
                 ) : state === 'forbidden' ? (
@@ -309,9 +526,9 @@ export default function HrResourcePage(config) {
                         description={search || status
                             ? 'Tidak ada data yang cocok dengan pencarian/filter saat ini.'
                             : `Belum ada data ${title.toLowerCase()} yang tercatat.`}
-                        actions={canCreate && !readOnly ? (
+                        actions={allowCreate ? (
                             <Button label="Buat data pertama" variant="primary"
-                                onClick={() => setSheet({ mode: 'create' })} />
+                                onClick={() => { setSheetError(''); setSheet({ mode: 'create' }); }} />
                         ) : null}
                     />
                 ) : (
@@ -319,9 +536,10 @@ export default function HrResourcePage(config) {
                         <table>
                             <thead>
                                 <tr>
-                                    {bulkApproval ? (
-                                        <th><input type="checkbox" checked={allChecked} onChange={toggleAll}
-                                            aria-label="Pilih semua di halaman ini" /></th>
+                                    {bulkApproval && allowApproval ? (
+                                        <th><input type="checkbox" checked={allChecked}
+                                            onChange={toggleAll}
+                                            aria-label="Pilih semua yang menunggu di halaman ini" /></th>
                                     ) : null}
                                     {columns.map((c) => <th key={c.label}>{c.label}</th>)}
                                     <th>Aksi</th>
@@ -330,10 +548,13 @@ export default function HrResourcePage(config) {
                             <tbody>
                                 {rows.map((row) => (
                                     <tr key={row.id}>
-                                        {bulkApproval ? (
-                                            <td><input type="checkbox" checked={selected.has(row.id)}
-                                                onChange={() => toggleOne(row.id)}
-                                                aria-label={`Pilih data ${row.id}`} /></td>
+                                        {bulkApproval && allowApproval ? (
+                                            <td>{decidable(row) ? (
+                                                <input type="checkbox"
+                                                    checked={selected.has(row.id)}
+                                                    onChange={() => toggleOne(row.id)}
+                                                    aria-label={`Pilih data ${row.id}`} />
+                                            ) : null}</td>
                                         ) : null}
                                         {columns.map((c) => (
                                             <td key={c.label}>{formatCell(row, c, statuses)}</td>
@@ -342,32 +563,51 @@ export default function HrResourcePage(config) {
                                             <div className="row-actions">
                                                 <Button label="Detail" variant="ghost"
                                                     onClick={() => setSheet({ mode: 'detail', row })} />
-                                                {canEdit && !readOnly ? (
+                                                {allowEdit ? (
                                                     <Button label="Ubah" variant="secondary"
-                                                        onClick={() => setSheet({ mode: 'edit', row })} />
+                                                        onClick={() => {
+                                                            setSheetError('');
+                                                            setSheet({ mode: 'edit', row });
+                                                        }} />
                                                 ) : null}
-                                                {approval && row.status === 'pending' ? (
+                                                {decidable(row) ? (
                                                     <>
                                                         <Button label="Setujui" variant="primary"
-                                                            onClick={() => setConfirm({ kind: 'approve', row })} />
+                                                            onClick={() => {
+                                                                setConfirmError('');
+                                                                setConfirm({ kind: 'approve', row });
+                                                            }} />
                                                         <Button label="Tolak" variant="destructive"
-                                                            onClick={() => setConfirm({ kind: 'reject', row })} />
+                                                            onClick={() => {
+                                                                setConfirmError('');
+                                                                setConfirm({ kind: 'reject', row });
+                                                            }} />
                                                     </>
                                                 ) : null}
-                                                {extraActions
-                                                    .filter((a) => !a.when || a.when(row))
-                                                    .map((a) => (
-                                                        <Button key={a.action} label={a.label}
-                                                            variant={a.variant ?? 'secondary'}
-                                                            onClick={() => (a.confirm
-                                                                ? setConfirm({ kind: 'extra', row, action: a })
-                                                                : act(`/api/hr/${resource}/${row.id}/${a.action}`,
-                                                                    a.payload ? a.payload(row) : {},
-                                                                    a.success ?? 'Berhasil.'))} />
-                                                    ))}
-                                                {canDelete && !readOnly ? (
+                                                {visibleActions(row).map((a) => (
+                                                    <Button key={a.action} label={a.label}
+                                                        variant={a.variant ?? 'secondary'}
+                                                        isLoading={busy}
+                                                        onClick={async () => {
+                                                            if (a.confirm || a.actionFields) {
+                                                                setConfirmError('');
+                                                                setConfirm({ kind: 'extra', row, action: a });
+                                                                return;
+                                                            }
+                                                            const r = await act(
+                                                                `/api/hr/${resource}/${row.id}/${a.action}`,
+                                                                a.payload ? a.payload(row, {}) : {},
+                                                                a.success ?? 'Berhasil.',
+                                                            );
+                                                            if (!r.ok) toast(r.message, 'bad');
+                                                        }} />
+                                                ))}
+                                                {allowDelete ? (
                                                     <Button label="Hapus" variant="destructive"
-                                                        onClick={() => setConfirm({ kind: 'delete', row })} />
+                                                        onClick={() => {
+                                                            setConfirmError('');
+                                                            setConfirm({ kind: 'delete', row });
+                                                        }} />
                                                 ) : null}
                                             </div>
                                         </td>
@@ -396,10 +636,12 @@ export default function HrResourcePage(config) {
 
             <Drawer
                 isOpen={sheet !== null}
-                onOpenChange={(open) => { if (!open) setSheet(null); }}
+                onOpenChange={(open) => { if (!open && !busy) setSheet(null); }}
                 side="end"
                 width="min(560px, 100vw)"
-                label={sheet?.mode === 'detail' ? `Detail ${title}` : `${sheet?.mode === 'edit' ? 'Ubah' : 'Buat'} ${title}`}
+                label={sheet?.mode === 'detail'
+                    ? `Detail ${title}`
+                    : `${sheet?.mode === 'edit' ? 'Ubah' : 'Buat'} ${title}`}
             >
                 {sheet?.mode === 'detail' ? (
                     <DetailView row={sheet.row} columns={columns} statuses={statuses}
@@ -407,51 +649,37 @@ export default function HrResourcePage(config) {
                 ) : sheet ? (
                     <ResourceForm
                         key={`${sheet.mode}-${sheet.row?.id ?? 'new'}`}
-                        fields={fields}
+                        fields={fields.filter((f) => !f.modes || f.modes.includes(sheet.mode))}
                         initial={sheet.row ?? {}}
+                        mode={sheet.mode}
                         busy={busy}
+                        serverError={sheetError}
                         submitLabel={sheet.mode === 'edit' ? 'Simpan perubahan' : 'Buat data'}
-                        onCancel={() => setSheet(null)}
-                        onSubmit={async (payload) => {
-                            const path = sheet.mode === 'edit'
-                                ? `/api/hr/${resource}/${sheet.row.id}`
-                                : `/api/hr/${resource}`;
-                            if (await act(path, payload, sheet.mode === 'edit' ? 'Perubahan tersimpan.' : 'Data dibuat.')) {
-                                setSheet(null);
-                            }
-                        }}
+                        onCancel={() => { if (!busy) setSheet(null); }}
+                        onSubmit={submitSheet}
                     />
                 ) : null}
             </Drawer>
 
             <Dialog
                 isOpen={confirm !== null}
-                onOpenChange={(open) => { if (!open) { setConfirm(null); setNote(''); } }}
+                onOpenChange={(open) => {
+                    if (!open && !busy) { setConfirm(null); setNote(''); setConfirmError(''); }
+                }}
                 purpose="form"
-                width="min(440px, 92vw)"
+                width="min(480px, 92vw)"
             >
                 {confirm ? (
-                    <div className="hr-confirm">
-                        <h2>{confirmTitle(confirm, title)}</h2>
-                        <p>{confirmBody(confirm)}</p>
-                        {confirm.kind !== 'delete' ? (
-                            <label className="field">
-                                <span>Catatan (opsional, tercatat di audit)</span>
-                                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3}
-                                    placeholder="Alasan / catatan keputusan..." />
-                            </label>
-                        ) : null}
-                        <div className="row-actions hr-confirm-actions">
-                            <Button label="Batal" variant="ghost" isDisabled={busy}
-                                onClick={() => { setConfirm(null); setNote(''); }} />
-                            <Button
-                                label={confirm.kind.includes('reject') || confirm.kind === 'delete' ? 'Ya, lanjutkan' : 'Ya, setujui'}
-                                variant={confirm.kind.includes('reject') || confirm.kind === 'delete' ? 'destructive' : 'primary'}
-                                isLoading={busy}
-                                onClick={runConfirm}
-                            />
-                        </div>
-                    </div>
+                    <ConfirmForm
+                        confirm={confirm}
+                        title={title}
+                        note={note}
+                        setNote={setNote}
+                        busy={busy}
+                        error={confirmError}
+                        onCancel={() => { setConfirm(null); setNote(''); setConfirmError(''); }}
+                        onConfirm={runConfirm}
+                    />
                 ) : null}
             </Dialog>
         </AdminLayout>
@@ -474,12 +702,71 @@ function confirmBody(confirm) {
     return 'Keputusan tercatat di log audit dan karyawan menerima notifikasi.';
 }
 
+function ConfirmForm({ confirm, title, note, setNote, busy, error, onCancel, onConfirm }) {
+    const actionFields = confirm.action?.actionFields ?? [];
+    const [values, setValues] = useState({});
+    const [errors, setErrors] = useState({});
+
+    const submit = (e) => {
+        e.preventDefault();
+        const errs = {};
+        const payload = {};
+        actionFields.forEach((f) => {
+            let v = values[f.name] ?? '';
+            if (f.type === 'employee' || f.type === 'division' || f.type === 'number') {
+                v = v === '' ? null : Number(v);
+            }
+            if (f.required && (v === '' || v === null)) errs[f.name] = `${f.label} wajib dipilih/diisi.`;
+            if (v !== '' && v !== null && v !== undefined) payload[f.name] = v;
+        });
+        setErrors(errs);
+        if (Object.keys(errs).length === 0) onConfirm(payload);
+    };
+
+    const destructive = confirm.kind.includes('reject') || confirm.kind === 'delete';
+    return (
+        <form className="hr-confirm" onSubmit={submit}>
+            <h2>{confirmTitle(confirm, title)}</h2>
+            <p>{confirmBody(confirm)}</p>
+            {actionFields.map((f) => (
+                <FieldInput key={f.name} field={f} value={values[f.name] ?? ''}
+                    error={errors[f.name]}
+                    onChange={(v) => setValues((prev) => ({ ...prev, [f.name]: v }))} />
+            ))}
+            {confirm.kind !== 'delete' && !confirm.action?.hideNote ? (
+                <label className="field">
+                    <span>Catatan (opsional, tercatat di audit)</span>
+                    <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3}
+                        placeholder="Alasan / catatan keputusan..." />
+                </label>
+            ) : null}
+            {error ? <div className="error" role="alert">{error}</div> : null}
+            <div className="row-actions hr-confirm-actions">
+                <Button label="Batal" variant="ghost" isDisabled={busy} onClick={onCancel} />
+                <Button
+                    label={busy ? 'Memproses...' : destructive ? 'Ya, lanjutkan' : 'Ya, setujui'}
+                    variant={destructive ? 'destructive' : 'primary'}
+                    type="submit"
+                    isLoading={busy}
+                />
+            </div>
+        </form>
+    );
+}
+
 function DetailView({ row, columns, statuses, extra, onClose }) {
     const known = new Set(columns.flatMap((c) => (Array.isArray(c.key) ? c.key : [c.key])));
-    const rest = Object.entries(row ?? {}).filter(([k]) => !known.has(k) && k !== 'id');
+    const rest = Object.entries(row ?? {})
+        .filter(([k, v]) => !known.has(k) && k !== 'id' && !DETAIL_HIDE.has(k)
+            && v !== null && v !== undefined && v !== '');
+    const decision = row?.decision_label ?? row?.approved_by_label ?? null;
     return (
         <div className="hr-sheet">
             <h2>Detail</h2>
+            {decision ? <div className="hr-decision" role="status">{decision}</div> : null}
+            {row?.paid_by_label && row.paid_by_label !== decision ? (
+                <div className="hr-decision" role="status">{row.paid_by_label}</div>
+            ) : null}
             <dl className="hr-detail">
                 <div><dt>ID</dt><dd>{row?.id ?? '-'}</dd></div>
                 {columns.map((c) => (
@@ -488,7 +775,7 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
                 {rest.map(([k, v]) => (
                     <div key={k}>
                         <dt>{k}</dt>
-                        <dd>{v === null || v === undefined ? '-' : typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
+                        <dd>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
                     </div>
                 ))}
             </dl>
@@ -500,74 +787,169 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
     );
 }
 
-function ResourceForm({ fields, initial, busy, submitLabel, onCancel, onSubmit }) {
+function FieldInput({ field: f, value, error, onChange }) {
+    const pickerKind = f.type === 'employee' || f.type === 'division' ? f.type : null;
+    const pickerOptions = usePicker(pickerKind);
+    const id = `hr-${f.name}`;
+    let control;
+    if (f.type === 'textarea' || f.type === 'questions') {
+        control = (
+            <textarea id={id} rows={f.rows ?? 4} value={value ?? ''}
+                placeholder={f.placeholder ?? (f.type === 'questions' ? 'Satu pertanyaan per baris' : '')}
+                onChange={(e) => onChange(e.target.value)} />
+        );
+    } else if (f.type === 'select' || pickerKind) {
+        const options = pickerKind ? (pickerOptions ?? []) : (f.options ?? []);
+        control = (
+            <>
+                <select id={id} value={value ?? ''} disabled={pickerKind && pickerOptions === null}
+                    onChange={(e) => onChange(e.target.value)}>
+                    <option value="">
+                        {pickerKind && pickerOptions === null
+                            ? 'Memuat daftar...'
+                            : f.emptyLabel ?? '— pilih —'}
+                    </option>
+                    {options.map(([v, label]) => (
+                        <option key={v} value={v}>{label}</option>
+                    ))}
+                </select>
+                {pickerKind && pickerOptions !== null && pickerOptions.length === 0 ? (
+                    <small className="hr-field-error">
+                        Daftar {f.type === 'employee' ? 'karyawan' : 'divisi'} tidak bisa
+                        dimuat dari server; periksa sesi/koneksi lalu buka ulang form ini.
+                    </small>
+                ) : null}
+            </>
+        );
+    } else if (f.type === 'checkbox') {
+        control = (
+            <input id={id} type="checkbox" checked={!!value}
+                onChange={(e) => onChange(e.target.checked)} />
+        );
+    } else if (f.type === 'file') {
+        control = (
+            <input id={id} type="file" accept={f.accept}
+                onChange={(e) => onChange(e.target.files?.[0] ?? null)} />
+        );
+    } else {
+        control = (
+            <input
+                id={id}
+                type={f.type === 'money' || f.type === 'number' ? 'number' : (f.type ?? 'text')}
+                min={f.min} max={f.max} step={f.step}
+                value={value ?? ''}
+                placeholder={f.placeholder ?? ''}
+                disabled={f.disabled}
+                onChange={(e) => onChange(e.target.value)}
+            />
+        );
+    }
+    return (
+        <div className="field">
+            <label htmlFor={id}>{f.label}{f.required ? ' *' : ''}</label>
+            {control}
+            {f.hint ? <small className="hr-hint">{f.hint}</small> : null}
+            {error ? <small className="hr-field-error" role="alert">{error}</small> : null}
+        </div>
+    );
+}
+
+function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+}
+
+function ResourceForm({ fields, initial, mode, busy, serverError, submitLabel, onCancel, onSubmit }) {
     const [values, setValues] = useState(() => Object.fromEntries(
-        fields.map((f) => [f.name, initial[f.name] ?? f.default ?? (f.type === 'checkbox' ? false : '')]),
+        fields.map((f) => [f.name, fieldInitial(f, initial)]),
     ));
     const [errors, setErrors] = useState({});
+    const [preparing, setPreparing] = useState(false);
 
     const set = (name, value) => setValues((v) => ({ ...v, [name]: value }));
 
-    const submit = (e) => {
+    const submit = async (e) => {
         e.preventDefault();
+        if (busy || preparing) return;
         const errs = {};
         const payload = {};
-        fields.forEach((f) => {
+        for (const f of fields) {
             let v = values[f.name];
-            if (f.type === 'number' || f.type === 'money') v = v === '' ? null : Number(v);
-            if (f.type === 'questions') {
-                v = String(v ?? '').split('\n').map((s) => s.trim()).filter(Boolean)
-                    .map((text) => ({ text, type: 'text' }));
+            if (f.type === 'file') {
+                if (v) {
+                    setPreparing(true);
+                    try {
+                        payload.attachment_base64 = await readFileAsBase64(v);
+                        payload.attachment_mime = v.type || 'application/octet-stream';
+                        payload.attachment_name = v.name;
+                    } catch {
+                        errs[f.name] = 'Berkas tidak bisa dibaca. Pilih berkas lain.';
+                    } finally {
+                        setPreparing(false);
+                    }
+                }
+                continue;
             }
-            if (f.required && (v === '' || v === null || (Array.isArray(v) && v.length === 0))) {
+            if (f.type === 'number' || f.type === 'money'
+                || f.type === 'employee' || f.type === 'division') {
+                v = v === '' || v === null || v === undefined ? null : Number(v);
+                if (v !== null && Number.isNaN(v)) errs[f.name] = `${f.label} harus angka.`;
+            }
+            if (f.type === 'questions') v = textToQuestions(v, initial);
+            if (typeof v === 'string') v = v.trim();
+
+            const required = f.required
+                && !(f.requiredUnless && values[f.requiredUnless]);
+            if (required && (v === '' || v === null || v === undefined
+                || (Array.isArray(v) && v.length === 0))) {
                 errs[f.name] = `${f.label} wajib diisi.`;
             }
-            if (v !== '' && v !== undefined) payload[f.name] = v;
-        });
+            if (f.pattern && v && !f.pattern.test(String(v))) {
+                errs[f.name] = f.patternMsg ?? `${f.label} formatnya tidak valid.`;
+            }
+            if (typeof v === 'number') {
+                if (f.min !== undefined && v < f.min) errs[f.name] = `${f.label} minimal ${f.min}.`;
+                if (f.max !== undefined && v > f.max) errs[f.name] = `${f.label} maksimal ${f.max}.`;
+            }
+            if (f.type === 'questions' && Array.isArray(v) && v.length > 50) {
+                errs[f.name] = 'Maksimal 50 pertanyaan.';
+            }
+            if (f.validate) {
+                const message = f.validate(v, values);
+                if (message) errs[f.name] = message;
+            }
+            // Payload edit lengkap: field relasi yang dikosongkan
+            // dikirim null eksplisit (bukan dihilangkan) agar server
+            // membedakan "kosongkan" dari "tidak diubah"; field teks
+            // kosong dikirim ''.
+            if (v !== undefined) payload[f.name] = v;
+        }
         setErrors(errs);
         if (Object.keys(errs).length === 0) onSubmit(payload);
     };
 
     return (
-        <form className="hr-sheet" onSubmit={submit}>
+        <form className="hr-sheet" onSubmit={submit} noValidate>
             <h2>{submitLabel}</h2>
             {fields.map((f) => (
-                <div className="field" key={f.name}>
-                    <label htmlFor={`hr-${f.name}`}>
-                        {f.label}{f.required ? ' *' : ''}
-                    </label>
-                    {f.type === 'textarea' || f.type === 'questions' ? (
-                        <textarea id={`hr-${f.name}`} rows={f.rows ?? 4} value={values[f.name]}
-                            placeholder={f.placeholder ?? (f.type === 'questions' ? 'Satu pertanyaan per baris' : '')}
-                            onChange={(e) => set(f.name, e.target.value)} />
-                    ) : f.type === 'select' ? (
-                        <select id={`hr-${f.name}`} value={values[f.name]}
-                            onChange={(e) => set(f.name, e.target.value)}>
-                            <option value="">— pilih —</option>
-                            {(f.options ?? []).map(([v, label]) => (
-                                <option key={v} value={v}>{label}</option>
-                            ))}
-                        </select>
-                    ) : f.type === 'checkbox' ? (
-                        <input id={`hr-${f.name}`} type="checkbox" checked={!!values[f.name]}
-                            onChange={(e) => set(f.name, e.target.checked)} />
-                    ) : (
-                        <input
-                            id={`hr-${f.name}`}
-                            type={f.type === 'money' || f.type === 'number' ? 'number' : (f.type ?? 'text')}
-                            min={f.min} max={f.max} step={f.step}
-                            value={values[f.name]}
-                            placeholder={f.placeholder ?? ''}
-                            onChange={(e) => set(f.name, e.target.value)}
-                        />
-                    )}
-                    {f.hint ? <small className="hr-hint">{f.hint}</small> : null}
-                    {errors[f.name] ? <small className="hr-field-error">{errors[f.name]}</small> : null}
-                </div>
+                <FieldInput key={f.name} field={f} value={values[f.name]}
+                    error={errors[f.name]}
+                    onChange={(v) => set(f.name, v)} />
             ))}
+            {serverError ? (
+                <div className="error" role="alert">
+                    {serverError} Form tetap terbuka; perbaiki lalu kirim lagi.
+                </div>
+            ) : null}
             <div className="row-actions hr-sheet-actions">
-                <Button label="Batal" variant="ghost" isDisabled={busy} onClick={onCancel} />
-                <Button label={submitLabel} variant="primary" type="submit" isLoading={busy} />
+                <Button label="Batal" variant="ghost" isDisabled={busy || preparing}
+                    onClick={onCancel} />
+                <Button label={busy || preparing ? 'Mengirim...' : submitLabel}
+                    variant="primary" type="submit" isLoading={busy || preparing} />
             </div>
         </form>
     );

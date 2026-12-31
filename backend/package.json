@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "test:contract": "node scripts/admin-contract-test.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.36",

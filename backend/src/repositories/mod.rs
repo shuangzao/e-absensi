@@ -27,6 +27,7 @@ pub mod notifications;
 pub mod offices;
 pub mod push_tokens;
 pub mod recap;
+pub mod security;
 pub mod settings;
 pub mod shift_swaps;
 pub mod stats;

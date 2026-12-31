@@ -10,13 +10,13 @@ use crate::http::handlers::{body_json, issue_token, month_param, query_param};
 use crate::http::holidays;
 use crate::infrastructure::settings as settings_infra;
 use crate::repositories::users;
-use crate::services::{auth as authsvc, clock};
+use crate::services::{auth as authsvc, clock, security};
 
 // ---------- Halaman Inertia ----------
 
 pub async fn login_page(request: Request) -> Response {
-    if admin_from_cookie(&request).await.is_some() {
-        return redirect("/admin");
+    if let Some(user) = panel_from_cookie(&request).await {
+        return redirect(panel_home(&user));
     }
     inertia::render("Admin/Login", props! { error => Value::Null }).into_response()
 }
@@ -30,38 +30,89 @@ pub async fn login(request: Request) -> Response {
         .trim()
         .to_lowercase();
     let password = body["password"].as_str().unwrap_or_default();
-    let row = users::find_login_user(&ident).await;
+    // Throttle login admin persisten (per identitas+IP dan per IP).
+    let key = security::attempt_key(&request, "admin-login", &ident);
+    let ip_key = security::attempt_key(&request, "admin-login-ip", "ip");
+    for attempt_key in [&key, &ip_key] {
+        if security::check_not_locked(attempt_key).await.is_err() {
+            return inertia::render(
+                "Admin/Login",
+                props! {
+                    error => "Terlalu banyak percobaan masuk gagal. Coba lagi nanti."
+                },
+            )
+            .with_status(429)
+            .into_response();
+        }
+    }
+    let row = if ident.len() > 254 || password.len() > 256 {
+        None
+    } else {
+        users::find_login_user(&ident).await
+    };
     let verified = match &row {
         Some((_, hash, role)) => {
-            crate::domain::rbac::Role::parse(&role).is_admin_like()
+            crate::domain::rbac::Role::parse(role).can_approve()
                 && authsvc::verify_password(password, hash)
         }
         None => {
-            let _ = authsvc::verify_password(password, "s256$00$00");
+            let _ = authsvc::verify_password(
+                password,
+                "pbkdf2-sha256$600000$00000000000000000000000000000000$\
+                 0000000000000000000000000000000000000000000000000000000000000000",
+            );
             false
         }
     };
     match row {
-        Some((id, _, _)) if verified => {
+        Some((id, hash, role)) if verified => {
+            security::clear(&key).await;
+            if authsvc::needs_rehash(&hash) {
+                users::set_password_hash(id, &authsvc::hash_password(password)).await;
+            }
             let token = issue_token(id).await;
-            Redirect::to("/admin")
+            let home = if crate::domain::rbac::Role::parse(&role).is_admin_like() {
+                "/admin"
+            } else {
+                "/admin/hr/tasks"
+            };
+            Redirect::to(home)
                 .with_cookie(
                     Cookie::new(ADMIN_COOKIE, token)
                         .max_age(7.days())
                         .http_only(true)
+                        // Secure hanya lewat HTTPS (proxy/domain);
+                        // HTTP lokal/VPS tanpa domain tetap bisa login.
+                        .secure(crate::http::v020_common::request_is_https(&request))
                         .same_site(SameSite::Lax)
                         .path("/"),
                 )
                 .into_response()
         }
-        _ => inertia::render(
-            "Admin/Login",
-            props! {
-                error => "Username atau kata sandi admin salah."
-            },
-        )
-        .with_status(422)
-        .into_response(),
+        _ => {
+            let _ = security::record_failure(
+                &key,
+                security::LOGIN_MAX_FAILURES,
+                security::WINDOW_SECONDS,
+                security::LOCK_SECONDS,
+            )
+            .await;
+            let _ = security::record_failure(
+                &ip_key,
+                security::LOGIN_IP_MAX_FAILURES,
+                security::WINDOW_SECONDS,
+                security::LOCK_SECONDS,
+            )
+            .await;
+            inertia::render(
+                "Admin/Login",
+                props! {
+                    error => "Username atau kata sandi admin salah."
+                },
+            )
+            .with_status(422)
+            .into_response()
+        }
     }
 }
 
@@ -70,7 +121,13 @@ pub async fn logout(request: Request) -> Response {
         users::delete_token(token.trim()).await;
     }
     Redirect::to("/admin/login")
-        .without_cookie(Cookie::new(ADMIN_COOKIE, "").path("/"))
+        .without_cookie(
+            Cookie::new(ADMIN_COOKIE, "")
+                .path("/")
+                .http_only(true)
+                .secure(crate::http::v020_common::request_is_https(&request))
+                .same_site(SameSite::Lax),
+        )
         .into_response()
 }
 
@@ -197,10 +254,21 @@ pub async fn settings_page(request: Request) -> Response {
 }
 
 pub async fn hr_page(request: Request) -> Response {
-    if let Err(r) = require_admin(&request).await {
-        return r;
+    let Some(panel_user) = panel_from_cookie(&request).await else {
+        return redirect("/admin/login");
+    };
+    let slug = request
+        .path()
+        .trim_start_matches("/admin/hr/")
+        .trim_matches('/');
+    // Manager/supervisor hanya halaman lingkup bawahannya;
+    // divisi/dokumen/aset/survei/slip/audit owner-HR saja.
+    let admin_like =
+        crate::domain::rbac::Role::parse(panel_user["role"].as_str().unwrap_or_default())
+            .is_admin_like();
+    if !admin_like && !matches!(slug, "tasks" | "wfh" | "reimbursements" | "announcements") {
+        return redirect("/admin/hr/tasks");
     }
-    let slug = request.path().trim_start_matches("/admin/hr/").trim_matches('/');
     let component = match slug {
         "divisions" => "Admin/Hr/Divisions",
         "tasks" => "Admin/Hr/Tasks",

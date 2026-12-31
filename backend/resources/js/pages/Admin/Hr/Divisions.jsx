@@ -1,29 +1,35 @@
 import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
 
-const STATUSES = [['active', 'Aktif'], ['inactive', 'Nonaktif']];
-
 export default function Divisions() {
     return (
         <HrResourcePage
             resource="divisions"
             title="Divisi"
-            sub="Struktur divisi perusahaan: kepala divisi, anggota, dan status aktif."
-            statuses={STATUSES}
+            sub="Struktur divisi perusahaan: kepala divisi, anggota, dan deskripsi."
+            createRoles={['owner', 'hr']}
+            editRoles={['owner', 'hr']}
+            deleteRoles={['owner', 'hr']}
             columns={[
                 { key: 'name', label: 'Nama divisi' },
-                { key: ['code', 'slug'], label: 'Kode' },
-                { key: ['head_name', 'leader_name', 'manager_name'], label: 'Kepala divisi' },
-                { key: ['member_count', 'members_count'], label: 'Anggota' },
+                { key: 'code', label: 'Kode' },
+                { key: 'supervisor_name', label: 'Kepala divisi',
+                  render: (row, v) => (v
+                      ? [v, row.supervisor_position].filter(Boolean).join(' · ')
+                      : '-') },
+                { key: 'member_count', label: 'Anggota' },
                 { key: 'description', label: 'Deskripsi' },
-                { key: 'status', label: 'Status', type: 'status' },
             ]}
             fields={[
                 { name: 'name', label: 'Nama divisi', required: true, placeholder: 'mis. Operasional' },
                 { name: 'code', label: 'Kode', placeholder: 'mis. OPS' },
-                { name: 'head_id', label: 'ID karyawan kepala divisi', type: 'number', min: 0,
-                  hint: 'Kosongkan bila belum ditentukan.' },
+                // Row backend: supervisor_id/supervisor_name. Form lama
+                // memakai head_id kosong sehingga kepala divisi tampak
+                // hilang saat edit; sekarang picker terisi dari row dan
+                // dikirim eksplisit (null hanya bila sengaja dikosongkan).
+                { name: 'supervisor_id', label: 'Kepala divisi', type: 'employee',
+                  emptyLabel: '— belum ditentukan —',
+                  hint: 'Kosongkan hanya bila kepala divisi memang dilepas.' },
                 { name: 'description', label: 'Deskripsi', type: 'textarea', rows: 3 },
-                { name: 'status', label: 'Status', type: 'select', options: STATUSES, default: 'active' },
             ]}
         />
     );
