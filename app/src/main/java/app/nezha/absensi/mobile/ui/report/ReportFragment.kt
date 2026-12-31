@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
         _binding = FragmentReportBinding.inflate(inflater, container, false); return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this)) Anim.enter(binding.root)
+        app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this, binding.root)
         binding.swipe.setColorSchemeResources(R.color.accent)
         binding.swipe.setOnRefreshListener {
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
@@ -163,7 +163,7 @@ import kotlinx.coroutines.launch
         binding.empty.hideEmptyState()
         if (!binding.content.isVisible) {
             binding.content.isVisible = true
-            if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this)) Anim.enter(binding.content)
+            app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this, binding.content)
         }
     }
     private fun showEmpty(title: String, sub: String) {
