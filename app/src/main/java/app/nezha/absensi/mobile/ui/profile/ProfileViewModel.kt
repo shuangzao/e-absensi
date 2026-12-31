@@ -11,6 +11,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 @HiltViewModel class ProfileViewModel @Inject constructor(
     private val repo: Repository) : ViewModel() {
@@ -30,15 +32,17 @@ import kotlinx.coroutines.launch
     }
     fun refresh() { viewModelScope.launch {
         runCatching {
-            val user = repo.me()
-            val dash = runCatching { repo.dashboard() }.getOrNull()
-            user to dash
+            // Paralel, bukan berurutan: profil tampil setelah
+            // panggilan terlama, bukan jumlah semua panggilan.
+            coroutineScope {
+                val userD = async { repo.me() }
+                val dashD = async { runCatching { repo.dashboard() }.getOrNull() }
+                val faceD = async { runCatching { repo.faceStatus() }.getOrNull() }
+                faceD.await()?.let { _face.value = it }
+                userD.await() to dashD.await()
+            }
         }.onSuccess {
             _state.value = UiState.Success(it)
-            viewModelScope.launch {
-                runCatching { repo.faceStatus() }
-                    .onSuccess { status -> _face.value = status }
-            }
         }
             .onFailure { e ->
                 if (_state.value !is UiState.Success)

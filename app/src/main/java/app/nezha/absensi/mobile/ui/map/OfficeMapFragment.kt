@@ -3,7 +3,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.preference.PreferenceManager
@@ -42,7 +41,8 @@ import org.osmdroid.views.overlay.Polygon
  * Peta semua kantor (OpenStreetMap via osmdroid) full screen dengan info
  * kantor sticky di bottom sheet gaya Gojek: sheet selalu nempel di bawah
  * (peek = kantor terpilih), tarik naik untuk daftar semua kantor.
- * Marker kantor = pin hijau; posisi user = titik biru berhalo, jadi tidak
+ * Marker kantor = pin hijau bawaan osmdroid (yang lama); posisi user =
+ * titik biru berhalo, jadi tidak
  * lagi tampak dobel saat user dekat kantor. Kantor berkoordinat sama
  * digabung jadi satu marker. Klik marker/baris memilih kantor (sheet
  * turun ke peek, peta memusat ke kantor itu); tanpa bubble info bawaan.
@@ -223,7 +223,7 @@ import org.osmdroid.views.overlay.Polygon
             })
             map.overlays.add(Marker(map).apply {
                 position = point
-                icon = officePinIcon(selected = group.any { it.id == selectedId })
+                // Tanpa icon custom: pin hijau bawaan osmdroid (pin lama).
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 title = group.joinToString(", ") { it.name }
                 // Klik marker memilih kantor di sheet, bukan bubble bawaan.
@@ -246,7 +246,7 @@ import org.osmdroid.views.overlay.Polygon
     }
 
     /** Pilih kantor: baris terpilih naik ke atas sheet (terlihat di peek),
-     *  sheet turun ke peek, marker terpilih lebih besar. */
+     *  sheet turun ke peek. */
     private fun selectOffice(office: Office, center: Boolean) {
         selectedId = office.id
         renderRows(offices, located(offices))
@@ -346,38 +346,6 @@ import org.osmdroid.views.overlay.Polygon
         binding.mapFallback.isVisible = true
         binding.mapFallbackTitle.text = title
         binding.mapFallbackSub.text = sub
-    }
-
-    /** Pin kantor hijau; yang terpilih lebih besar dengan ring hitam. */
-    private fun officePinIcon(selected: Boolean): BitmapDrawable {
-        val w = dp(if (selected) 44 else 36)
-        val h = dp(if (selected) 56 else 46)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = w / 2f
-        val r = w * 0.42f
-        val cy = r + dp(2)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Ekor pin.
-        paint.color = Color.parseColor("#1FA855")
-        canvas.drawPath(Path().apply {
-            moveTo(cx - r * 0.62f, cy + r * 0.72f)
-            lineTo(cx + r * 0.62f, cy + r * 0.72f)
-            lineTo(cx, h - dp(2).toFloat())
-            close()
-        }, paint)
-        // Kepala pin + ring putih; terpilih ditambah ring hitam luar.
-        if (selected) {
-            paint.color = Color.BLACK
-            canvas.drawCircle(cx, cy, r + dp(2), paint)
-        }
-        paint.color = Color.WHITE
-        canvas.drawCircle(cx, cy, r, paint)
-        paint.color = Color.parseColor("#1FA855")
-        canvas.drawCircle(cx, cy, r - dp(3), paint)
-        paint.color = Color.WHITE
-        canvas.drawCircle(cx, cy, r * 0.38f, paint)
-        return BitmapDrawable(resources, bmp)
     }
 
     /** Posisi user: titik biru bering putih + halo, beda total dari pin. */

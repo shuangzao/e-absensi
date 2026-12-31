@@ -28,6 +28,7 @@ import app.nezha.absensi.mobile.core.update.Updater
 import app.nezha.absensi.mobile.data.AppPrefs
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.SessionStore
+import app.nezha.absensi.mobile.data.model.FaceStatus
 import app.nezha.absensi.mobile.databinding.ActivityMainBinding
 import app.nezha.absensi.mobile.ui.approval.ApprovalFragment
 import app.nezha.absensi.mobile.ui.auth.AuthFragment
@@ -45,6 +46,8 @@ import app.nezha.absensi.mobile.ui.request.RequestFragment
 import app.nezha.absensi.mobile.ui.swap.ShiftSwapFragment
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
@@ -222,8 +225,13 @@ import retrofit2.HttpException
             val token = session.token.first()
             session.cachedToken = token
             if (token.isNullOrBlank()) { showAuth(); return@launch }
+            // Paralel: status wajah diambil bersamaan validasi token,
+            // bukan sesudahnya — hemat satu RTT jaringan seluler.
+            // Hasilnya hanya dipakai bila token terbukti valid.
+            val faceDeferred = async { runCatching { repo.faceStatus() } }
             runCatching { repo.me() }
-                .onSuccess { checkFaceGate() }
+                .onSuccess { checkFaceGate(faceDeferred) }
+                .onFailure { faceDeferred.cancel() }
                 .onFailure { e ->
                     gateChecking = false
                     if (e is HttpException && e.code() == 401) {
@@ -277,9 +285,10 @@ import retrofit2.HttpException
      * akan gagal dengan pesan jujur dan ada tombol keluar.
      * Gagal jaringan -> gate coba lagi, bukan diam-diam masuk.
      */
-    private fun checkFaceGate() {
+    private fun checkFaceGate(
+        prefetched: Deferred<Result<FaceStatus>>? = null) {
         lifecycleScope.launch {
-            runCatching { repo.faceStatus() }
+            (prefetched?.await() ?: runCatching { repo.faceStatus() })
                 .onSuccess { status ->
                     if (status.enrolled) {
                         enterApp()
