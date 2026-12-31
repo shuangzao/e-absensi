@@ -29,15 +29,12 @@
             </FrameLayout>
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="14dp" android:orientation="vertical">
                 <TextView style="@style/Text.Absensi.Title" android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:textColor="@color/text" android:maxLines="1" android:ellipsize="end"/>
-                <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/email" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:textColor="@color/muted" android:maxLines="1" android:ellipsize="end"/>
-                <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/phoneLine" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:textColor="@color/muted" android:maxLines="1" android:ellipsize="end" android:visibility="gone"/>
+                    android:textColor="@color/text" android:maxLines="2" android:ellipsize="end"/>
+                <!-- Kartu profil: data penting saja (nama, jabatan/divisi, no. induk). Email & nomor HP tidak ditampilkan di kartu. -->
                 <TextView style="@style/Text.Absensi.Caption" android:id="@+id/employeeLine" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp" android:textColor="@color/muted" android:visibility="gone"/>
+                    android:layout_marginTop="4dp" android:textColor="@color/muted" android:maxLines="1" android:ellipsize="end" android:visibility="gone"/>
                 <TextView style="@style/Text.Absensi.Caption" android:id="@+id/roleLine" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                    android:textColor="@color/muted"/>
+                    android:textColor="@color/muted" android:maxLines="1" android:ellipsize="end"/>
             </LinearLayout>
             <ImageView android:id="@+id/editPencil" android:layout_width="44dp" android:layout_height="44dp" android:padding="10dp"
                 android:src="@drawable/ic_pencil" android:contentDescription="Edit profil"/>
@@ -212,3 +209,4 @@
         </LinearLayout>
     </LinearLayout>
 </ScrollView>
+
