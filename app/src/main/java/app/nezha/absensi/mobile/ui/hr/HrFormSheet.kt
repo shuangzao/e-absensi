@@ -179,21 +179,21 @@ class HrFormSheet : AppSheet() {
         endTime = state.getString("f_end_time")
         pickedDate?.let {
             dateValue?.text = Format.dateShort(Format.dateIso(it))
-            dateValue?.setTextColor(themeColor(R.color.text))
+            dateValue?.setTextColor(requireContext().themeColor(R.color.text))
         }
         if (rangeStart != null && rangeEnd != null) {
             rangeValue?.text =
                 "${Format.dateShort(Format.dateIso(rangeStart!!))} – " +
                     Format.dateShort(Format.dateIso(rangeEnd!!))
-            rangeValue?.setTextColor(themeColor(R.color.text))
+            rangeValue?.setTextColor(requireContext().themeColor(R.color.text))
         }
         startTime?.let {
             startTimeValue?.text = it
-            startTimeValue?.setTextColor(themeColor(R.color.text))
+            startTimeValue?.setTextColor(requireContext().themeColor(R.color.text))
         }
         endTime?.let {
             endTimeValue?.text = it
-            endTimeValue?.setTextColor(themeColor(R.color.text))
+            endTimeValue?.setTextColor(requireContext().themeColor(R.color.text))
         }
     }
 
