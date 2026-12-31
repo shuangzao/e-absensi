@@ -20,7 +20,10 @@ import app.nezha.absensi.mobile.data.model.User
 import app.nezha.absensi.mobile.databinding.BottomSheetEditProfileBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.Validate
 import app.nezha.absensi.mobile.ui.common.bindAvatar
+import app.nezha.absensi.mobile.ui.common.check
+import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.themeColor
 import java.io.ByteArrayOutputStream
@@ -67,13 +70,18 @@ class EditProfileSheet : AppSheet() {
         binding.avatarAction.setOnClickListener {
             Anim.press(it); picker.launch("image/*")
         }
+        listOf(binding.nameInput, binding.phoneInput, binding.addressInput)
+            .forEach { it.clearErrorOnType() }
         buildAdminFields(u)
         binding.submit.setOnClickListener {
             Anim.press(it)
             val name = binding.nameInput.text.toString().trim()
             when {
-                name.isBlank() -> AppToast.show(binding.root,
-                    "Nama wajib diisi", success = false)
+                !binding.nameInput.check(Validate.name(name)) -> Unit
+                !binding.phoneInput.check(Validate.phone(
+                    binding.phoneInput.text.toString().trim())) -> Unit
+                !binding.addressInput.check(Validate.address(
+                    binding.addressInput.text.toString().trim())) -> Unit
                 preparingAvatar -> AppToast.show(binding.root,
                     "Tunggu foto selesai disiapkan dulu ya", success = false)
                 else -> {

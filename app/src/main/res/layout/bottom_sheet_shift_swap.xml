@@ -39,7 +39,7 @@
             android:layout_height="wrap_content" android:text="Pilih"
             android:textColor="@color/text"/>
     </LinearLayout>
-    <EditText android:id="@+id/reason" android:layout_width="match_parent"
+    <EditText android:id="@+id/reason" android:maxLength="500" android:layout_width="match_parent"
         android:layout_height="96dp" android:layout_marginTop="12dp"
         android:background="@drawable/bg_input" android:hint="Alasan tukar shift"
         android:textColor="@color/text" android:textColorHint="@color/faint"

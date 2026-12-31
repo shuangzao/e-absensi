@@ -305,10 +305,10 @@ import kotlinx.coroutines.launch
             subtitle = Format.dateLong(holiday.date),
             badge = holidayTypeLabel(holiday.type),
             explain = holiday.description,
+            // Tanggal sudah di subtitle dan keterangan sudah jadi
+            // penjelasan — tidak diulang lagi di rincian.
             rows = listOf(
-                "Tanggal" to Format.dateLong(holiday.date),
                 "Jenis" to holidayTypeLabel(holiday.type),
-                "Keterangan" to holiday.description,
                 "Surat edaran" to (holiday.letterName
                     ?: if (!holiday.letterUrl.isNullOrBlank())
                         "Tersedia" else "Tidak ada surat edaran")

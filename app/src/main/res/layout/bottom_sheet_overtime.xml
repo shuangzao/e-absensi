@@ -22,7 +22,7 @@
         android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/bg_input" android:paddingStart="16dp" android:paddingEnd="16dp">
         <TextView style="@style/Text.Absensi.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Jam selesai" android:textColor="@color/muted"/>
         <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/endTimeValue" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Pilih" android:textColor="@color/text"/>
-    </LinearLayout><EditText android:id="@+id/reason" android:layout_width="match_parent" android:layout_height="96dp" android:layout_marginTop="12dp"
+    </LinearLayout><EditText android:id="@+id/reason" android:maxLength="500" android:layout_width="match_parent" android:layout_height="96dp" android:layout_marginTop="12dp"
         android:background="@drawable/bg_input" android:hint="Alasan lembur" android:textColor="@color/text" android:textColorHint="@color/faint"
         android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="14dp" android:paddingBottom="14dp"
         android:gravity="top" android:inputType="textMultiLine"/>

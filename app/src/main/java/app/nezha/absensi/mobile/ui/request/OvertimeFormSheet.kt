@@ -16,6 +16,9 @@ import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.data.model.Attachment
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.AttachmentField
+import app.nezha.absensi.mobile.ui.common.Validate
+import app.nezha.absensi.mobile.ui.common.check
+import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import java.util.Calendar
 
 /** Form sheet pengajuan lembur: tanggal, jam mulai/selesai, alasan. */
@@ -46,6 +49,7 @@ class OvertimeFormSheet : AppSheet() {
             }
             setOnLongClickListener { clear(); true }
         }
+        binding.reason.clearErrorOnType()
         binding.attachmentBox.addView(attachmentField)
         binding.date.setOnClickListener {
             Anim.press(it)
@@ -72,8 +76,13 @@ class OvertimeFormSheet : AppSheet() {
                     AppToast.show(binding.root, "Pilih tanggal lembur", success = false)
                 startTime == null || endTime == null ->
                     AppToast.show(binding.root, "Pilih jam mulai dan selesai", success = false)
-                reason.isBlank() ->
-                    AppToast.show(binding.root, "Alasan wajib diisi", success = false)
+                overtimeMinutes() <= 0 ->
+                    AppToast.show(binding.root,
+                        "Jam selesai harus setelah jam mulai", success = false)
+                overtimeMinutes() > 12 * 60 ->
+                    AppToast.show(binding.root,
+                        "Lembur maksimal 12 jam sehari", success = false)
+                !binding.reason.check(Validate.reason(reason, "Alasan lembur")) -> Unit
                 attachmentField.preparing ->
                     AppToast.show(binding.root,
                         "Tunggu bukti selesai disiapkan dulu ya", success = false)
@@ -85,6 +94,12 @@ class OvertimeFormSheet : AppSheet() {
                 }
             }
         }
+    }
+    private fun overtimeMinutes(): Int {
+        val s = startTime ?: return 0
+        val e = endTime ?: return 0
+        fun mins(v: String) = v.substring(0, 2).toInt() * 60 + v.substring(3).toInt()
+        return mins(e) - mins(s)
     }
     private fun pickTime(hour: Int, minute: Int, onPicked: (String) -> Unit) {
         TimePickerDialog(requireContext(), { _, h, m ->

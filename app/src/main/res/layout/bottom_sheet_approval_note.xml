@@ -18,7 +18,7 @@
     <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/message" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginTop="6dp"
         android:textColor="@color/muted"/>
-    <EditText android:id="@+id/note" android:layout_width="match_parent"
+    <EditText android:id="@+id/note" android:maxLength="500" android:layout_width="match_parent"
         android:layout_height="80dp" android:layout_marginTop="16dp"
         android:background="@drawable/bg_input" android:hint="Catatan (opsional)"
         android:textColor="@color/text" android:textColorHint="@color/faint"

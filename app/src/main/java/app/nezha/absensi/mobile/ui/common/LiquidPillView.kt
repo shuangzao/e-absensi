@@ -30,7 +30,7 @@ class LiquidPillView @JvmOverloads constructor(
     }
     private val gloss = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.glass_stroke)
-        alpha = 110
+        alpha = 42
     }
     private val rect = RectF()
     private val glossRect = RectF()
@@ -54,7 +54,7 @@ class LiquidPillView @JvmOverloads constructor(
             ContextCompat.getColor(context, R.color.glass_bottom),
             Shader.TileMode.CLAMP)
         // Kilau specular: elips tipis di separuh atas kapsul.
-        glossRect.set(w * 0.14f, h * 0.10f, w * 0.86f, h * 0.46f)
+        glossRect.set(w * 0.22f, h * 0.08f, w * 0.78f, h * 0.30f)
     }
 
     override fun onDraw(canvas: Canvas) {

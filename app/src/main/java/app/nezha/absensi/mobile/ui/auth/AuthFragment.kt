@@ -20,6 +20,9 @@ import app.nezha.absensi.mobile.databinding.FragmentAuthBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.UiState
+import app.nezha.absensi.mobile.ui.common.Validate
+import app.nezha.absensi.mobile.ui.common.check
+import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.setTextLoading
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -45,15 +48,18 @@ import kotlinx.coroutines.launch
                 if (registerMode) "Sudah punya akun? Masuk" else "Belum punya akun? Daftar"
             if (registerMode) Anim.enter(binding.nameInput)
         }
+        listOf(binding.nameInput, binding.emailInput, binding.passwordInput)
+            .forEach { it.clearErrorOnType() }
         binding.submit.setOnClickListener {
             Anim.press(it)
             val email = binding.emailInput.text.toString().trim()
             val password = binding.passwordInput.text.toString()
             val name = binding.nameInput.text.toString().trim()
             when {
-                registerMode && name.isBlank() -> showError("Nama lengkap wajib diisi.")
-                email.isBlank() || !email.contains("@") -> showError("Email belum valid.")
-                password.length < 6 -> showError("Kata sandi minimal 6 karakter.")
+                registerMode && !binding.nameInput.check(Validate.name(name)) -> Unit
+                !binding.emailInput.check(Validate.email(email)) -> Unit
+                !binding.passwordInput.check(
+                    Validate.password(password, registerMode)) -> Unit
                 registerMode -> viewModel.register(name, email, password)
                 else -> viewModel.login(email, password)
             }

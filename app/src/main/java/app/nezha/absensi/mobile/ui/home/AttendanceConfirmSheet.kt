@@ -18,6 +18,9 @@ import androidx.core.view.isVisible
 import java.util.Calendar
 import app.nezha.absensi.mobile.databinding.BottomSheetAttendanceBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.Validate
+import app.nezha.absensi.mobile.ui.common.check
+import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import app.nezha.absensi.mobile.ui.common.setLoading
 import java.io.File
 
@@ -80,6 +83,8 @@ class AttendanceConfirmSheet : AppSheet() {
             binding.locationLine.text = "Lokasi belum didapat"
             binding.geofenceLine.text = "Aktifkan GPS lalu coba lagi"
         }
+        binding.note.clearErrorOnType()
+        binding.outsideReason.clearErrorOnType()
         renderOutsideWarning()
         binding.retake.setOnClickListener { Anim.press(it); dismiss(); onRetake?.invoke() }
         binding.submit.setOnClickListener {
@@ -87,11 +92,11 @@ class AttendanceConfirmSheet : AppSheet() {
             val note = binding.note.text.toString().trim().ifBlank { null }
             val outsideReason = binding.outsideReason.text.toString()
                 .trim().ifBlank { null }
-            if (outsideReasonRequired() && outsideReason == null) {
-                AppToast.show(binding.root,
-                    "Isi alasan absen di luar jam dulu ya", success = false)
+            if (outsideReasonRequired() && !binding.outsideReason.check(
+                    Validate.reason(outsideReason.orEmpty(),
+                        "Alasan absen di luar jam"))) return@setOnClickListener
+            if (!binding.note.check(Validate.note(note.orEmpty())))
                 return@setOnClickListener
-            }
             setSubmitting(true); onSubmit?.invoke(note, outsideReason)
         }
     }

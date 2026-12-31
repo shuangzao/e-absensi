@@ -45,14 +45,35 @@ class UpdateDownloadService : Service() {
             startForeground(NOTIF_ID, initial,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else startForeground(NOTIF_ID, initial)
+        Updater.publishDownload(Updater.DownloadState(
+            phase = Updater.Phase.DOWNLOADING,
+            versionCode = code, versionName = name, percent = 0))
         job = scope.launch {
             runCatching {
                 Updater.download(applicationContext, code, name, url) { percent, done, total ->
+                    Updater.publishDownload(Updater.DownloadState(
+                        phase = Updater.Phase.DOWNLOADING,
+                        versionCode = code, versionName = name,
+                        percent = percent, downloaded = done, total = total))
                     notify(progressNotification(name, percent, done, total))
                 }
             }.onSuccess { file ->
+                Updater.publishDownload(Updater.DownloadState(
+                    phase = Updater.Phase.DONE,
+                    versionCode = code, versionName = name, percent = 100,
+                    downloaded = file.length(), total = file.length(),
+                    filePath = file.absolutePath))
                 notify(doneNotification(name, file))
+                // Otomatis buka installer sistem begitu selesai unduh —
+                // pengguna tinggal konfirmasi pasang di layar sistem.
+                // Bila izin pasang belum ada / start diblokir latar
+                // belakang, notifikasi selesai tetap jadi jalan masuk.
+                Updater.install(applicationContext, file)
             }.onFailure { e ->
+                Updater.publishDownload(Updater.DownloadState(
+                    phase = Updater.Phase.FAILED,
+                    versionCode = code, versionName = name,
+                    message = e.message ?: "Periksa koneksi lalu coba lagi."))
                 notify(failedNotification(name,
                     e.message ?: "Periksa koneksi lalu coba lagi."))
             }
@@ -108,10 +129,11 @@ class UpdateDownloadService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(NotificationIcons.system("update"))
             .setContentTitle("Pembaruan siap dipasang")
-            .setContentText("E-ABSENSI $name selesai diunduh. Ketuk untuk memasang.")
+            .setContentText("E-ABSENSI $name selesai diunduh 100%. Installer dibuka otomatis; ketuk bila belum muncul.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "E-ABSENSI $name selesai diunduh. Ketuk notifikasi ini " +
-                    "untuk langsung memasang pembaruan."))
+                "E-ABSENSI $name selesai diunduh 100% dan installer " +
+                    "dibuka otomatis. Bila layar pasang belum muncul, " +
+                    "ketuk notifikasi ini untuk memasang."))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

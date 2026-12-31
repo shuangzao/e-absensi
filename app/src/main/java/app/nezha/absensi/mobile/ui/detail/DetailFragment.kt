@@ -66,6 +66,7 @@ class DetailFragment : Fragment() {
             binding.detailRows.addView(row.root)
         }
         binding.detailRows.isVisible = rows.isNotEmpty()
+        binding.detailRowsLabel.isVisible = rows.isNotEmpty()
         val actionLabel = args.getString(ARG_ACTION_LABEL)
         val actionUrl = resolveServerUrl(args.getString(ARG_ACTION_URL))
         binding.detailAction.isVisible =
@@ -92,7 +93,15 @@ class DetailFragment : Fragment() {
                 Anim.press(it); respondSwap(swapId, false)
             }
         }
-        Anim.enter(binding.detailIcon)
+        // Granular: hanya blok yang tampil yang beranimasi masuk,
+        // berurutan halus; shared element kartu sumber tetap jalan.
+        Anim.enter(binding.detailHero)
+        if (binding.detailExplain.isVisible)
+            Anim.enter(binding.detailExplain, delay = 60)
+        if (binding.detailRows.isVisible) {
+            Anim.enter(binding.detailRowsLabel, delay = 110)
+            Anim.enter(binding.detailRows, delay = 140)
+        }
     }
 
     private fun respondSwap(id: Long, accept: Boolean) {

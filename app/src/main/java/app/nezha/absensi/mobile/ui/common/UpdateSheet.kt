@@ -4,18 +4,24 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.nezha.absensi.mobile.BuildConfig
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.update.UpdateDownloadService
 import app.nezha.absensi.mobile.core.update.Updater
 import app.nezha.absensi.mobile.databinding.BottomSheetUpdateBinding
 import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
- * Sheet pembaruan: unduhan berjalan di background (foreground service
- * + notifikasi progres), sheet boleh ditutup dan unduhan tetap jalan.
- * Selesai -> notifikasi diketuk langsung install; bila file sudah ada,
- * tombol langsung "Pasang Sekarang".
+ * Sheet pembaruan: progres persen terlihat langsung di app (bar +
+ * angka besar + MB), unduhan berjalan di background service sehingga
+ * sheet boleh ditutup. Selesai 100% -> installer sistem dibuka
+ * otomatis oleh service; tombol berubah "Pasang Sekarang" sebagai
+ * jalan masuk bila layar pasang belum muncul / izin belum diberikan.
  */
 class UpdateSheet : AppSheet() {
     private var _binding: BottomSheetUpdateBinding? = null
@@ -33,16 +39,12 @@ class UpdateSheet : AppSheet() {
         binding.title.text = "Versi baru $name"
         downloadedFile = Updater.downloadedFile(requireContext())
         if (downloadedFile != null) {
-            binding.message.text =
-                "E-ABSENSI $name sudah selesai diunduh " +
-                    "(kamu memakai ${BuildConfig.VERSION_NAME}). Pasang sekarang?"
-            binding.download.text = "Pasang Sekarang"
+            showDone(name, downloadedFile!!)
         } else {
             binding.message.text =
                 "E-ABSENSI $name sudah tersedia (kamu memakai " +
-                    "${BuildConfig.VERSION_NAME}). Unduhan berjalan di " +
-                    "latar belakang; sheet ini boleh ditutup dan progresnya " +
-                    "terlihat di notifikasi."
+                    "${BuildConfig.VERSION_NAME}). Setelah selesai diunduh, " +
+                    "layar pasang dibuka otomatis."
         }
         binding.download.setOnClickListener {
             Anim.press(it)
@@ -54,22 +56,86 @@ class UpdateSheet : AppSheet() {
             }
         }
         binding.later.setOnClickListener { Anim.press(it); dismiss() }
+        // Amati progres service: persen/bar/MB diperbarui granular,
+        // hanya elemen progres yang bergerak.
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Updater.downloadState.collect { state ->
+                    if (_binding == null || state.versionCode != code) return@collect
+                    when (state.phase) {
+                        Updater.Phase.DOWNLOADING -> showProgress(state)
+                        Updater.Phase.DONE -> {
+                            val file = state.filePath?.let { File(it) }
+                                ?: Updater.downloadedFile(requireContext())
+                            if (file != null && file.exists()) showDone(name, file)
+                        }
+                        Updater.Phase.FAILED -> showFailed(state)
+                        Updater.Phase.IDLE -> Unit
+                    }
+                }
+            }
+        }
+    }
+    private fun showProgress(state: Updater.DownloadState) {
+        binding.progress.isVisible = true
+        binding.percent.isVisible = true
+        binding.progressText.isVisible = true
+        if (state.percent >= 0) {
+            binding.progress.isIndeterminate = false
+            binding.progress.setProgress(state.percent.coerceIn(0, 100), true)
+            binding.percent.text = "${state.percent.coerceIn(0, 100)}%"
+        } else {
+            binding.progress.isIndeterminate = true
+            binding.percent.text = "…"
+        }
+        binding.progressText.text = when {
+            state.total > 0 ->
+                "Mengunduh ${mb(state.downloaded)} / ${mb(state.total)} MB · " +
+                    "selesai 100% langsung dibuka layar pasang"
+            state.downloaded > 0 ->
+                "Mengunduh ${mb(state.downloaded)} MB · " +
+                    "selesai langsung dibuka layar pasang"
+            else -> "Menyiapkan unduhan…"
+        }
+        binding.download.text = "Mengunduh ${state.percent.coerceIn(0, 100)}%"
+        binding.download.isEnabled = false
+        binding.later.text = "Tutup (unduhan tetap jalan)"
+    }
+    private fun showDone(name: String, file: File) {
+        downloadedFile = file
+        binding.progress.isVisible = true
+        binding.progress.isIndeterminate = false
+        binding.progress.setProgress(100, true)
+        binding.percent.isVisible = true
+        binding.percent.text = "100%"
+        binding.progressText.isVisible = true
+        binding.progressText.text =
+            "Selesai diunduh (${mb(file.length())} MB). Layar pasang dibuka " +
+                "otomatis — bila belum muncul, ketuk Pasang Sekarang."
+        binding.message.text =
+            "E-ABSENSI $name sudah selesai diunduh " +
+                "(kamu memakai ${BuildConfig.VERSION_NAME})."
+        binding.download.text = "Pasang Sekarang"
+        binding.download.isEnabled = true
+        binding.later.text = "Nanti"
+    }
+    private fun showFailed(state: Updater.DownloadState) {
+        binding.progress.isVisible = false
+        binding.percent.isVisible = false
+        binding.progressText.isVisible = true
+        binding.progressText.text =
+            "Unduhan gagal. ${state.message ?: "Periksa koneksi lalu coba lagi."}"
+        binding.download.text = "Coba Unduh Lagi"
+        binding.download.isEnabled = true
+        binding.later.text = "Nanti"
     }
     private fun startBackgroundDownload(code: Int, name: String, apkUrl: String) {
         runCatching {
             UpdateDownloadService.start(requireContext(), code, name, apkUrl)
         }.onSuccess {
-            binding.progress.isVisible = true
-            binding.progress.isIndeterminate = true
-            binding.progressText.isVisible = true
-            binding.progressText.text =
-                "Mengunduh di latar belakang. Lihat progres di notifikasi; " +
-                    "ketuk notifikasi selesai untuk langsung memasang."
-            binding.download.text = "Unduhan Berjalan"
-            binding.download.isEnabled = false
-            binding.later.text = "Tutup (unduhan tetap jalan)"
-            AppToast.show(binding.root,
-                "Unduhan pembaruan berjalan di latar belakang")
+            showProgress(Updater.DownloadState(
+                phase = Updater.Phase.DOWNLOADING,
+                versionCode = code, versionName = name, percent = 0))
         }.onFailure { e ->
             binding.progressText.isVisible = true
             binding.progressText.text =
@@ -86,6 +152,8 @@ class UpdateSheet : AppSheet() {
                 "Izinkan pemasangan aplikasi, lalu ketuk Pasang lagi", success = false)
         }
     }
+    private fun mb(bytes: Long): String =
+        String.format(Locale("id", "ID"), "%.1f", bytes / 1_000_000.0)
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
     companion object {
         fun newInstance(code: Int, name: String, apkUrl: String) = UpdateSheet().apply {

@@ -25,10 +25,17 @@ class ApprovalNoteSheet : AppSheet() {
         binding.title.text = sheetTitle
         binding.message.text = sheetMessage
         binding.confirm.text = confirmLabel
+        binding.note.clearErrorOnType()
+        val rejecting = confirmLabel.contains("Tolak", ignoreCase = true)
+        if (rejecting) binding.note.hint = "Alasan penolakan (wajib)"
         binding.confirm.setOnClickListener {
             Anim.press(it)
-            val note = binding.note.text.toString().trim().ifBlank { null }
-            setSubmitting(true); onConfirm?.invoke(note)
+            val raw = binding.note.text.toString().trim()
+            val valid = if (rejecting)
+                binding.note.check(Validate.reason(raw, "Alasan penolakan"))
+            else binding.note.check(Validate.note(raw))
+            if (!valid) return@setOnClickListener
+            setSubmitting(true); onConfirm?.invoke(raw.ifBlank { null })
         }
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }
     }

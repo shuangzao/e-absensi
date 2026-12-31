@@ -50,7 +50,7 @@
             android:layout_height="wrap_content" android:layout_weight="1"
             android:layout_marginStart="10dp" android:textColor="@color/text"/>
     </LinearLayout>
-    <EditText android:id="@+id/outsideReason" android:layout_width="match_parent"
+    <EditText android:id="@+id/outsideReason" android:maxLength="500" android:layout_width="match_parent"
         android:layout_height="56dp" android:layout_marginTop="12dp"
         android:background="@drawable/bg_input"
         android:hint="Alasan absen di luar jam (wajib)"
@@ -59,7 +59,7 @@
         android:paddingTop="14dp" android:paddingBottom="14dp"
         android:gravity="center_vertical" android:inputType="text"
         android:visibility="gone"/>
-    <EditText android:id="@+id/note" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="12dp"
+    <EditText android:id="@+id/note" android:maxLength="500" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="12dp"
         android:background="@drawable/bg_input" android:hint="Catatan (opsional)" android:textColor="@color/text" android:textColorHint="@color/faint"
         android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="14dp" android:paddingBottom="14dp"
         android:gravity="center_vertical" android:inputType="text"/>

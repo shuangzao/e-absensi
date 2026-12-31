@@ -12,6 +12,8 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,6 +26,22 @@ import org.json.JSONObject
  * (dibersihkan saat aplikasi dibuka dengan versionCode >= unduhan).
  */
 object Updater {
+    /** Fase unduhan update yang diamati sheet (persen di dalam app). */
+    enum class Phase { IDLE, DOWNLOADING, DONE, FAILED }
+    data class DownloadState(
+        val phase: Phase = Phase.IDLE,
+        val versionCode: Int = -1,
+        val versionName: String = "",
+        val percent: Int = -1,
+        val downloaded: Long = 0,
+        val total: Long = 0,
+        val filePath: String? = null,
+        val message: String? = null
+    )
+    private val _downloadState = MutableStateFlow(DownloadState())
+    val downloadState: StateFlow<DownloadState> = _downloadState
+    fun publishDownload(state: DownloadState) { _downloadState.value = state }
+
     private var lastShownCode = -1
     private var lastCheckAt = 0L
     private val client = OkHttpClient()
@@ -79,6 +97,8 @@ object Updater {
             val body = response.body ?: error("Unduhan kosong")
             val total = body.contentLength()
             var downloaded = 0L
+            var lastPercent = -2
+            var lastEmitAt = 0L
             body.byteStream().use { input ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -87,10 +107,23 @@ object Updater {
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         downloaded += read
-                        val percent = if (total > 0) (downloaded * 100 / total).toInt() else -1
-                        withContext(Dispatchers.Main) { onProgress(percent, downloaded, total) }
+                        val percent = if (total > 0)
+                            (downloaded * 100 / total).toInt() else -1
+                        // Granular: kabari UI/notifikasi hanya saat persen
+                        // berubah (atau 300ms untuk ukuran tak diketahui),
+                        // bukan tiap potongan 64KB.
+                        val nowMs = System.currentTimeMillis()
+                        if (percent != lastPercent || nowMs - lastEmitAt >= 300) {
+                            lastPercent = percent; lastEmitAt = nowMs
+                            withContext(Dispatchers.Main) {
+                                onProgress(percent, downloaded, total)
+                            }
+                        }
                     }
                 }
+            }
+            withContext(Dispatchers.Main) {
+                onProgress(if (total > 0) 100 else -1, downloaded, total)
             }
         }
         context.getSharedPreferences("updater", Context.MODE_PRIVATE).edit()

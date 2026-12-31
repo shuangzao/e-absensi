@@ -13,6 +13,9 @@ import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.AppToast
 import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.ui.common.PickerSheet
+import app.nezha.absensi.mobile.ui.common.Validate
+import app.nezha.absensi.mobile.ui.common.check
+import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import java.util.Calendar
 
 /** Form ajukan tukar shift: pilih rekan, tanggal, alasan. */
@@ -30,6 +33,7 @@ class ShiftSwapFormSheet : AppSheet() {
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
+        binding.reason.clearErrorOnType()
         binding.colleague.setOnClickListener {
             Anim.press(it)
             PickerSheet().apply {
@@ -62,8 +66,13 @@ class ShiftSwapFormSheet : AppSheet() {
                     "Pilih rekan tukar shift dulu", success = false)
                 date == null -> AppToast.show(binding.root,
                     "Pilih tanggal tukar shift", success = false)
-                reason.isBlank() -> AppToast.show(binding.root,
-                    "Alasan wajib diisi", success = false)
+                date!!.before(Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }) ->
+                    AppToast.show(binding.root,
+                        "Tanggal tukar shift sudah lewat", success = false)
+                !binding.reason.check(
+                    Validate.reason(reason, "Alasan tukar shift")) -> Unit
                 else -> {
                     setSubmitting(true)
                     onSubmit?.invoke(selected!!.id, Format.dateIso(date!!), reason)

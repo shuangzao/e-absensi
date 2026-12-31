@@ -16,6 +16,9 @@ import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.data.model.Attachment
 import app.nezha.absensi.mobile.ui.common.AttachmentField
 import app.nezha.absensi.mobile.ui.common.Chips
+import app.nezha.absensi.mobile.ui.common.Validate
+import app.nezha.absensi.mobile.ui.common.check
+import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import java.util.Calendar
 
 /** Form sheet pengajuan izin/cuti: jenis, tanggal, alasan. */
@@ -38,6 +41,7 @@ class LeaveFormSheet : AppSheet() {
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
+        binding.reason.clearErrorOnType()
         Chips(binding.typeChips, types.map { it.second }) { typeIndex = it }
         attachmentField = AttachmentField(requireContext()).apply {
             bindScope(viewLifecycleOwner.lifecycleScope)
@@ -70,8 +74,10 @@ class LeaveFormSheet : AppSheet() {
                     AppToast.show(binding.root, "Pilih tanggal mulai dan selesai", success = false)
                 end!!.before(start) ->
                     AppToast.show(binding.root, "Tanggal selesai sebelum tanggal mulai", success = false)
-                reason.isBlank() ->
-                    AppToast.show(binding.root, "Alasan wajib diisi", success = false)
+                (end!!.timeInMillis - start!!.timeInMillis) >
+                    366L * 24 * 60 * 60 * 1000 ->
+                    AppToast.show(binding.root, "Rentang izin maksimal 1 tahun", success = false)
+                !binding.reason.check(Validate.reason(reason)) -> Unit
                 attachmentField.preparing ->
                     AppToast.show(binding.root,
                         "Tunggu bukti selesai disiapkan dulu ya", success = false)

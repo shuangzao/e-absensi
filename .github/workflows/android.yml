@@ -46,17 +46,17 @@ jobs:
         run: |
           ls -l app/build/outputs/apk/release/
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" e-absensi-v0.1.18.apk
-          unzip -l e-absensi-v0.1.18.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
+          cp "$APK" e-absensi-v0.1.19.apk
+          unzip -l e-absensi-v0.1.19.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
       - uses: actions/upload-artifact@v4
         with:
           name: e-absensi-apk
-          path: e-absensi-v0.1.18.apk
+          path: e-absensi-v0.1.19.apk
           if-no-files-found: error
       - name: Release APK
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v0.1.18 >/dev/null 2>&1 || gh release create v0.1.18 --title "E-ABSENSI v0.1.18" --notes "E-ABSENSI v0.1.18: anti curang wajah dan lokasi (liveness kedip selfie absen, wajah pas otomatis terkunci dan foto itu yang dikirim ke server, anti replay selfie/template, wajib mock/akurasi/timestamp lokasi segar, anti teleport), status persetujuan shared element detail, bottom nav liquid glass, baris lokasi Home rapi satu baris."
-          gh release upload v0.1.18 e-absensi-v0.1.18.apk --clobber
+          gh release view v0.1.19 >/dev/null 2>&1 || gh release create v0.1.19 --title "E-ABSENSI v0.1.19" --notes "E-ABSENSI v0.1.19: anti curang wajah dan lokasi (liveness kedip selfie absen, wajah pas otomatis terkunci dan foto itu yang dikirim ke server, anti replay selfie/template, wajib mock/akurasi/timestamp lokasi segar, anti teleport), status persetujuan shared element detail, bottom nav liquid glass, baris lokasi Home rapi satu baris, detail libur compact tanpa duplikasi, updater progres persen di app dan installer otomatis terbuka selesai unduh."
+          gh release upload v0.1.19 e-absensi-v0.1.19.apk --clobber
