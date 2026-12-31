@@ -25,14 +25,56 @@ pub async fn require_auth(request: &Request) -> Result<Value, Response> {
     // Panel admin Inertia memakai cookie sesi HttpOnly
     // SameSite=Lax dengan token yang sama; terima hanya untuk
     // akun admin-like agar halaman HR admin bisa memanggil API.
-    if let Some(token) = request.cookie("eabsensi_admin") {
-        if let Some(user) = crate::repositories::users::user_by_token(token.trim()).await {
-            if role_of(&user).is_admin_like() {
-                return Ok(user);
+    //
+    // Cookie itu diterbitkan di grup `web`, jadi nilainya
+    // terenkripsi middleware EncryptCookies framework. Rute API
+    // tidak melewati middleware itu, sehingga di sini nilai
+    // cookie masih berupa ciphertext dan harus didekripsi dulu;
+    // tanpa ini sesi admin yang sah selalu ditolak 401 di
+    // endpoint HR padahal halaman adminnya sendiri terbuka.
+    if let Some(raw) = request.cookie("eabsensi_admin") {
+        for token in admin_cookie_tokens(raw.trim()) {
+            if let Some(user) = crate::repositories::users::user_by_token(&token).await {
+                if role_of(&user).is_admin_like() {
+                    return Ok(user);
+                }
             }
         }
     }
     Err(unauthorized())
+}
+
+/// Kandidat token sesi dari nilai cookie admin: nilai polos
+/// (bila suatu saat cookie tidak terenkripsi) dan hasil dekripsi
+/// cookie terenkripsi framework. Nilai terenkripsi cookie
+/// framework berbentuk `prefix|token` sesudah didekripsi;
+/// prefix mengikat nilai ke nama cookie. Token sesi kita
+/// 64 karakter hex, jadi hanya kandidat berbentuk itu yang
+/// diteruskan ke lookup database.
+fn admin_cookie_tokens(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if is_session_token(raw) {
+        out.push(raw.to_string());
+    }
+    if let Ok(decrypted) = laravel::crypt::decrypt_string(raw) {
+        if let Some(token) = token_from_decrypted_cookie(&decrypted) {
+            if !out.iter().any(|v| v == token) {
+                out.push(token.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn token_from_decrypted_cookie(decrypted: &str) -> Option<&str> {
+    decrypted
+        .split_once('|')
+        .map(|(_, token)| token.trim())
+        .filter(|token| is_session_token(token))
+}
+
+fn is_session_token(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub async fn require_admin_like(request: &Request) -> Result<Value, Response> {
@@ -202,4 +244,28 @@ pub async fn audit(
             "metadata": metadata,
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_cookie_admin_terdekripsi_diterima() {
+        let token = "a".repeat(64);
+        let decrypted = format!("0123abcd|{token}");
+        assert_eq!(token_from_decrypted_cookie(&decrypted), Some(token.as_str()));
+        assert!(is_session_token(&token));
+    }
+
+    #[test]
+    fn nilai_cookie_lain_ditolak() {
+        // Ciphertext mentah, nilai cookie lain, dan token cacat
+        // tidak boleh lolos ke lookup sesi.
+        assert_eq!(token_from_decrypted_cookie("eyJpdiI6InRlc3QifQ=="), None);
+        assert_eq!(token_from_decrypted_cookie("prefix|bukan-token"), None);
+        assert_eq!(token_from_decrypted_cookie(&"a".repeat(64)), None);
+        assert!(!is_session_token("pendek"));
+        assert!(!is_session_token(&"g".repeat(64)));
+    }
 }
