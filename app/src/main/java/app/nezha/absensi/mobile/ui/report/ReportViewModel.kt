@@ -34,8 +34,21 @@ import kotlinx.coroutines.launch
         repo.cachedPayroll()?.let { _payroll.value = UiState.Success(it) }
         refresh()
     }
-    fun refresh() {
-        viewModelScope.launch {
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    fun refresh(onDone: () -> Unit = {}) {
+        // Spinner pull-refresh berhenti dari callback ini, bukan dari
+        // emisi StateFlow: data yang sama persis tidak mengemisi ulang,
+        // jadi spinner lama bisa berputar tanpa henti.
+        val running = refreshJob
+        if (running?.isActive == true) {
+            viewModelScope.launch { running.join(); onDone() }; return
+        }
+        refreshJob = viewModelScope.launch {
+            try { refreshNow() } finally { onDone() }
+        }
+    }
+    private suspend fun refreshNow() = kotlinx.coroutines.coroutineScope {
+        launch {
             runCatching { repo.recap(currentMonth()) }
                 .onSuccess { _recap.value = it }
                 .onFailure { e ->
@@ -46,7 +59,7 @@ import kotlinx.coroutines.launch
                             "Gagal memperbarui rekap: ${e.userMessage()}"
                 }
         }
-        viewModelScope.launch {
+        launch {
             runCatching { repo.monthlyReport() }
                 .onSuccess { _report.value = UiState.Success(it) }
                 .onFailure { e ->
@@ -56,7 +69,7 @@ import kotlinx.coroutines.launch
                         "Gagal memperbarui laporan: ${e.userMessage()}"
                 }
         }
-        viewModelScope.launch {
+        launch {
             runCatching { repo.payroll() }
                 .onSuccess { _payroll.value = UiState.Success(it) }
                 .onFailure { e ->

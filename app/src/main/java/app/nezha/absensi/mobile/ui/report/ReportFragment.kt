@@ -36,7 +36,9 @@ import kotlinx.coroutines.launch
     override fun onViewCreated(view: View, state: Bundle?) {
         Anim.enter(binding.root)
         binding.swipe.setColorSchemeResources(R.color.accent)
-        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        binding.swipe.setOnRefreshListener {
+            viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
+        }
         binding.segmentLeft.setOnClickListener { showSegment(false) }
         binding.segmentRight.setOnClickListener { showSegment(true) }
         binding.holidayRow.setOnClickListener {

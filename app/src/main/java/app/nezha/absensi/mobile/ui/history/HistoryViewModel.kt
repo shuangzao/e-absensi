@@ -22,7 +22,18 @@ import kotlinx.coroutines.launch
             ?.let { _state.value = UiState.Success(it) }
         refresh()
     }
-    fun refresh() { viewModelScope.launch {
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    fun refresh(onDone: () -> Unit = {}) {
+        val running = refreshJob
+        if (running?.isActive == true) {
+            viewModelScope.launch { running.join(); onDone() }; return
+        }
+        refreshJob = viewModelScope.launch {
+            try { refreshNow() } finally { onDone() }
+        }
+    }
+    private suspend fun refreshNow() {
+
         runCatching { repo.history() }
             .onSuccess { _state.value = UiState.Success(it) }
             .onFailure { e ->
@@ -31,5 +42,5 @@ import kotlinx.coroutines.launch
                 else _message.value =
                     "Gagal memperbarui riwayat: ${e.userMessage()}"
             }
-    } }
+    }
 }

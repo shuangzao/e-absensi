@@ -41,7 +41,9 @@ import kotlinx.coroutines.launch
         binding.list.layoutManager = LinearLayoutManager(requireContext())
         binding.list.adapter = adapter
         binding.swipe.setColorSchemeResources(R.color.accent)
-        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        binding.swipe.setOnRefreshListener {
+            viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
+        }
         binding.segmentLeft.setOnClickListener { showSegment(true) }
         binding.segmentRight.setOnClickListener { showSegment(false) }
         binding.addButton.setOnClickListener {

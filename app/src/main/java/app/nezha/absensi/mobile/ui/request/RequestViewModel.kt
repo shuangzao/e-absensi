@@ -30,8 +30,21 @@ import kotlinx.coroutines.launch
             ?.let { _overtimes.value = UiState.Success(it) }
         refresh()
     }
-    fun refresh() {
-        viewModelScope.launch {
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    fun refresh(onDone: () -> Unit = {}) {
+        // Spinner pull-refresh berhenti dari callback ini, bukan dari
+        // emisi StateFlow: data yang sama persis tidak mengemisi ulang,
+        // jadi spinner lama bisa berputar tanpa henti.
+        val running = refreshJob
+        if (running?.isActive == true) {
+            viewModelScope.launch { running.join(); onDone() }; return
+        }
+        refreshJob = viewModelScope.launch {
+            try { refreshNow() } finally { onDone() }
+        }
+    }
+    private suspend fun refreshNow() = kotlinx.coroutines.coroutineScope {
+        launch {
             runCatching { repo.leaves() }
                 .onSuccess { _leaves.value = UiState.Success(it) }
                 .onFailure { e ->
@@ -41,7 +54,7 @@ import kotlinx.coroutines.launch
                         "Gagal memperbarui izin/cuti: ${e.userMessage()}" to false
                 }
         }
-        viewModelScope.launch {
+        launch {
             runCatching { repo.overtimes() }
                 .onSuccess { _overtimes.value = UiState.Success(it) }
                 .onFailure { e ->

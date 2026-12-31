@@ -57,7 +57,9 @@ import kotlinx.coroutines.launch
             Anim.press(it); parentFragmentManager.popBackStack()
         }
         binding.swipe.setColorSchemeResources(R.color.accent)
-        binding.swipe.setOnRefreshListener { viewModel.refresh() }
+        binding.swipe.setOnRefreshListener {
+            viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
+        }
         binding.addButton.setOnClickListener {
             Anim.press(it)
             ShiftSwapFormSheet().apply {

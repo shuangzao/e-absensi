@@ -24,8 +24,18 @@ import kotlinx.coroutines.launch
             ?.let { _state.value = UiState.Success(it) }
         refresh()
     }
-    fun refresh() {
-        viewModelScope.launch {
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    fun refresh(onDone: () -> Unit = {}) {
+        val running = refreshJob
+        if (running?.isActive == true) {
+            viewModelScope.launch { running.join(); onDone() }; return
+        }
+        refreshJob = viewModelScope.launch {
+            try { refreshNow() } finally { onDone() }
+        }
+    }
+    private suspend fun refreshNow() {
+
             runCatching { repo.approvals() }
                 .onSuccess { _state.value = UiState.Success(it) }
                 .onFailure { e ->
@@ -33,7 +43,6 @@ import kotlinx.coroutines.launch
                         _state.value = UiState.Error(e.userMessage())
                     else _message.value = e.userMessage() to false
                 }
-        }
     }
     fun act(item: ApprovalItem, approve: Boolean, note: String?) {
         if (_busy.value) return

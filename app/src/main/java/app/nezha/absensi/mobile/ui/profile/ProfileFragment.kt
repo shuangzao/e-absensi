@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
             AppToast.show(binding.root, "E-ABSENSI ${BuildConfig.VERSION_NAME}")
         }
         binding.menuEdit.setOnClickListener { Anim.press(it); openEditProfile() }
+        binding.editPencil.setOnClickListener { Anim.press(it); openEditProfile() }
         binding.avatarBox.setOnClickListener { Anim.press(it); openEditProfile() }
         binding.menuPhone.setOnClickListener { Anim.press(it); openEditProfile() }
         binding.menuAddress.setOnClickListener { Anim.press(it); openEditProfile() }
@@ -170,6 +171,8 @@ import kotlinx.coroutines.launch
                                     ?: "Belum diisi · ketuk untuk edit"
                             binding.name.text = user.name.ifBlank { "Pengguna" }
                             binding.email.text = user.email.ifBlank { user.username }
+                            binding.phoneLine.isVisible = !user.phone.isNullOrBlank()
+                            binding.phoneLine.text = user.phone
                             binding.roleLine.text = listOf(user.position, user.division, user.role)
                                 .filter { !it.isNullOrBlank() }.joinToString(" · ")
                                 .ifBlank { "Karyawan" }

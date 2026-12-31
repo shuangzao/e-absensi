@@ -65,7 +65,10 @@ import kotlinx.coroutines.launch
     override fun onViewCreated(view: View, state: Bundle?) {
         binding.dateLine.text = Format.todayLong()
         binding.swipe.setColorSchemeResources(R.color.accent)
-        binding.swipe.setOnRefreshListener { viewModel.refresh(); refreshLocation() }
+        binding.swipe.setOnRefreshListener {
+            viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
+            refreshLocation()
+        }
         binding.retry.setOnClickListener { Anim.press(it); viewModel.refresh() }
         binding.bell.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openNotifications(it)
