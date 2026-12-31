@@ -55,14 +55,14 @@ import kotlinx.coroutines.launch
     private suspend fun refreshNow() {
         val key = monthKey()
 
-            runCatching { repo.holidays(key) }
-                .onSuccess { if (key == monthKey()) _state.value = UiState.Success(it) }
-                .onFailure { e ->
-                    if (key != monthKey()) return@onFailure
-                    if (_state.value !is UiState.Success)
-                        _state.value = UiState.Error(e.userMessage())
-                    else _message.value =
-                        "Gagal memperbarui kalender libur: ${e.userMessage()}"
-                }
+        runCatching { repo.holidays(key) }
+            .onSuccess { if (key == monthKey()) _state.value = UiState.Success(it) }
+            .onFailure { e ->
+                if (key != monthKey()) return@onFailure
+                if (_state.value !is UiState.Success)
+                    _state.value = UiState.Error(e.userMessage())
+                else _message.value =
+                    "Gagal memperbarui kalender libur: ${e.userMessage()}"
+            }
     }
 }
