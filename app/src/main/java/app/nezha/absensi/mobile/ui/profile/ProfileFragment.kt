@@ -50,9 +50,9 @@ import kotlinx.coroutines.launch
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         Anim.enter(binding.root)
-        // Kartu profil overlap di atas hero: pastikan z-order paling depan
-        // (parent clipChildren=false di layout, kartu tidak ter-clip hero).
-        binding.profileCard.bringToFront()
+        // Kartu profil overlay di FrameLayout header yang sama dengan hero
+        // (layout). JANGAN bringToFront(): di LinearLayout itu memindahkan
+        // kartu jadi anak terakhir sehingga kartu turun ke bawah menu.
         shimmer = Anim.shimmer(binding.skeleton.root)
         binding.menuVersionSub.text = BuildConfig.VERSION_NAME
         binding.menuFace.setOnClickListener {
@@ -148,13 +148,17 @@ import kotlinx.coroutines.launch
                         is UiState.Loading -> {
                             binding.skeleton.root.isVisible = true
                             binding.content.isVisible = false
+                            binding.profileCard.isVisible = false
                         }
                         is UiState.Success -> {
                             binding.skeleton.root.isVisible = false
                             if (!binding.content.isVisible) {
                                 binding.content.isVisible = true
+                                binding.profileCard.isVisible = true
+                                Anim.enter(binding.profileCard)
                                 Anim.enter(binding.content)
                             }
+                            binding.profileCard.isVisible = true
                             val (user, dash) = ui.data
                             currentUser = user
                             currentOffice = dash?.office?.name ?: user.officeName

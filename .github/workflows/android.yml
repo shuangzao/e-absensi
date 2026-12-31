@@ -46,17 +46,17 @@ jobs:
         run: |
           ls -l app/build/outputs/apk/release/
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" e-absensi-v0.1.14.apk
-          unzip -l e-absensi-v0.1.14.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
+          cp "$APK" e-absensi-v0.1.15.apk
+          unzip -l e-absensi-v0.1.15.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
       - uses: actions/upload-artifact@v4
         with:
           name: e-absensi-apk
-          path: e-absensi-v0.1.14.apk
+          path: e-absensi-v0.1.15.apk
           if-no-files-found: error
       - name: Release APK
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v0.1.14 >/dev/null 2>&1 || gh release create v0.1.14 --title "E-ABSENSI v0.1.14" --notes "E-ABSENSI v0.1.14: kartu profil overlap di atas hero (clip + z-order diperbaiki), border lingkaran wajah berubah warna hijau/kuning/merah tanpa kotak bergerak."
-          gh release upload v0.1.14 e-absensi-v0.1.14.apk --clobber
+          gh release view v0.1.15 >/dev/null 2>&1 || gh release create v0.1.15 --title "E-ABSENSI v0.1.15" --notes "E-ABSENSI v0.1.15: kartu profil overlay di atas hero full-bleed seperti Gojek (FrameLayout header, bringToFront penyebab kartu turun ke bawah dihapus)."
+          gh release upload v0.1.15 e-absensi-v0.1.15.apk --clobber
