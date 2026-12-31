@@ -98,16 +98,16 @@
         <item name="android:minHeight">56dp</item>
         <item name="android:gravity">center_vertical|start</item>
     </style>
-    <style name="Widget.Absensi.Card">
+    <style name="Widget.Absensi.Card" parent="">
         <item name="android:background">@drawable/bg_card</item>
         <item name="android:padding">16dp</item>
     </style>
-    <style name="Widget.Absensi.Label">
+    <style name="Widget.Absensi.Label" parent="">
         <item name="android:textAppearance">@style/Text.Absensi.Caption</item>
         <item name="android:textColor">@color/muted</item>
         <item name="android:textStyle">bold</item>
     </style>
-    <style name="Widget.Absensi.Chip">
+    <style name="Widget.Absensi.Chip" parent="">
         <item name="android:background">@drawable/bg_chip</item>
         <item name="android:textAppearance">@style/Text.Absensi.SecondaryStrong</item>
         <item name="android:textColor">@color/text</item>
@@ -116,12 +116,12 @@
         <item name="android:paddingStart">16dp</item>
         <item name="android:paddingEnd">16dp</item>
     </style>
-    <style name="Widget.Absensi.Segmented">
+    <style name="Widget.Absensi.Segmented" parent="">
         <item name="android:background">@drawable/bg_segment</item>
         <item name="android:padding">4dp</item>
         <item name="android:minHeight">46dp</item>
     </style>
-    <style name="Widget.Absensi.Segmented.Item">
+    <style name="Widget.Absensi.Segmented.Item" parent="">
         <item name="android:textAppearance">@style/Text.Absensi.SecondaryStrong</item>
         <item name="android:textColor">@color/muted</item>
         <item name="android:gravity">center</item>
