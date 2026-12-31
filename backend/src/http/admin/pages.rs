@@ -3,10 +3,10 @@
 use laravel::cookie::{Cookie, SameSite};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::Value;
 
 use super::common::*;
+use crate::repositories::{Delete, query};
 use crate::http::handlers::{body_json, issue_token, month_param, query_param};
 use crate::http::holidays;
 use crate::infrastructure::settings as settings_infra;
@@ -28,9 +28,12 @@ pub async fn login(request: Request) -> Response {
         .unwrap_or_default().trim().to_lowercase();
     let password = body["password"].as_str().unwrap_or_default();
     let c = db::conn();
-    let row = c.query_row(
+    // Kompleks: OR dua kolom dengan satu parameter yang sama tidak
+    // didukung builder (where builder digabung AND).
+    let row = query::complex_first(
+        &c,
         "SELECT id,password_hash,role FROM users WHERE username=?1 OR email=?1",
-        params![ident],
+        &[&ident],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
     );
     let verified = match &row {
@@ -64,8 +67,9 @@ pub async fn login(request: Request) -> Response {
 pub async fn logout(request: Request) -> Response {
     if let Some(token) = request.cookie(ADMIN_COOKIE) {
         let c = db::conn();
-        let _ = c.execute("DELETE FROM tokens WHERE token_hash=?1",
-            params![authsvc::sha256_hex(token.trim())]);
+        let _ = Delete::from("tokens")
+            .where_eq("token_hash", authsvc::sha256_hex(token.trim()))
+            .execute(&c);
     }
     Redirect::to("/admin/login")
         .without_cookie(Cookie::new(ADMIN_COOKIE, "").path("/"))

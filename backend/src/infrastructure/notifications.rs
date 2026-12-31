@@ -1,7 +1,9 @@
 //! Notifikasi dalam aplikasi, termasuk pemberitahuan pengajuan baru
 //! ke atasan langsung dan admin.
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+
+use crate::repositories::query::{complex_execute, complex_get};
 
 use crate::services::db;
 
@@ -20,36 +22,32 @@ pub fn notify_approvers(
     kind: &str,
     admin_only: bool,
 ) {
-    // Penerima dihitung dengan predikat yang sama persis untuk
-    // push FCM; INSERT-SELECT di bawah tetap satu pernyataan.
-    let recipients: Vec<i64> = c
-        .prepare_cached(
-            "SELECT u.id FROM users u
-             WHERE u.id<>?1
-               AND (u.role='admin'
-                    OR (?2=0 AND u.id=(SELECT supervisor_id FROM users WHERE id=?1)))",
-        )
-        .and_then(|mut stmt| {
-            stmt.query_map(params![owner_id, admin_only as i64], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
-    let inserted = c.execute(
+    // Kompleks: predikat penerima OR + subquery atasan dengan
+    // parameter di dalam subquery tidak bisa disusun builder
+    // (where_expr statis tanpa parameter), dan INSERT-SELECT
+    // harus tetap satu pernyataan dengan predikat yang sama
+    // persis untuk push FCM dan baris notifikasi.
+    let admin_flag = admin_only as i64;
+    let recipients: Vec<i64> = complex_get(
+        c,
+        "SELECT u.id FROM users u
+         WHERE u.id<>?1
+           AND (u.role='admin'
+                OR (?2=0 AND u.id=(SELECT supervisor_id FROM users WHERE id=?1)))",
+        &[&owner_id, &admin_flag],
+        |r| r.get::<_, i64>(0),
+    );
+    let notif_type = db::notification_type(kind);
+    // Kompleks: INSERT-SELECT satu pernyataan (lihat alasan di atas).
+    let inserted = complex_execute(
+        c,
         "INSERT INTO notifications(user_id,title,body,type,created_at,updated_at)
          SELECT u.id,?2,?3,?4,datetime('now'),datetime('now')
          FROM users u
          WHERE u.id<>?1
            AND (u.role='admin'
                 OR (?5=0 AND u.id=(SELECT supervisor_id FROM users WHERE id=?1)))",
-        params![
-            owner_id,
-            title,
-            body,
-            db::notification_type(kind),
-            admin_only as i64
-        ],
+        &[&owner_id, &title, &body, &notif_type, &admin_flag],
     );
     if inserted.is_ok() {
         // Non-blocking: diantrekan ke thread pekerja FCM.

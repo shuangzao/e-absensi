@@ -3,9 +3,9 @@
 //! Daftar absensi diambil dalam satu query JOIN (kantor + pengguna),
 //! bukan satu query per baris.
 
-use rusqlite::params;
 use serde_json::{Value, json};
 
+use crate::repositories::{Select, col, query};
 use crate::services::clock;
 
 pub(crate) fn break_status(start: Option<&str>, end: Option<&str>) -> &'static str {
@@ -34,18 +34,34 @@ fn break_minutes_live(start: Option<&str>, end: Option<&str>, stored: i64) -> i6
     diff
 }
 
-const ATTENDANCE_SELECT: &str = "SELECT a.id,a.date,a.check_in_at,a.check_out_at,a.status,
-        a.late_minutes,a.work_minutes,
-        a.check_in_lat,a.check_in_lng,a.check_in_distance_m,
-        a.check_out_lat,a.check_out_lng,a.check_out_distance_m,
-        a.selfie_in_hash,a.selfie_out_hash,o.name,
-        a.break_start_at,a.break_end_at,a.break_minutes,a.face_score,a.face_verified,
-        a.shift_id,a.note,a.outside_reason,a.outside_kind,a.outside_minutes,a.is_outside_hours,
-        a.user_id,u.name,u.position,a.approval_status,
-        a.reviewed_by,a.reviewed_at,a.review_note,u.employee_number
-     FROM attendances a
-     JOIN offices o ON o.id=a.office_id
-     JOIN users u ON u.id=a.user_id";
+/// Kolom presenter absensi; satu sumber untuk builder maupun
+/// helper kompleks lama di bawah.
+const ATTENDANCE_COLUMNS: &[&str] = &[
+    "a.id", "a.date", "a.check_in_at", "a.check_out_at", "a.status",
+    "a.late_minutes", "a.work_minutes",
+    "a.check_in_lat", "a.check_in_lng", "a.check_in_distance_m",
+    "a.check_out_lat", "a.check_out_lng", "a.check_out_distance_m",
+    "a.selfie_in_hash", "a.selfie_out_hash", "o.name",
+    "a.break_start_at", "a.break_end_at", "a.break_minutes",
+    "a.face_score", "a.face_verified",
+    "a.shift_id", "a.note", "a.outside_reason", "a.outside_kind",
+    "a.outside_minutes", "a.is_outside_hours",
+    "a.user_id", "u.name", "u.position", "a.approval_status",
+    "a.reviewed_by", "a.reviewed_at", "a.review_note", "u.employee_number",
+];
+
+/// Repository lokal: query absensi JOIN kantor + pengguna.
+/// Pemanggil menyusun filter/urutan lewat builder, bukan SQL mentah.
+pub(crate) fn attendance_select() -> Select {
+    Select::table("attendances a")
+        .columns(ATTENDANCE_COLUMNS.iter().map(|c| col(c)).collect())
+        .join("JOIN offices o ON o.id=a.office_id")
+        .join("JOIN users u ON u.id=a.user_id")
+}
+
+pub(crate) fn attendances_from(c: &rusqlite::Connection, select: Select) -> Vec<Value> {
+    select.get(c, attendance_from_row)
+}
 
 fn attendance_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
@@ -90,27 +106,29 @@ fn attendance_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(crate) fn attendance_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(
-        &format!("{ATTENDANCE_SELECT} WHERE a.id=?1"),
-        params![id],
-        attendance_from_row,
-    )
-    .unwrap_or_else(|_| json!(null))
+    attendance_select()
+        .where_eq("a.id", id)
+        .first(c, attendance_from_row)
+        .unwrap_or_else(|_| json!(null))
 }
 
-/// Daftar absensi satu query. `where_order` adalah potongan SQL
-/// internal tetap (bukan masukan pengguna) dengan placeholder ?1..
+/// Daftar absensi satu query untuk pemanggil lama (admin/approvals)
+/// yang masih menyusun `where_order` internal tetap (bukan masukan
+/// pengguna) dengan placeholder ?1... Pemanggil di modul handler
+/// memakai `attendance_select` + `attendances_from` (builder).
 pub(crate) fn attendances_json(
     c: &rusqlite::Connection,
     where_order: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
-    let sql = format!("{ATTENDANCE_SELECT} {where_order}");
-    match c.prepare_cached(&sql) {
-        Ok(mut stmt) => stmt
-            .query_map(params, attendance_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    // Kompleks: JOIN kantor+pengguna dengan potongan WHERE/ORDER
+    // dinamis dari pemanggil lama; builder tidak bisa menerima
+    // potongan dinamis, jadi lewat complex_get di helper ini saja.
+    let sql = format!(
+        "SELECT {} FROM attendances a \
+         JOIN offices o ON o.id=a.office_id \
+         JOIN users u ON u.id=a.user_id {where_order}",
+        ATTENDANCE_COLUMNS.join(",")
+    );
+    query::complex_get(c, &sql, params, attendance_from_row)
 }

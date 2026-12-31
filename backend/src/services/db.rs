@@ -1,5 +1,7 @@
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use std::path::PathBuf;
+
+use crate::repositories::{Insert, Select, Update, col, now, query, raw};
 use std::sync::Mutex;
 
 pub fn db_path() -> PathBuf {
@@ -25,7 +27,7 @@ pub fn selfie_dir() -> PathBuf {
 /// ulang dari pool; PRAGMA hanya dijalankan saat koneksi dibuat.
 ///
 /// `PooledConn` Deref ke `Connection`, jadi pemanggil lama
-/// (`let c = db::conn(); c.query_row(..); f(&c)`) tidak berubah.
+/// (`let c = db::conn(); f(&c)`) tidak berubah.
 /// Pool penuh -> koneksi overflow sementara (tidak diblokir),
 /// agar checkout bersarang tidak pernah deadlock.
 pub struct PooledConn {
@@ -49,7 +51,8 @@ impl Drop for PooledConn {
             // Transaksi yang tertinggal terbuka tidak boleh bocor
             // ke pemakai berikutnya.
             if !c.is_autocommit() {
-                let _ = c.execute_batch("ROLLBACK");
+                // Kompleks: perintah transaksi, bukan query data.
+                let _ = query::complex_execute(&c, "ROLLBACK", &[]);
             }
             let mut pool = POOL.lock().unwrap();
             if pool.0 == db_path() && pool.1.len() < POOL_MAX {
@@ -73,6 +76,7 @@ fn open_conn() -> Connection {
     // sebaliknya, aman untuk beban absensi harian. Cache 8 MB,
     // mmap 64 MB, tabel sementara di memori: cukup untuk VPS kecil
     // tanpa mengorbankan ketahanan (WAL tetap di disk).
+    // PRAGMA batch per koneksi: execute_batch memang untuk ini.
     let _ = c.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
@@ -119,6 +123,7 @@ pub fn init() {
         let _ = std::fs::create_dir_all(crate::services::files::upload_dir().join(kind));
     }
     let c = conn();
+    // DDL skema batch: execute_batch memang untuk ini.
     c.execute_batch(
         "
         CREATE TABLE IF NOT EXISTS offices(
@@ -409,7 +414,8 @@ pub fn init() {
         add_column_if_missing(&c, table, column, ddl);
     }
     // Indeks idempoten: satu lembur luar jam per absensi (anti dobel),
-    // pencarian bawahan/approval/rekap.
+    // pencarian bawahan/approval/rekap. DDL + seed pengaturan batch:
+    // execute_batch memang untuk ini.
     c.execute_batch(
         "
         CREATE UNIQUE INDEX IF NOT EXISTS overtimes_outside_attendance_unique
@@ -482,6 +488,7 @@ pub fn init() {
         ",
     )
     .expect("init indexes/settings");
+    // Seed kantor/shift bawaan batch: execute_batch memang untuk ini.
     c.execute_batch(
         "
         INSERT OR IGNORE INTO offices(name,address,latitude,longitude,radius_m,created_at,updated_at)
@@ -497,6 +504,7 @@ pub fn init() {
     // Pengguna lama yang belum punya nomor pegawai diisi sekarang
     // (urut id, tahun dari created_at) agar formatnya seragam.
     backfill_employee_numbers(&c);
+    // PRAGMA pemeliharaan: execute_batch memang untuk ini.
     let _ = c.execute_batch("PRAGMA optimize;");
 }
 
@@ -504,13 +512,12 @@ pub fn init() {
 /// NNNN urutan per tahun. Mengembalikan nomor yang tersimpan
 /// (yang sudah ada tidak pernah diubah).
 pub fn ensure_employee_number(c: &Connection, user_id: i64) -> Option<String> {
-    let (existing, created_at): (Option<String>, Option<String>) = c
-        .query_row(
-            "SELECT employee_number,created_at FROM users WHERE id=?1",
-            params![user_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .ok()?;
+    let (existing, created_at): (Option<String>, Option<String>) =
+        Select::table("users")
+            .columns(vec![col("employee_number"), col("created_at")])
+            .where_eq("id", user_id)
+            .first(c, |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok()?;
     if let Some(number) = existing.filter(|v| !v.trim().is_empty()) {
         return Some(number);
     }
@@ -524,29 +531,27 @@ pub fn ensure_employee_number(c: &Connection, user_id: i64) -> Option<String> {
     // urutan berikutnya bila nomor yang dihitung sudah diambil.
     for _ in 0..50 {
         let prefix = format!("EMP-{year}-");
-        let max_seq: i64 = c
-            .query_row(
-                "SELECT COALESCE(MAX(CAST(substr(employee_number,10) AS INTEGER)),0)
-                 FROM users WHERE employee_number LIKE ?1",
-                params![format!("{prefix}%")],
-                |r| r.get(0),
-            )
+        let max_seq: i64 = Select::table("users")
+            .columns(vec![raw(
+                "COALESCE(MAX(CAST(substr(employee_number,10) AS INTEGER)),0)",
+            )])
+            .where_op("employee_number", " LIKE ", format!("{prefix}%"))
+            .first(c, |r| r.get(0))
             .unwrap_or(0);
         let candidate = format!("{prefix}{:04}", max_seq + 1);
-        match c.execute(
-            "UPDATE users SET employee_number=?1 WHERE id=?2
-               AND (employee_number IS NULL OR employee_number='')",
-            params![candidate, user_id],
-        ) {
+        match Update::table("users")
+            .set("employee_number", candidate.as_str())
+            .where_eq("id", user_id)
+            .where_expr("(employee_number IS NULL OR employee_number='')")
+            .execute(c)
+        {
             Ok(1) => return Some(candidate),
             Ok(_) => {
                 // Sudah diisi proses lain; baca yang tersimpan.
-                return c
-                    .query_row(
-                        "SELECT employee_number FROM users WHERE id=?1",
-                        params![user_id],
-                        |r| r.get::<_, Option<String>>(0),
-                    )
+                return Select::table("users")
+                    .columns(vec![col("employee_number")])
+                    .where_eq("id", user_id)
+                    .first(c, |r| r.get::<_, Option<String>>(0))
                     .ok()
                     .flatten();
             }
@@ -559,43 +564,39 @@ pub fn ensure_employee_number(c: &Connection, user_id: i64) -> Option<String> {
 pub fn backfill_employee_numbers(c: &Connection) {
     // Jalur cepat: tidak ada yang kosong -> satu query EXISTS,
     // bukan memindai daftar id di setiap pemanggilan daftar user.
-    let missing: bool = c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM users
-             WHERE employee_number IS NULL OR employee_number='')",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .map(|v| v == 1)
-        .unwrap_or(false);
+    let missing = Select::table("users")
+        .where_expr("(employee_number IS NULL OR employee_number='')")
+        .exists(c);
     if !missing {
         return;
     }
-    let ids: Vec<i64> = c
-        .prepare_cached(
-            "SELECT id FROM users
-             WHERE employee_number IS NULL OR employee_number='' ORDER BY id ASC",
-        )
-        .and_then(|mut stmt| {
-            stmt.query_map([], |r| r.get::<_, i64>(0))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-        })
-        .unwrap_or_default();
+    let ids: Vec<i64> = Select::table("users")
+        .columns(vec![col("id")])
+        .where_expr("(employee_number IS NULL OR employee_number='')")
+        .order_by("id ASC")
+        .get(c, |r| r.get::<_, i64>(0));
     for id in ids {
         ensure_employee_number(c, id);
     }
 }
 
 fn add_column_if_missing(c: &Connection, table: &str, column: &str, ddl: &str) {
-    let exists: bool = c
-        .prepare_cached(&format!("PRAGMA table_info({table})"))
-        .and_then(|mut stmt| {
-            stmt.query_map([], |r| r.get::<_, String>(1))
-                .map(|rows| rows.filter_map(|r| r.ok()).any(|name| name == column))
-        })
-        .unwrap_or(false);
+    // Kompleks: PRAGMA/DDL dengan nama tabel dinamis (internal tetap,
+    // bukan masukan pengguna) tidak bisa lewat builder.
+    let exists = query::complex_get(
+        c,
+        &format!("PRAGMA table_info({table})"),
+        &[],
+        |r| r.get::<_, String>(1),
+    )
+    .iter()
+    .any(|name| name == column);
     if !exists {
-        let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"));
+        let _ = query::complex_execute(
+            c,
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"),
+            &[],
+        );
     }
 }
 
@@ -611,17 +612,23 @@ fn seed_admin(c: &Connection) {
     // kata sandi admin. Username env yang berganti membuat admin baru;
     // admin lama tidak dihapus otomatis (hapus manual bila perlu).
     let hash = crate::services::auth::hash_password(&password);
-    let _ = c.execute(
-        "INSERT INTO users(name,username,password_hash,role,position,office_id,shift_id,base_salary,created_at,updated_at)
-         VALUES('Administrator',?1,?2,'admin','Administrator',
-           (SELECT id FROM offices ORDER BY id LIMIT 1),
-           (SELECT id FROM shifts ORDER BY id LIMIT 1),
-           ?3,datetime('now'),datetime('now'))
-         ON CONFLICT(username) DO UPDATE SET
-           password_hash=excluded.password_hash, role='admin',
-           updated_at=datetime('now')",
-        params![username.trim(), hash, default_base_salary()],
-    );
+    let _ = Insert::into("users")
+        .value("name", "Administrator")
+        .value("username", username.trim())
+        .value("password_hash", hash.as_str())
+        .value("role", "admin")
+        .value("position", "Administrator")
+        .expr("office_id", raw("(SELECT id FROM offices ORDER BY id LIMIT 1)"))
+        .expr("shift_id", raw("(SELECT id FROM shifts ORDER BY id LIMIT 1)"))
+        .value("base_salary", default_base_salary())
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .on_conflict(
+            "ON CONFLICT(username) DO UPDATE SET \
+             password_hash=excluded.password_hash, role='admin', \
+             updated_at=datetime('now')",
+        )
+        .execute(c);
 }
 
 pub fn default_base_salary() -> i64 {
@@ -635,13 +642,15 @@ pub fn default_base_salary() -> i64 {
 pub fn user_by_token(token: &str) -> Option<serde_json::Value> {
     let hash = crate::services::auth::sha256_hex(token);
     let c = conn();
-    let mut user = c.query_row(
+    // Kompleks: JOIN token-pengguna + subquery hitung bawahan.
+    let mut user = query::complex_first(
+        &c,
         "SELECT u.id,u.name,u.username,u.email,u.role,u.position,u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged,u.supervisor_id,
                 (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=u.id),
                 u.employee_number,u.avatar_path,u.phone,u.address,u.division
          FROM tokens t JOIN users u ON u.id=t.user_id
          WHERE t.token_hash=?1 AND (t.expires_at IS NULL OR t.expires_at > datetime('now'))",
-        params![hash],
+        &[&hash],
         |r| {
             let role = r.get::<_, String>(4)?;
             let subordinate_count = r.get::<_, i64>(12)?;
@@ -692,11 +701,14 @@ pub fn notification_type(kind: &str) -> &'static str {
 }
 
 pub fn notify(c: &Connection, user_id: i64, title: &str, body: &str, kind: &str) {
-    let inserted = c.execute(
-        "INSERT INTO notifications(user_id,title,body,type,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,datetime('now'),datetime('now'))",
-        params![user_id, title, body, notification_type(kind)],
-    );
+    let inserted = Insert::into("notifications")
+        .value("user_id", user_id)
+        .value("title", title)
+        .value("body", body)
+        .value("type", notification_type(kind))
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .execute(c);
     if inserted.is_ok() {
         // Push FCM diantrekan ke thread pekerja (non-blocking);
         // belum dikonfigurasi = langsung kembali tanpa biaya.

@@ -5,6 +5,7 @@ pub mod domain;
 pub mod infrastructure;
 pub mod http;
 pub mod models;
+pub mod repositories;
 pub mod routes;
 pub mod services;
 #[path = "../database/seeders/mod.rs"]

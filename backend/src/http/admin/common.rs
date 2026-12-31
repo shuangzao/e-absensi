@@ -6,9 +6,9 @@
 
 use laravel::inertia;
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
+use crate::repositories::{Delete, Insert, Select, Update, now, query};
 use crate::http::handlers::{
     attendances_json, auth, err_code, leaves_json, month_range, office_json, offices_json,
     overtimes_json, resp, shift_json, shifts_json, user_json, users_json,
@@ -128,11 +128,12 @@ pub(crate) fn dashboard_data(c: &rusqlite::Connection) -> Value {
     let (today, _, _) = clock::now_wib();
     let month = clock::month_wib();
     let (month_start, month_end) = month_range(&month);
+    // Kompleks: 14 subquery agregat dalam satu query gabungan.
     // Satu query gabungan untuk semua statistik. Hadir hari ini
     // menghitung pending juga (orangnya ada, belum final) tetapi
     // tidak yang ditolak; hadir bulan ini hanya yang final.
-    let stats = c
-        .query_row(
+    let stats = query::complex_first(
+        c,
             "SELECT
                (SELECT COUNT(*) FROM users),
                (SELECT COUNT(*) FROM attendances WHERE date=?1
@@ -155,7 +156,7 @@ pub(crate) fn dashboard_data(c: &rusqlite::Connection) -> Value {
                (SELECT COUNT(*) FROM attendances WHERE approval_status='pending'),
                (SELECT COUNT(*) FROM attendances WHERE date=?1
                   AND approval_status='pending')",
-            params![today, month_start, month_end],
+            &[&today, &month_start, &month_end],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?,
@@ -227,14 +228,24 @@ pub(crate) fn save_office(c: &rusqlite::Connection, id: Option<i64>, body: &Valu
             "Nama, koordinat, dan radius (10-100000 m) kantor harus valid."));
     }
     let result = match id {
-        Some(id) => c.execute(
-            "UPDATE offices SET name=?1,address=?2,latitude=?3,longitude=?4,radius_m=?5,
-             updated_at=datetime('now') WHERE id=?6",
-            params![name, address, lat, lng, radius, id]),
-        None => c.execute(
-            "INSERT INTO offices(name,address,latitude,longitude,radius_m,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,datetime('now'),datetime('now'))",
-            params![name, address, lat, lng, radius]),
+        Some(id) => Update::table("offices")
+            .set("name", name)
+            .set("address", address)
+            .set("latitude", lat)
+            .set("longitude", lng)
+            .set("radius_m", radius)
+            .set_expr("updated_at", now())
+            .where_eq("id", id)
+            .execute(c),
+        None => Insert::into("offices")
+            .value("name", name)
+            .value("address", address)
+            .value("latitude", lat)
+            .value("longitude", lng)
+            .value("radius_m", radius)
+            .expr("created_at", now())
+            .expr("updated_at", now())
+            .execute(c),
     };
     match result {
         Ok(0) => Err(err_code(404, "not_found", "Kantor tidak ditemukan.")),
@@ -263,16 +274,28 @@ pub(crate) fn save_shift(c: &rusqlite::Connection, id: Option<i64>, body: &Value
             "Nama shift, jam kerja, dan jam istirahat (HH:MM) harus valid."));
     }
     let result = match id {
-        Some(id) => c.execute(
-            "UPDATE shifts SET name=?1,start_time=?2,end_time=?3,late_tolerance_minutes=?4,
-             break_start_time=?5,break_end_time=?6,break_duration_minutes=?7,
-             updated_at=datetime('now') WHERE id=?8",
-            params![name, start, end, tolerance, break_start, break_end, break_duration, id]),
-        None => c.execute(
-            "INSERT INTO shifts(name,start_time,end_time,late_tolerance_minutes,
-             break_start_time,break_end_time,break_duration_minutes,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,datetime('now'),datetime('now'))",
-            params![name, start, end, tolerance, break_start, break_end, break_duration]),
+        Some(id) => Update::table("shifts")
+            .set("name", name)
+            .set("start_time", start)
+            .set("end_time", end)
+            .set("late_tolerance_minutes", tolerance)
+            .set("break_start_time", break_start)
+            .set("break_end_time", break_end)
+            .set("break_duration_minutes", break_duration)
+            .set_expr("updated_at", now())
+            .where_eq("id", id)
+            .execute(c),
+        None => Insert::into("shifts")
+            .value("name", name)
+            .value("start_time", start)
+            .value("end_time", end)
+            .value("late_tolerance_minutes", tolerance)
+            .value("break_start_time", break_start)
+            .value("break_end_time", break_end)
+            .value("break_duration_minutes", break_duration)
+            .expr("created_at", now())
+            .expr("updated_at", now())
+            .execute(c),
     };
     match result {
         Ok(0) => Err(err_code(404, "not_found", "Shift tidak ditemukan.")),
@@ -320,14 +343,16 @@ pub(crate) fn update_employee(c: &rusqlite::Connection, id: i64, body: &Value) -
                     return Err(err_code(422, "validation",
                         "Pengguna tidak bisa menjadi atasan dirinya sendiri."));
                 }
-                let exists: bool = c.query_row(
-                    "SELECT COUNT(*) FROM users WHERE id=?1", params![supervisor_id],
-                    |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(false);
+                let exists = Select::table("users")
+                    .where_eq("id", supervisor_id)
+                    .exists(c);
                 if !exists {
                     return Err(err_code(422, "validation", "Atasan tidak ditemukan."));
                 }
                 // Siklus rantai atasan dicek satu query rekursif.
-                let cycle: bool = c.query_row(
+                // Kompleks: CTE rekursif tidak didukung builder.
+                let cycle: bool = query::complex_first(
+                    c,
                     "WITH RECURSIVE chain(id, supervisor_id, depth) AS (
                        SELECT id, supervisor_id, 0 FROM users WHERE id=?1
                        UNION ALL
@@ -336,7 +361,7 @@ pub(crate) fn update_employee(c: &rusqlite::Connection, id: i64, body: &Value) -
                        WHERE chain.depth < 100
                      )
                      SELECT COUNT(*) FROM chain WHERE id=?2",
-                    params![supervisor_id, id],
+                    &[&supervisor_id, &id],
                     |r| r.get::<_, i64>(0),
                 ).map(|n| n > 0).unwrap_or(false);
                 if cycle {
@@ -350,21 +375,31 @@ pub(crate) fn update_employee(c: &rusqlite::Connection, id: i64, body: &Value) -
     } else {
         current["supervisor_id"].as_i64()
     };
-    let _ = c.execute(
-        "UPDATE users SET name=?1,position=?2,role=?3,office_id=?4,shift_id=?5,
-         base_salary=?6,supervisor_id=?7,division=?8,phone=?9,address=?10,
-         updated_at=datetime('now') WHERE id=?11",
-        params![name, position, role, office_id, shift_id, base_salary, supervisor_id,
-                division, phone, address, id]);
+    let _ = Update::table("users")
+        .set("name", name)
+        .set("position", position)
+        .set("role", role)
+        .set("office_id", office_id)
+        .set("shift_id", shift_id)
+        .set("base_salary", base_salary)
+        .set("supervisor_id", supervisor_id)
+        .set("division", division.as_str())
+        .set("phone", phone.as_str())
+        .set("address", address.as_str())
+        .set_expr("updated_at", now())
+        .where_eq("id", id)
+        .execute(c);
     Ok(user_json(c, id))
 }
 
 /// Reset wajah admin: hapus template + PIN + pengajuan ganti wajah
 /// pending, sehingga enroll berikutnya adalah enroll pertama lagi.
 pub(crate) fn reset_face_data(c: &rusqlite::Connection, id: i64) {
-    let _ = c.execute("DELETE FROM face_templates WHERE user_id=?1", params![id]);
-    let _ = c.execute(
-        "DELETE FROM face_change_requests WHERE user_id=?1 AND status='pending'", params![id]);
+    let _ = Delete::from("face_templates").where_eq("user_id", id).execute(c);
+    let _ = Delete::from("face_change_requests")
+        .where_eq("user_id", id)
+        .where_eq("status", "pending")
+        .execute(c);
     db::notify(c, id, "Pendaftaran wajah direset",
         "Admin mereset wajah terdaftar dan PIN wajah kamu. Daftarkan ulang wajah (buat PIN baru) sebelum absensi.", "face");
 }

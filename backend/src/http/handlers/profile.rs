@@ -7,10 +7,10 @@
 //! tidak ada perubahan diam-diam yang membingungkan klien.
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::common::*;
+use crate::repositories::{Select, Update, col, now};
 use crate::services::{db, files};
 
 const EDITABLE: [&str; 3] = ["name", "phone", "address"];
@@ -79,15 +79,23 @@ pub async fn update_me(request: Request) -> Response {
     if current.is_null() {
         return unauthorized();
     }
-    let _ = c.execute(
-        "UPDATE users SET name=?1,phone=?2,address=?3,updated_at=datetime('now') WHERE id=?4",
-        params![
+    let _ = Update::table("users")
+        .set(
+            "name",
             name.unwrap_or_else(|| current["name"].as_str().unwrap_or_default().to_string()),
+        )
+        .set(
+            "phone",
             phone.unwrap_or_else(|| current["phone"].as_str().unwrap_or_default().to_string()),
-            address.unwrap_or_else(|| current["address"].as_str().unwrap_or_default().to_string()),
-            user_id
-        ],
-    );
+        )
+        .set(
+            "address",
+            address
+                .unwrap_or_else(|| current["address"].as_str().unwrap_or_default().to_string()),
+        )
+        .set_expr("updated_at", now())
+        .where_eq("id", user_id)
+        .execute(&c);
     resp(200, json!({"message": "Profil diperbarui.", "user": user_json(&c, user_id)}))
 }
 
@@ -119,18 +127,17 @@ pub async fn upload_avatar(request: Request) -> Response {
         return err_code(500, "server_error", "Avatar gagal disimpan di server.");
     };
     let c = db::conn();
-    let old: Option<String> = c
-        .query_row(
-            "SELECT avatar_path FROM users WHERE id=?1",
-            params![user_id],
-            |r| r.get(0),
-        )
+    let old: Option<String> = Select::table("users")
+        .columns(vec![col("avatar_path")])
+        .where_eq("id", user_id)
+        .first(&c, |r| r.get(0))
         .ok()
         .flatten();
-    let _ = c.execute(
-        "UPDATE users SET avatar_path=?1,updated_at=datetime('now') WHERE id=?2",
-        params![filename, user_id],
-    );
+    let _ = Update::table("users")
+        .set("avatar_path", filename.as_str())
+        .set_expr("updated_at", now())
+        .where_eq("id", user_id)
+        .execute(&c);
     if let Some(old) = old.filter(|v| *v != filename) {
         files::delete_upload("avatars", &old);
     }

@@ -1,9 +1,9 @@
 //! Aksi Inertia panel admin (POST lalu redirect + flash).
 
 use laravel::prelude::*;
-use rusqlite::params;
 
 use super::common::*;
+use crate::repositories::{Delete, Select, Update, now};
 use crate::http::handlers::body_json;
 use crate::http::{holidays, settings};
 use crate::services::db;
@@ -71,14 +71,12 @@ pub async fn delete_office(request: Request) -> Response {
     }
     let c = db::conn();
     if let Some(id) = path_id(&request, 2) {
-        let used: i64 = c.query_row(
-            "SELECT (SELECT COUNT(*) FROM users WHERE office_id=?1)
-                  + (SELECT COUNT(*) FROM attendances WHERE office_id=?1)",
-            params![id], |r| r.get(0)).unwrap_or(0);
+        let used = Select::table("users").where_eq("office_id", id).count(&c)
+            + Select::table("attendances").where_eq("office_id", id).count(&c);
         if used > 0 {
             flash("Kantor masih dipakai karyawan/absensi, tidak bisa dihapus.");
         } else {
-            let _ = c.execute("DELETE FROM offices WHERE id=?1", params![id]);
+            let _ = Delete::from("offices").where_eq("id", id).execute(&c);
             flash("Kantor dihapus.");
         }
     }
@@ -115,13 +113,11 @@ pub async fn delete_shift(request: Request) -> Response {
     }
     let c = db::conn();
     if let Some(id) = path_id(&request, 2) {
-        let used: i64 = c.query_row(
-            "SELECT COUNT(*) FROM users WHERE shift_id=?1", params![id], |r| r.get(0))
-            .unwrap_or(0);
+        let used = Select::table("users").where_eq("shift_id", id).count(&c);
         if used > 0 {
             flash("Shift masih dipakai karyawan, tidak bisa dihapus.");
         } else {
-            let _ = c.execute("DELETE FROM shifts WHERE id=?1", params![id]);
+            let _ = Delete::from("shifts").where_eq("id", id).execute(&c);
             flash("Shift dihapus.");
         }
     }
@@ -146,9 +142,13 @@ pub async fn reset_device(request: Request) -> Response {
     }
     let c = db::conn();
     if let Some(id) = path_id(&request, 2) {
-        let _ = c.execute(
-            "UPDATE users SET device_id=NULL,device_bound_at=NULL,device_flagged=0,
-             updated_at=datetime('now') WHERE id=?1", params![id]);
+        let _ = Update::table("users")
+            .set("device_id", Option::<String>::None)
+            .set("device_bound_at", Option::<String>::None)
+            .set("device_flagged", 0)
+            .set_expr("updated_at", now())
+            .where_eq("id", id)
+            .execute(&c);
         db::notify(&c, id, "Ikatan perangkat direset",
             "Admin mereset ikatan perangkat akun kamu. Login dari HP baru untuk mengikat ulang.", "system");
         flash("Ikatan perangkat direset. Karyawan bisa mengikat HP baru.");
@@ -203,7 +203,7 @@ pub async fn delete_holiday(request: Request) -> Response {
     }
     let c = db::conn();
     if let Some(id) = path_id(&request, 2) {
-        let _ = c.execute("DELETE FROM holidays WHERE id=?1", params![id]);
+        let _ = Delete::from("holidays").where_eq("id", id).execute(&c);
         flash("Hari libur dihapus.");
     }
     redirect("/admin/holidays")

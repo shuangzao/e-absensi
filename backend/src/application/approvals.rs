@@ -6,7 +6,9 @@
 //! Daftar pending diambil satu query per jenis (JOIN nama pegawai),
 //! bukan satu query per pengajuan.
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+
+use crate::repositories::{Select, Update, col, now, query::complex_get};
 use serde_json::{Value, json};
 
 use crate::application::shift_swaps::{self, AppResult, err};
@@ -37,12 +39,18 @@ fn face_change_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub fn face_change_json(c: &Connection, id: i64) -> Value {
-    c.query_row(
-        &format!("{FACE_CHANGE_SELECT} WHERE f.id=?1"),
-        params![id],
-        face_change_from_row,
-    )
-    .unwrap_or_else(|_| json!(null))
+    // Builder; urutan kolom sama persis dengan FACE_CHANGE_SELECT.
+    Select::table("face_change_requests f")
+        .columns(vec![
+            col("f.id"), col("f.user_id"), col("u.name"), col("f.dimension"),
+            col("f.mode"), col("f.template_version"), col("f.selfie_hash"),
+            col("f.status"), col("f.reviewed_by"), col("f.reviewed_at"),
+            col("f.review_note"), col("f.created_at"),
+        ])
+        .join("JOIN users u ON u.id=f.user_id")
+        .where_eq("f.id", id)
+        .first(c, face_change_from_row)
+        .unwrap_or_else(|_| json!(null))
 }
 
 pub fn face_changes_json(
@@ -50,14 +58,12 @@ pub fn face_changes_json(
     where_order: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
+    // Kompleks: fragmen WHERE/ORDER dinamis dari pemanggil
+    // (daftar pending dengan subquery scope atasan / halaman
+    // admin, di luar cakupan refactor ini) tidak bisa dinyatakan
+    // builder tanpa mengubah signature presenter.
     let sql = format!("{FACE_CHANGE_SELECT} {where_order}");
-    match c.prepare_cached(&sql) {
-        Ok(mut stmt) => stmt
-            .query_map(params, face_change_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    complex_get(c, &sql, params, face_change_from_row)
 }
 
 fn table_of(kind: ApprovalKind) -> &'static str {
@@ -87,24 +93,40 @@ fn pending_status(kind: ApprovalKind) -> &'static str {
     }
 }
 
-fn owner_column(kind: ApprovalKind) -> &'static str {
-    if kind == ApprovalKind::ShiftSwap { "requester_id" } else { "user_id" }
-}
-
 /// (pemilik pengajuan, atasan pemilik, status) bila pengajuan ada.
+/// Tabel/kolom per jenis dipetakan ke string statis agar tetap
+/// bisa disusun builder (builder hanya menerima &'static str).
 fn owner_of(c: &Connection, kind: ApprovalKind, id: i64) -> Option<(i64, Option<i64>, String)> {
-    let owner_col = owner_column(kind);
-    c.query_row(
-        &format!(
-            "SELECT t.{owner_col},u.supervisor_id,t.{} FROM {} t
-             JOIN users u ON u.id=t.{owner_col} WHERE t.id=?1",
-            status_column(kind),
-            table_of(kind)
+    let (table, owner_col, status_col, join) = match kind {
+        ApprovalKind::Attendance => (
+            "attendances t", "t.user_id", "t.approval_status",
+            "JOIN users u ON u.id=t.user_id",
         ),
-        params![id],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, String>(2)?)),
-    )
-    .ok()
+        ApprovalKind::Leave => (
+            "leave_requests t", "t.user_id", "t.status",
+            "JOIN users u ON u.id=t.user_id",
+        ),
+        ApprovalKind::Overtime => (
+            "overtimes t", "t.user_id", "t.status",
+            "JOIN users u ON u.id=t.user_id",
+        ),
+        ApprovalKind::ShiftSwap => (
+            "shift_swaps t", "t.requester_id", "t.status",
+            "JOIN users u ON u.id=t.requester_id",
+        ),
+        ApprovalKind::FaceChange => (
+            "face_change_requests t", "t.user_id", "t.status",
+            "JOIN users u ON u.id=t.user_id",
+        ),
+    };
+    Select::table(table)
+        .columns(vec![col(owner_col), col("u.supervisor_id"), col(status_col)])
+        .join(join)
+        .where_eq("t.id", id)
+        .first(c, |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, String>(2)?))
+        })
+        .ok()
 }
 
 pub fn item_json(c: &Connection, kind: ApprovalKind, id: i64) -> Value {
@@ -144,6 +166,9 @@ fn pending_items(c: &Connection, actor_id: i64, actor_role: &str, kind: Approval
         ApprovalKind::ShiftSwap => ("w", "requester_id"),
         ApprovalKind::FaceChange => ("f", "user_id"),
     };
+    // Fragmen where_order ini antarmuka presenter di http::handlers
+    // (di luar cakupan refactor ini); scope atasan berupa subquery
+    // pemilik, jadi fragmennya memang kompleks.
     let scope = if actor_role == "admin" {
         String::new()
     } else {
@@ -231,13 +256,11 @@ pub fn review(
         // Lembur luar jam menempel pada absensi: absensinya harus
         // final dulu, kalau tidak upah bisa terhitung dari absensi
         // yang kemudian ditolak.
-        let attendance_status: Option<String> = c
-            .query_row(
-                "SELECT a.approval_status FROM overtimes o
-                 JOIN attendances a ON a.id=o.attendance_id WHERE o.id=?1",
-                params![id],
-                |r| r.get(0),
-            )
+        let attendance_status: Option<String> = Select::table("overtimes o")
+            .columns(vec![col("a.approval_status")])
+            .join("JOIN attendances a ON a.id=o.attendance_id")
+            .where_eq("o.id", id)
+            .first(c, |r| r.get(0))
             .ok();
         if attendance_status.as_deref() == Some("pending") {
             return Err(err(409, "attendance_pending",
@@ -252,17 +275,15 @@ pub fn review(
         ApprovalKind::Attendance => if approve { "approved" } else { "rejected" },
         _ => if approve { "disetujui" } else { "ditolak" },
     };
-    let updated = c
-        .execute(
-            &format!(
-                "UPDATE {} SET {}=?1,reviewed_by=?2,reviewed_at=datetime('now'),
-                 review_note=?3,updated_at=datetime('now') WHERE id=?4 AND {}=?5",
-                table_of(kind),
-                status_column(kind),
-                status_column(kind)
-            ),
-            params![new_status, actor_id, note, id, pending_status(kind)],
-        )
+    let updated = Update::table(table_of(kind))
+        .set(status_column(kind), new_status)
+        .set("reviewed_by", actor_id)
+        .set_expr("reviewed_at", now())
+        .set("review_note", note)
+        .set_expr("updated_at", now())
+        .where_eq("id", id)
+        .where_eq(status_column(kind), pending_status(kind))
+        .execute(c)
         .unwrap_or(0);
     if updated == 0 {
         return Err(err(409, "already_reviewed", "Pengajuan ini sudah diputuskan sebelumnya."));
@@ -276,14 +297,16 @@ pub fn review(
     }
     if kind == ApprovalKind::Attendance && !approve {
         // Lembur luar jam dari absensi yang ditolak tidak terhitung.
-        let _ = c.execute(
-            "UPDATE overtimes SET status='ditolak',reviewed_by=?1,
-               reviewed_at=datetime('now'),
-               review_note='Absensi luar jam terkait ditolak.',
-               updated_at=datetime('now')
-             WHERE attendance_id=?2 AND source='outside_hours' AND status!='ditolak'",
-            params![actor_id, id],
-        );
+        let _ = Update::table("overtimes")
+            .set("status", "ditolak")
+            .set("reviewed_by", actor_id)
+            .set_expr("reviewed_at", now())
+            .set("review_note", "Absensi luar jam terkait ditolak.")
+            .set_expr("updated_at", now())
+            .where_eq("attendance_id", id)
+            .where_eq("source", "outside_hours")
+            .where_expr("status!='ditolak'")
+            .execute(c);
     }
     let label = kind.label();
     let decision_label = if approve { "disetujui" } else { "ditolak" };
@@ -306,21 +329,28 @@ pub fn review(
 }
 
 fn apply_face_change(c: &Connection, id: i64) {
-    let row = c.query_row(
-        "SELECT user_id,new_template,new_template_hash,selfie_hash,dimension,mode,template_version
-         FROM face_change_requests WHERE id=?1",
-        params![id],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+    let row = Select::table("face_change_requests")
+        .columns(vec![
+            col("user_id"), col("new_template"), col("new_template_hash"),
+            col("selfie_hash"), col("dimension"), col("mode"), col("template_version"),
+        ])
+        .where_eq("id", id)
+        .first(c, |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
                 r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?)),
-    );
+                r.get::<_, i64>(6)?))
+        });
     if let Ok((user_id, template, hash, selfie_hash, dimension, mode, version)) = row {
         // Template diganti; pin_hash tidak disentuh.
-        let _ = c.execute(
-            "UPDATE face_templates SET template=?1,template_hash=?2,selfie_hash=?3,
-             dimension=?4,mode=?5,template_version=?6,updated_at=datetime('now')
-             WHERE user_id=?7",
-            params![template, hash, selfie_hash, dimension, mode, version, user_id],
-        );
+        let _ = Update::table("face_templates")
+            .set("template", template)
+            .set("template_hash", hash)
+            .set("selfie_hash", selfie_hash)
+            .set("dimension", dimension)
+            .set("mode", mode)
+            .set("template_version", version)
+            .set_expr("updated_at", now())
+            .where_eq("user_id", user_id)
+            .execute(c);
     }
 }

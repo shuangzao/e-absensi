@@ -1,7 +1,9 @@
 //! Pengaturan aplikasi (tabel app_settings, kunci-nilai).
 //! Saat ini: tarif lembur yang bisa diubah admin.
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+
+use crate::repositories::{Insert, Select, col, now};
 use serde_json::{Value, json};
 
 use crate::domain::payroll::OvertimeRates;
@@ -21,23 +23,21 @@ pub fn overtime_rates(c: &Connection) -> OvertimeRates {
         return rates;
     }
     let d = OvertimeRates::default();
-    // Tiga kunci dalam satu query.
+    // Tiga kunci tarif; builder where_in hanya untuk i64, jadi
+    // tiap kunci dibaca satu query sederhana (hasilnya di-cache).
     let mut rates = d.clone();
-    if let Ok(mut stmt) = c.prepare_cached(
-        "SELECT key,value FROM app_settings WHERE key IN (?1,?2,?3)",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![KEY_DIVISOR, KEY_FIRST, KEY_NEXT], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        }) {
-            for (key, value) in rows.filter_map(|r| r.ok()) {
-                if let Ok(parsed) = value.trim().parse::<f64>() {
-                    match key.as_str() {
-                        KEY_DIVISOR => rates.divisor = parsed,
-                        KEY_FIRST => rates.first_multiplier = parsed,
-                        KEY_NEXT => rates.next_multiplier = parsed,
-                        _ => {}
-                    }
-                }
+    for key in [KEY_DIVISOR, KEY_FIRST, KEY_NEXT] {
+        let value: Option<String> = Select::table("app_settings")
+            .columns(vec![col("value")])
+            .where_eq("key", key)
+            .first(c, |r| r.get(0))
+            .ok();
+        if let Some(parsed) = value.and_then(|v| v.trim().parse::<f64>().ok()) {
+            match key {
+                KEY_DIVISOR => rates.divisor = parsed,
+                KEY_FIRST => rates.first_multiplier = parsed,
+                KEY_NEXT => rates.next_multiplier = parsed,
+                _ => {}
             }
         }
     }
@@ -52,12 +52,15 @@ pub fn set_overtime_rates(c: &Connection, rates: OvertimeRates) {
         (KEY_FIRST, rates.first_multiplier),
         (KEY_NEXT, rates.next_multiplier),
     ] {
-        let _ = c.execute(
-            "INSERT INTO app_settings(key,value,created_at,updated_at)
-             VALUES(?1,?2,datetime('now'),datetime('now'))
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')",
-            params![key, value.to_string()],
-        );
+        let _ = Insert::into("app_settings")
+            .value("key", key)
+            .value("value", value.to_string())
+            .expr("created_at", now())
+            .expr("updated_at", now())
+            .on_conflict(
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')",
+            )
+            .execute(c);
     }
     *RATES_CACHE.write().unwrap() = Some(rates);
 }

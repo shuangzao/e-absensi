@@ -1,10 +1,10 @@
 //! API admin JSON (Bearer role admin).
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::common::*;
+use crate::repositories::{Update, now};
 use crate::application::approvals as approvals_app;
 use crate::http::handlers::{
     auth, body_json, err_code, leave_json, month_param, overtime_json, query_param, resp,
@@ -145,9 +145,13 @@ pub async fn api_reset_device(request: Request) -> Response {
     let Some(id) = path_id(&request, 3) else {
         return err_code(404, "not_found", "Karyawan tidak ditemukan.");
     };
-    let _ = c.execute(
-        "UPDATE users SET device_id=NULL,device_bound_at=NULL,device_flagged=0,
-         updated_at=datetime('now') WHERE id=?1", params![id]);
+    let _ = Update::table("users")
+        .set("device_id", Option::<String>::None)
+        .set("device_bound_at", Option::<String>::None)
+        .set("device_flagged", 0)
+        .set_expr("updated_at", now())
+        .where_eq("id", id)
+        .execute(&c);
     resp(200, json!({"message":"Ikatan perangkat direset.","user":user_json(&c, id)}))
 }
 

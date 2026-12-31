@@ -2,11 +2,11 @@
 //! wajah) + handler pendaftaran/status wajah dengan PIN.
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::common::*;
 use crate::infrastructure::notifications;
+use crate::repositories::{Insert, Select, Update, col, now, query, raw};
 use crate::services::{auth as authsvc, db, face, geo};
 
 // ---------- Absensi: geofence + anti fake GPS + selfie ----------
@@ -109,15 +109,24 @@ pub(crate) fn validate_location(
     }
     let office_id = user["office_id"].as_i64()
         .or_else(|| body["office_id"].as_i64())
-        .or_else(|| c.query_row("SELECT id FROM offices ORDER BY id LIMIT 1", [], |r| r.get(0)).ok());
+        .or_else(|| {
+            Select::table("offices")
+                .columns(vec![col("id")])
+                .order_by("id")
+                .first(c, |r| r.get(0))
+                .ok()
+        });
     let Some(office_id) = office_id else {
         return Err(api_resp(503, json!({"message":"Kantor belum dikonfigurasi admin."})));
     };
-    let office = c.query_row(
-        "SELECT name,latitude,longitude,radius_m FROM offices WHERE id=?1",
-        params![office_id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, i64>(3)?)),
-    );
+    let office = Select::table("offices")
+        .columns(vec![
+            col("name"), col("latitude"), col("longitude"), col("radius_m"),
+        ])
+        .where_eq("id", office_id)
+        .first(c, |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, i64>(3)?))
+        });
     let Ok((office_name, olat, olng, radius)) = office else {
         return Err(api_resp(422, json!({"message":"Kantor tidak ditemukan."})));
     };
@@ -132,20 +141,7 @@ pub(crate) fn validate_location(
     // Anti teleport: jarak dari absensi terakhir dibagi selisih
     // waktu tidak boleh mustahil (>300 km/jam sejauh >1 km).
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let last: Option<(f64, f64, f64)> = c.query_row(
-        "SELECT lat,lng,secs FROM (
-           SELECT check_in_lat AS lat,check_in_lng AS lng,
-                  (julianday(?2)-julianday(check_in_at))*86400 AS secs,
-                  check_in_at AS at FROM attendances
-            WHERE user_id=?1 AND check_in_lat IS NOT NULL
-           UNION ALL
-           SELECT check_out_lat,check_out_lng,
-                  (julianday(?2)-julianday(check_out_at))*86400,check_out_at
-             FROM attendances
-            WHERE user_id=?1 AND check_out_lat IS NOT NULL)
-         WHERE secs > 0 ORDER BY at DESC LIMIT 1",
-        params![user_id, reference_local],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
+    let last = last_attendance_location(c, user_id, reference_local);
     if let Some((plat, plng, secs)) = last {
         let moved = geo::haversine_m(lat, lng, plat, plng);
         let kmh = moved / secs * 3.6;
@@ -284,17 +280,16 @@ pub async fn face_status(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let pending: Value = c.query_row(
-        "SELECT id FROM face_change_requests WHERE user_id=?1 AND status='pending'
-         ORDER BY id DESC LIMIT 1",
-        params![user_id], |r| r.get::<_, i64>(0))
+    let pending: Value = pending_face_change_id(&c, user_id)
         .map(|id| crate::application::approvals::face_change_json(&c, id))
         .unwrap_or(json!(null));
-    let row = c.query_row(
-        "SELECT dimension,mode,template_version,created_at,updated_at,pin_hash IS NOT NULL
-         FROM face_templates WHERE user_id=?1",
-        params![user_id],
-        |r| Ok(json!({
+    let row = Select::table("face_templates")
+        .columns(vec![
+            col("dimension"), col("mode"), col("template_version"),
+            col("created_at"), col("updated_at"), raw("pin_hash IS NOT NULL"),
+        ])
+        .where_eq("user_id", user_id)
+        .first(&c, |r| Ok(json!({
             "enrolled": true,
             "dimension": r.get::<_, i64>(0)?,
             "mode": r.get::<_, String>(1)?,
@@ -303,8 +298,7 @@ pub async fn face_status(request: Request) -> Response {
             "updated_at": r.get::<_, Option<String>>(4)?,
             "pin_set": r.get::<_, i64>(5)? == 1,
             "threshold": face::threshold_for(&r.get::<_, String>(1)?)
-        })),
-    );
+        })));
     match row {
         Ok(mut v) => {
             v["pending_face_change"] = json!(!pending.is_null());
@@ -360,9 +354,11 @@ pub async fn face_enroll(request: Request) -> Response {
     let version = body["detail"]["template_version"].as_i64()
         .or_else(|| body["template_version"].as_i64())
         .unwrap_or(1);
-    let existing: Option<Option<String>> = c.query_row(
-        "SELECT pin_hash FROM face_templates WHERE user_id=?1", params![user_id],
-        |r| r.get(0)).ok();
+    let existing: Option<Option<String>> = Select::table("face_templates")
+        .columns(vec![col("pin_hash")])
+        .where_eq("user_id", user_id)
+        .first(&c, |r| r.get(0))
+        .ok();
     let pin = pin_from_body(&body);
 
     // Belum pernah enroll: buat template + PIN.
@@ -375,12 +371,18 @@ pub async fn face_enroll(request: Request) -> Response {
             return err_code(422, "pin_invalid", "PIN wajah harus tepat 6 digit angka.");
         }
         let pin_hash = authsvc::hash_password(&pin);
-        let result = c.execute(
-            "INSERT INTO face_templates(user_id,template,template_hash,selfie_hash,dimension,mode,template_version,pin_hash,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,datetime('now'),datetime('now'))",
-            params![user_id, template_json, template_hash, selfie_hash,
-                    template.len() as i64, mode, version, pin_hash],
-        );
+        let result = Insert::into("face_templates")
+            .value("user_id", user_id)
+            .value("template", template_json.as_str())
+            .value("template_hash", template_hash.as_str())
+            .value("selfie_hash", selfie_hash.as_deref())
+            .value("dimension", template.len() as i64)
+            .value("mode", mode)
+            .value("template_version", version)
+            .value("pin_hash", pin_hash)
+            .expr("created_at", now())
+            .expr("updated_at", now())
+            .execute(&c);
         return match result {
             Ok(_) => {
                 db::notify(&c, user_id, "Wajah terdaftar",
@@ -412,28 +414,39 @@ pub async fn face_enroll(request: Request) -> Response {
         }
         None => {
             // Akun lama sebelum PIN ada: PIN yang dikirim menjadi PIN-nya.
-            let _ = c.execute(
-                "UPDATE face_templates SET pin_hash=?1,updated_at=datetime('now') WHERE user_id=?2",
-                params![authsvc::hash_password(&pin), user_id]);
+            let _ = Update::table("face_templates")
+                .set("pin_hash", authsvc::hash_password(&pin))
+                .set_expr("updated_at", now())
+                .where_eq("user_id", user_id)
+                .execute(&c);
         }
     }
     // Satu pengajuan pending per pengguna: pengajuan terbaru menggantikan.
-    let pending_id: Option<i64> = c.query_row(
-        "SELECT id FROM face_change_requests WHERE user_id=?1 AND status='pending'
-         ORDER BY id DESC LIMIT 1",
-        params![user_id], |r| r.get(0)).ok();
+    let pending_id: Option<i64> = pending_face_change_id(&c, user_id);
     let result = match pending_id {
-        Some(id) => c.execute(
-            "UPDATE face_change_requests SET new_template=?1,new_template_hash=?2,selfie_hash=?3,
-             dimension=?4,mode=?5,template_version=?6,updated_at=datetime('now') WHERE id=?7",
-            params![template_json, template_hash, selfie_hash, template.len() as i64,
-                    mode, version, id]).map(|_| id),
-        None => c.execute(
-            "INSERT INTO face_change_requests(user_id,new_template,new_template_hash,selfie_hash,
-               dimension,mode,template_version,status,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',datetime('now'),datetime('now'))",
-            params![user_id, template_json, template_hash, selfie_hash,
-                    template.len() as i64, mode, version])
+        Some(id) => Update::table("face_change_requests")
+            .set("new_template", template_json.as_str())
+            .set("new_template_hash", template_hash.as_str())
+            .set("selfie_hash", selfie_hash.as_deref())
+            .set("dimension", template.len() as i64)
+            .set("mode", mode)
+            .set("template_version", version)
+            .set_expr("updated_at", now())
+            .where_eq("id", id)
+            .execute(&c)
+            .map(|_| id),
+        None => Insert::into("face_change_requests")
+            .value("user_id", user_id)
+            .value("new_template", template_json.as_str())
+            .value("new_template_hash", template_hash.as_str())
+            .value("selfie_hash", selfie_hash.as_deref())
+            .value("dimension", template.len() as i64)
+            .value("mode", mode)
+            .value("template_version", version)
+            .value("status", "pending")
+            .expr("created_at", now())
+            .expr("updated_at", now())
+            .execute(&c)
             .map(|_| c.last_insert_rowid()),
     };
     match result {
@@ -467,11 +480,12 @@ pub(crate) fn require_selfie(c: &rusqlite::Connection, body: &Value, user_id: i6
             // Anti replay: foto persis sama pernah dipakai absensi
             // siapa pun (termasuk masuk vs pulang hari yang sama)
             // = foto lama dipakai ulang, ditolak + file dihapus.
-            let reused: bool = c.query_row(
-                "SELECT COUNT(*) FROM attendances
-                  WHERE selfie_in_hash=?1 OR selfie_out_hash=?1",
-                params![v.1], |r| r.get::<_, i64>(0))
-                .map(|n| n > 0).unwrap_or(false);
+            let reused: bool = Select::table("attendances")
+                .where_eq("selfie_in_hash", v.1.as_str())
+                .exists(c)
+                || Select::table("attendances")
+                    .where_eq("selfie_out_hash", v.1.as_str())
+                    .exists(c);
             if reused {
                 let _ = std::fs::remove_file(db::selfie_dir().join(&v.0));
                 return Err(api_err_code(422, "selfie_replay",
@@ -498,11 +512,10 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
         return Err(api_err_code(422, "liveness_required",
             "Verifikasi kedip mata wajib untuk absensi. Perbarui aplikasi lalu coba lagi."));
     }
-    let enrolled = c.query_row(
-        "SELECT template,mode FROM face_templates WHERE user_id=?1",
-        params![user_id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-    );
+    let enrolled = Select::table("face_templates")
+        .columns(vec![col("template"), col("mode")])
+        .where_eq("user_id", user_id)
+        .first(c, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
     let Ok((template_json, mode)) = enrolled else {
         return Err(api_err_code(422, "face_not_enrolled",
             "Wajah belum terdaftar. Daftarkan wajah dulu sebelum absensi."));
@@ -528,11 +541,14 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
         &serde_json::to_string(
             &serde_json::from_str::<Vec<f64>>(&template_json).unwrap_or_default())
             .unwrap_or_default());
-    let replayed: bool = c.query_row(
-        "SELECT COUNT(*) FROM attendances WHERE user_id=?1 AND
-           (face_template_hash_in=?2 OR face_template_hash_out=?2)",
-        params![user_id, candidate_hash], |r| r.get::<_, i64>(0))
-        .map(|n| n > 0).unwrap_or(false);
+    let replayed: bool = Select::table("attendances")
+        .where_eq("user_id", user_id)
+        .where_eq("face_template_hash_in", candidate_hash.as_str())
+        .exists(c)
+        || Select::table("attendances")
+            .where_eq("user_id", user_id)
+            .where_eq("face_template_hash_out", candidate_hash.as_str())
+            .exists(c);
     if candidate_hash == enrolled_hash || replayed {
         return Err(api_err_code(422, "face_replay",
             "Data wajah ini sudah pernah dipakai. Ambil selfie baru langsung dari kamera."));
@@ -549,4 +565,47 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
         None => Err(api_err_code(422, "face_mismatch",
             "Template wajah tidak dapat dibandingkan dengan pendaftaran. Daftarkan ulang wajah.")),
     }
+}
+
+// ---------- Repository lokal ----------
+
+/// Pengajuan ganti wajah pending terbaru pengguna, bila ada.
+fn pending_face_change_id(c: &rusqlite::Connection, user_id: i64) -> Option<i64> {
+    Select::table("face_change_requests")
+        .columns(vec![col("id")])
+        .where_eq("user_id", user_id)
+        .where_expr("status='pending'")
+        .order_by("id DESC")
+        .first(c, |r| r.get::<_, i64>(0))
+        .ok()
+}
+
+/// Lokasi absensi terakhir (masuk atau pulang) sebelum waktu acuan,
+/// beserta selisih detiknya, untuk cek anti-teleport.
+///
+/// Kompleks: UNION ALL dua arah absensi dengan selisih julianday
+/// terhitung di SQL; builder tidak mendukung UNION, jadi lewat
+/// complex_first di helper repository ini saja.
+fn last_attendance_location(
+    c: &rusqlite::Connection,
+    user_id: i64,
+    reference_local: &str,
+) -> Option<(f64, f64, f64)> {
+    query::complex_first(
+        c,
+        "SELECT lat,lng,secs FROM (
+           SELECT check_in_lat AS lat,check_in_lng AS lng,
+                  (julianday(?2)-julianday(check_in_at))*86400 AS secs,
+                  check_in_at AS at FROM attendances
+            WHERE user_id=?1 AND check_in_lat IS NOT NULL
+           UNION ALL
+           SELECT check_out_lat,check_out_lng,
+                  (julianday(?2)-julianday(check_out_at))*86400,check_out_at
+             FROM attendances
+            WHERE user_id=?1 AND check_out_lat IS NOT NULL)
+         WHERE secs > 0 ORDER BY at DESC LIMIT 1",
+        &[&user_id, &reference_local],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .ok()
 }

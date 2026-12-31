@@ -7,8 +7,9 @@
 //! yang kemudian dilayani di `/files/letters/...`.
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
+
+use crate::repositories::{Delete, Insert, Select, Update, col, now};
 
 use crate::http::handlers::{
     admin_user, auth, body_json, err_code, month_param, month_range, query_param, resp,
@@ -16,8 +17,13 @@ use crate::http::handlers::{
 };
 use crate::services::{clock, db, files};
 
-const HOLIDAY_SELECT: &str = "SELECT id,date,name,description,created_by,created_at,updated_at,
-        letter_name,letter_url,letter_path FROM holidays";
+fn holiday_select() -> Select {
+    Select::table("holidays").columns(vec![
+        col("id"), col("date"), col("name"), col("description"), col("created_by"),
+        col("created_at"), col("updated_at"), col("letter_name"), col("letter_url"),
+        col("letter_path"),
+    ])
+}
 
 fn holiday_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let letter_path = r.get::<_, Option<String>>(9)?;
@@ -37,29 +43,19 @@ fn holiday_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(crate) fn holiday_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(&format!("{HOLIDAY_SELECT} WHERE id=?1"), params![id], holiday_from_row)
+    holiday_select()
+        .where_eq("id", id)
+        .first(c, holiday_from_row)
         .unwrap_or_else(|_| json!(null))
-}
-
-fn holidays_query(
-    c: &rusqlite::Connection,
-    where_order: &str,
-    params: &[&dyn rusqlite::ToSql],
-) -> Value {
-    let sql = format!("{HOLIDAY_SELECT} {where_order}");
-    let items: Vec<Value> = match c.prepare_cached(&sql) {
-        Ok(mut stmt) => stmt
-            .query_map(params, holiday_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
-    json!(items)
 }
 
 pub(crate) fn holidays_data(c: &rusqlite::Connection, month: &str) -> Value {
     let (start, end) = month_range(month);
-    holidays_query(c, "WHERE date>=?1 AND date<?2 ORDER BY date", &[&start, &end])
+    json!(holiday_select()
+        .where_op("date", ">=", start.as_str())
+        .where_op("date", "<", end.as_str())
+        .order_by("date")
+        .get(c, holiday_from_row))
 }
 
 pub async fn list(request: Request) -> Response {
@@ -187,16 +183,30 @@ pub(crate) fn save_holiday(
             .to_string(),
     };
     let letter = letter_from_body(body, existing.as_ref(), admin_id)?;
+    // letter.* di-clone: letter.path masih dipakai untuk
+    // menghapus berkas unggahan bila penyimpanan gagal.
     let result = match id {
-        Some(id) => c.execute(
-            "UPDATE holidays SET date=?1,name=?2,description=?3,letter_name=?4,
-               letter_url=?5,letter_path=?6,updated_at=datetime('now') WHERE id=?7",
-            params![date, name, description, letter.name, letter.url, letter.path, id]),
-        None => c.execute(
-            "INSERT INTO holidays(date,name,description,letter_name,letter_url,letter_path,
-               created_by,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,datetime('now'),datetime('now'))",
-            params![date, name, description, letter.name, letter.url, letter.path, admin_id]),
+        Some(id) => Update::table("holidays")
+            .set("date", date)
+            .set("name", name)
+            .set("description", description.as_str())
+            .set("letter_name", letter.name.clone())
+            .set("letter_url", letter.url.clone())
+            .set("letter_path", letter.path.clone())
+            .set_expr("updated_at", now())
+            .where_eq("id", id)
+            .execute(c),
+        None => Insert::into("holidays")
+            .value("date", date)
+            .value("name", name)
+            .value("description", description.as_str())
+            .value("letter_name", letter.name.clone())
+            .value("letter_url", letter.url.clone())
+            .value("letter_path", letter.path.clone())
+            .value("created_by", admin_id)
+            .expr("created_at", now())
+            .expr("updated_at", now())
+            .execute(c),
     };
     match result {
         Ok(0) => Err(err_code(404, "not_found", "Hari libur tidak ditemukan.")),
@@ -228,7 +238,7 @@ pub async fn admin_list(request: Request) -> Response {
         let month = month_param(&request);
         return resp(200, json!({"month": month, "holidays": holidays_data(&c, &month)}));
     }
-    resp(200, json!({"holidays": holidays_query(&c, "ORDER BY date", &[])}))
+    resp(200, json!({"holidays": holiday_select().order_by("date").get(&c, holiday_from_row)}))
 }
 
 pub async fn admin_create(request: Request) -> Response {
@@ -264,11 +274,13 @@ pub async fn admin_delete(request: Request) -> Response {
     let Some(id) = path_id(&request, 3) else {
         return err_code(404, "not_found", "Hari libur tidak ditemukan.");
     };
-    let letter_path: Option<String> = c
-        .query_row("SELECT letter_path FROM holidays WHERE id=?1", params![id], |r| r.get(0))
+    let letter_path: Option<String> = Select::table("holidays")
+        .columns(vec![col("letter_path")])
+        .where_eq("id", id)
+        .first(&c, |r| r.get(0))
         .ok()
         .flatten();
-    match c.execute("DELETE FROM holidays WHERE id=?1", params![id]) {
+    match Delete::from("holidays").where_eq("id", id).execute(&c) {
         Ok(0) => err_code(404, "not_found", "Hari libur tidak ditemukan."),
         Ok(_) => {
             if let Some(path) = letter_path {

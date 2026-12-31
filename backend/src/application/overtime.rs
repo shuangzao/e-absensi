@@ -2,7 +2,9 @@
 //! (gaji, pembagi, pengali saat pengajuan dibuat) supaya perubahan
 //! settings sesudahnya tidak mengubah upah yang sudah diajukan.
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+
+use crate::repositories::{Insert, Select, col, now};
 
 use crate::domain::payroll::{OvertimeBreakdown, overtime_breakdown};
 use crate::infrastructure::settings;
@@ -33,31 +35,44 @@ pub fn breakdown_for(c: &Connection, base_salary: i64, hours: f64) -> OvertimeBr
 /// (mis. lembur luar jam untuk absensi yang sama sudah ada — indeks
 /// unik parsial menjaganya agar tidak dobel).
 pub fn insert_overtime(c: &Connection, item: &NewOvertime<'_>) -> Option<i64> {
-    let base_salary: i64 = c
-        .query_row("SELECT base_salary FROM users WHERE id=?1", params![item.user_id], |r| {
-            r.get(0)
-        })
+    let base_salary: i64 = Select::table("users")
+        .columns(vec![col("base_salary")])
+        .where_eq("id", item.user_id)
+        .first(c, |r| r.get(0))
         .unwrap_or_else(|_| crate::services::db::default_base_salary());
     let hours = (item.minutes as f64 / 60.0 * 100.0).round() / 100.0;
     let b = breakdown_for(c, base_salary, hours);
-    c.execute(
-        "INSERT INTO overtimes(user_id,date,start_time,end_time,hours,reason,status,amount,
-           source,attendance_id,minutes,evidence_selfie_path,evidence_selfie_hash,
-           evidence_lat,evidence_lng,base_salary_snapshot,rate_divisor,first_multiplier,
-           next_multiplier,hourly_rate,first_hours,next_hours,first_amount,next_amount,
-           attachment_name,attachment_path,attachment_mime,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,'pending',?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,
-           ?18,?19,?20,?21,?22,?23,?24,?25,?26,datetime('now'),datetime('now'))",
-        params![
-            item.user_id, item.date, item.start_time, item.end_time, b.hours, item.reason,
-            b.amount, item.source, item.attendance_id, item.minutes,
-            item.evidence_selfie_path, item.evidence_selfie_hash, item.evidence_lat,
-            item.evidence_lng, b.base_salary, b.rates.divisor, b.rates.first_multiplier,
-            b.rates.next_multiplier, b.hourly_rate, b.first_hours, b.next_hours,
-            b.first_amount, b.next_amount,
-            item.attachment_name, item.attachment_path, item.attachment_mime
-        ],
-    )
+    Insert::into("overtimes")
+        .value("user_id", item.user_id)
+        .value("date", item.date)
+        .value("start_time", item.start_time)
+        .value("end_time", item.end_time)
+        .value("hours", b.hours)
+        .value("reason", item.reason)
+        .value("status", "pending")
+        .value("amount", b.amount)
+        .value("source", item.source)
+        .value("attendance_id", item.attendance_id)
+        .value("minutes", item.minutes)
+        .value("evidence_selfie_path", item.evidence_selfie_path)
+        .value("evidence_selfie_hash", item.evidence_selfie_hash)
+        .value("evidence_lat", item.evidence_lat)
+        .value("evidence_lng", item.evidence_lng)
+        .value("base_salary_snapshot", b.base_salary)
+        .value("rate_divisor", b.rates.divisor)
+        .value("first_multiplier", b.rates.first_multiplier)
+        .value("next_multiplier", b.rates.next_multiplier)
+        .value("hourly_rate", b.hourly_rate)
+        .value("first_hours", b.first_hours)
+        .value("next_hours", b.next_hours)
+        .value("first_amount", b.first_amount)
+        .value("next_amount", b.next_amount)
+        .value("attachment_name", item.attachment_name)
+        .value("attachment_path", item.attachment_path)
+        .value("attachment_mime", item.attachment_mime)
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .execute(c)
     .ok()
     .map(|_| c.last_insert_rowid())
 }

@@ -22,8 +22,10 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde_json::{Value, json};
+
+use crate::repositories::{Delete, Insert, Select, col, now, query};
 
 const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
@@ -194,21 +196,28 @@ pub fn upsert_token(
     platform: &str,
     device_id: Option<&str>,
 ) -> rusqlite::Result<()> {
-    c.execute(
-        "INSERT INTO push_tokens(user_id,token,platform,device_id,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,datetime('now'),datetime('now'))
-         ON CONFLICT(token) DO UPDATE SET
-           user_id=excluded.user_id,
-           platform=excluded.platform,
-           device_id=COALESCE(excluded.device_id,push_tokens.device_id),
-           updated_at=datetime('now')",
-        params![user_id, token, platform, device_id],
-    )?;
+    Insert::into("push_tokens")
+        .value("user_id", user_id)
+        .value("token", token)
+        .value("platform", platform)
+        .value("device_id", device_id)
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .on_conflict(
+            "ON CONFLICT(token) DO UPDATE SET \
+             user_id=excluded.user_id, \
+             platform=excluded.platform, \
+             device_id=COALESCE(excluded.device_id,push_tokens.device_id), \
+             updated_at=datetime('now')",
+        )
+        .execute(c)?;
     if let Some(device) = device_id {
-        let _ = c.execute(
+        // Kompleks: builder Delete tidak punya operator <> berparameter.
+        let _ = query::complex_execute(
+            c,
             "DELETE FROM push_tokens
              WHERE user_id=?1 AND device_id=?2 AND token<>?3",
-            params![user_id, device, token],
+            &[&user_id, &device, &token],
         );
     }
     Ok(())
@@ -223,17 +232,15 @@ pub fn remove_token(
     device_id: Option<&str>,
 ) -> usize {
     match (token, device_id) {
-        (Some(token), _) => c
-            .execute(
-                "DELETE FROM push_tokens WHERE user_id=?1 AND token=?2",
-                params![user_id, token],
-            )
+        (Some(token), _) => Delete::from("push_tokens")
+            .where_eq("user_id", user_id)
+            .where_eq("token", token)
+            .execute(c)
             .unwrap_or(0),
-        (None, Some(device)) => c
-            .execute(
-                "DELETE FROM push_tokens WHERE user_id=?1 AND device_id=?2",
-                params![user_id, device],
-            )
+        (None, Some(device)) => Delete::from("push_tokens")
+            .where_eq("user_id", user_id)
+            .where_eq("device_id", device)
+            .execute(c)
             .unwrap_or(0),
         (None, None) => 0,
     }
@@ -319,20 +326,18 @@ async fn process(client: &reqwest::Client, job: Job) {
     {
         let c = crate::services::db::conn();
         for user_id in &job.user_ids {
-            if let Ok(mut stmt) = c.prepare_cached(
-                "SELECT id,token FROM push_tokens WHERE user_id=?1
-                 ORDER BY updated_at DESC, id DESC LIMIT ?2",
-            ) {
-                if let Ok(rows) = stmt.query_map(
-                    params![user_id, MAX_TOKENS_PER_USER],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-                ) {
-                    targets.extend(
-                        rows.filter_map(|r| r.ok())
-                            .map(|(row_id, token)| (*user_id, row_id, token)),
-                    );
-                }
-            }
+            let rows = Select::table("push_tokens")
+                .columns(vec![col("id"), col("token")])
+                .where_eq("user_id", *user_id)
+                .order_by("updated_at DESC, id DESC")
+                .limit(MAX_TOKENS_PER_USER)
+                .get(&c, |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                });
+            targets.extend(
+                rows.into_iter()
+                    .map(|(row_id, token)| (*user_id, row_id, token)),
+            );
         }
     }
     if targets.is_empty() {
@@ -373,7 +378,9 @@ async fn process(client: &reqwest::Client, job: Job) {
     if !stale.is_empty() {
         let c = crate::services::db::conn();
         for row_id in &stale {
-            let _ = c.execute("DELETE FROM push_tokens WHERE id=?1", params![row_id]);
+            let _ = Delete::from("push_tokens")
+                .where_eq("id", *row_id)
+                .execute(&c);
         }
         eprintln!("[push] {} token UNREGISTERED dihapus", stale.len());
     }
@@ -647,19 +654,21 @@ mod tests {
     #[test]
     fn upsert_rotasi_dan_pindah_pemilik() {
         let c = Connection::open_in_memory().expect("db memori");
-        c.execute_batch(
+        // Kompleks: DDL skema tes, bukan query data.
+        query::complex_execute(
+            &c,
             "CREATE TABLE push_tokens(
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                user_id INTEGER NOT NULL,
                token TEXT NOT NULL UNIQUE,
                platform TEXT NOT NULL DEFAULT 'android',
                device_id TEXT,
-               created_at TEXT, updated_at TEXT);",
+               created_at TEXT, updated_at TEXT)",
+            &[],
         )
         .expect("skema tes");
         let count = |c: &Connection| -> i64 {
-            c.query_row("SELECT COUNT(*) FROM push_tokens", [], |r| r.get(0))
-                .unwrap_or(-1)
+            Select::table("push_tokens").count(c)
         };
         upsert_token(&c, 1, "token-lama-1234567890", "android", Some("device-1"))
             .expect("upsert awal");
@@ -671,8 +680,9 @@ mod tests {
         upsert_token(&c, 2, "token-baru-1234567890", "android", Some("device-1"))
             .expect("upsert pindah");
         assert_eq!(count(&c), 1);
-        let owner: i64 = c
-            .query_row("SELECT user_id FROM push_tokens", [], |r| r.get(0))
+        let owner: i64 = Select::table("push_tokens")
+            .columns(vec![col("user_id")])
+            .first(&c, |r| r.get(0))
             .expect("pemilik");
         assert_eq!(owner, 2);
         // Unregister hanya menghapus milik sendiri, idempoten.

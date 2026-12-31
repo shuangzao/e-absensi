@@ -1,7 +1,7 @@
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
+use crate::repositories::{Insert, Select, Update, col, now, raw};
 use crate::services::{auth as authsvc, clock, db};
 
 pub(crate) fn resp(status: u16, body: Value) -> Response {
@@ -75,24 +75,41 @@ pub(crate) fn device_id_from(body: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Repository lokal: perangkat terikat pengguna (None = pengguna
+/// tidak ditemukan, Some(None) = belum terikat).
+fn bound_device(c: &rusqlite::Connection, user_id: i64) -> Option<Option<String>> {
+    Select::table("users")
+        .columns(vec![col("device_id")])
+        .where_eq("id", user_id)
+        .first(c, |r| r.get(0))
+        .ok()
+}
+
+/// Repository lokal: tandai perangkat asing.
+fn flag_device(c: &rusqlite::Connection, user_id: i64) {
+    let _ = Update::table("users")
+        .set("device_flagged", 1i64)
+        .set_expr("updated_at", now())
+        .where_eq("id", user_id)
+        .execute(c);
+}
+
 /// Saat register/login: ikat perangkat pertama; perangkat berbeda
 /// ditandai (device_flagged) tetapi login tetap boleh agar pengguna
 /// bisa melihat status — check-in dari perangkat asing ditolak.
 pub(crate) fn bind_or_flag_device(c: &rusqlite::Connection, user_id: i64, device: Option<&str>) {
     let Some(device) = device else { return };
-    let bound: Option<Option<String>> = c.query_row(
-        "SELECT device_id FROM users WHERE id=?1", params![user_id], |r| r.get(0)).ok();
+    let bound: Option<Option<String>> = bound_device(c, user_id);
     match bound {
         Some(None) => {
-            let _ = c.execute(
-                "UPDATE users SET device_id=?1,device_bound_at=datetime('now'),updated_at=datetime('now') WHERE id=?2",
-                params![device, user_id]);
+            let _ = Update::table("users")
+                .set("device_id", device)
+                .set_expr("device_bound_at", now())
+                .set_expr("updated_at", now())
+                .where_eq("id", user_id)
+                .execute(c);
         }
-        Some(Some(existing)) if existing != device => {
-            let _ = c.execute(
-                "UPDATE users SET device_flagged=1,updated_at=datetime('now') WHERE id=?1",
-                params![user_id]);
-        }
+        Some(Some(existing)) if existing != device => flag_device(c, user_id),
         _ => {}
     }
 }
@@ -105,13 +122,10 @@ pub(crate) fn check_device(c: &rusqlite::Connection, user_id: i64, body: &Value)
         return Err(api_err_code(422, "device_required",
             "Identitas perangkat wajib dikirim untuk absensi."));
     };
-    let bound: Option<Option<String>> = c.query_row(
-        "SELECT device_id FROM users WHERE id=?1", params![user_id], |r| r.get(0)).ok();
+    let bound: Option<Option<String>> = bound_device(c, user_id);
     if let Some(Some(existing)) = bound {
         if existing != device {
-            let _ = c.execute(
-                "UPDATE users SET device_flagged=1,updated_at=datetime('now') WHERE id=?1",
-                params![user_id]);
+            flag_device(c, user_id);
             return Err(api_err_code(422, "device_mismatch",
                 "Akun ini terikat ke perangkat lain. Absensi hanya boleh dari perangkat terdaftar; hubungi admin bila ganti HP."));
         }
@@ -125,35 +139,47 @@ pub(crate) fn issue_token(c: &rusqlite::Connection, user_id: i64) -> String {
 
 pub(crate) fn issue_token_device(c: &rusqlite::Connection, user_id: i64, device: Option<&str>) -> String {
     let token = authsvc::random_token();
-    let _ = c.execute(
-        "INSERT INTO tokens(token_hash,user_id,device_id,expires_at,created_at,updated_at)
-         VALUES(?1,?2,?3,datetime('now','+30 days'),datetime('now'),datetime('now'))",
-        params![authsvc::sha256_hex(&token), user_id, device],
-    );
+    let _ = Insert::into("tokens")
+        .value("token_hash", authsvc::sha256_hex(&token))
+        .value("user_id", user_id)
+        .value("device_id", device)
+        .expr("expires_at", raw("datetime('now','+30 days')"))
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .execute(c);
     token
 }
 
-/// Satu query untuk JSON pengguna (termasuk atasan, kantor, shift,
-/// jumlah bawahan, status wajah) — dipakai satuan maupun daftar
-/// agar daftar karyawan tidak menjadi N+1.
-const USER_SELECT: &str = "SELECT u.id,u.name,u.username,u.email,u.role,u.position,
-        u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged,
-        ft.id IS NOT NULL,u.supervisor_id,COALESCE(sub.cnt,0),
-        ft.pin_hash IS NOT NULL,COALESCE(pfc.cnt,0) > 0,
-        u.employee_number,u.avatar_path,u.phone,u.address,u.division,
-        sup.id,sup.name,sup.username,sup.position,sup.role,
-        sup.employee_number,sup.avatar_path,o.name,s.name
-     FROM users u
-     LEFT JOIN face_templates ft ON ft.user_id=u.id
-     LEFT JOIN (SELECT supervisor_id,COUNT(*) AS cnt FROM users
-                WHERE supervisor_id IS NOT NULL GROUP BY supervisor_id) sub
-       ON sub.supervisor_id=u.id
-     LEFT JOIN (SELECT user_id,COUNT(*) AS cnt FROM face_change_requests
-                WHERE status='pending' GROUP BY user_id) pfc
-       ON pfc.user_id=u.id
-     LEFT JOIN users sup ON sup.id=u.supervisor_id
-     LEFT JOIN offices o ON o.id=u.office_id
-     LEFT JOIN shifts s ON s.id=u.shift_id";
+/// Repository lokal: satu query untuk JSON pengguna (termasuk
+/// atasan, kantor, shift, jumlah bawahan, status wajah) — dipakai
+/// satuan maupun daftar agar daftar karyawan tidak menjadi N+1.
+/// Join + subquery agregat disusun lewat builder (join/columns raw).
+fn user_select() -> Select {
+    Select::table("users u")
+        .columns(vec![
+            col("u.id"), col("u.name"), col("u.username"), col("u.email"),
+            col("u.role"), col("u.position"), col("u.office_id"),
+            col("u.shift_id"), col("u.base_salary"), col("u.device_id"),
+            col("u.device_flagged"), raw("ft.id IS NOT NULL"),
+            col("u.supervisor_id"), raw("COALESCE(sub.cnt,0)"),
+            raw("ft.pin_hash IS NOT NULL"), raw("COALESCE(pfc.cnt,0) > 0"),
+            col("u.employee_number"), col("u.avatar_path"), col("u.phone"),
+            col("u.address"), col("u.division"),
+            col("sup.id"), col("sup.name"), col("sup.username"),
+            col("sup.position"), col("sup.role"), col("sup.employee_number"),
+            col("sup.avatar_path"), col("o.name"), col("s.name"),
+        ])
+        .join("LEFT JOIN face_templates ft ON ft.user_id=u.id")
+        .join("LEFT JOIN (SELECT supervisor_id,COUNT(*) AS cnt FROM users \
+                WHERE supervisor_id IS NOT NULL GROUP BY supervisor_id) sub \
+                ON sub.supervisor_id=u.id")
+        .join("LEFT JOIN (SELECT user_id,COUNT(*) AS cnt FROM face_change_requests \
+                WHERE status='pending' GROUP BY user_id) pfc \
+                ON pfc.user_id=u.id")
+        .join("LEFT JOIN users sup ON sup.id=u.supervisor_id")
+        .join("LEFT JOIN offices o ON o.id=u.office_id")
+        .join("LEFT JOIN shifts s ON s.id=u.shift_id")
+}
 
 fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let role = r.get::<_, String>(4)?;
@@ -202,12 +228,9 @@ pub(crate) fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
     // Query dulu: nomor pegawai hampir selalu sudah ada, jadi
     // ensure_employee_number (query tambahan) hanya jalan bila
     // memang kosong — bukan di setiap request.
-    let mut user = c
-        .query_row(
-            &format!("{USER_SELECT} WHERE u.id=?1"),
-            params![id],
-            user_from_row,
-        )
+    let mut user = user_select()
+        .where_eq("u.id", id)
+        .first(c, user_from_row)
         .unwrap_or_else(|_| json!(null));
     if user["id"].as_i64().is_some()
         && user["employee_number"].as_str().is_none_or(|v| v.trim().is_empty())
@@ -225,14 +248,7 @@ pub(crate) fn users_json(c: &rusqlite::Connection, order: &str) -> Vec<Value> {
         "name" => "u.name ASC",
         _ => "u.role DESC, u.name ASC",
     };
-    let sql = format!("{USER_SELECT} ORDER BY {order}");
-    match c.prepare_cached(&sql) {
-        Ok(mut stmt) => stmt
-            .query_map([], user_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    user_select().order_by(order).get(c, user_from_row)
 }
 
 fn office_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
@@ -244,25 +260,23 @@ fn office_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
+/// Repository lokal: query kantor untuk presenter JSON.
+fn office_select() -> Select {
+    Select::table("offices").columns(vec![
+        col("id"), col("name"), col("address"), col("latitude"),
+        col("longitude"), col("radius_m"),
+    ])
+}
+
 pub(crate) fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(
-        "SELECT id,name,address,latitude,longitude,radius_m FROM offices WHERE id=?1",
-        params![id],
-        office_from_row,
-    )
-    .unwrap_or_else(|_| json!(null))
+    office_select()
+        .where_eq("id", id)
+        .first(c, office_from_row)
+        .unwrap_or_else(|_| json!(null))
 }
 
 pub(crate) fn offices_json(c: &rusqlite::Connection) -> Vec<Value> {
-    match c.prepare_cached(
-        "SELECT id,name,address,latitude,longitude,radius_m FROM offices ORDER BY id",
-    ) {
-        Ok(mut stmt) => stmt
-            .query_map([], office_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    office_select().order_by("id").get(c, office_from_row)
 }
 
 fn shift_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
@@ -276,25 +290,24 @@ fn shift_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
+/// Repository lokal: query shift untuk presenter JSON.
+fn shift_select() -> Select {
+    Select::table("shifts").columns(vec![
+        col("id"), col("name"), col("start_time"), col("end_time"),
+        col("late_tolerance_minutes"), col("break_start_time"),
+        col("break_end_time"), col("break_duration_minutes"),
+    ])
+}
+
 pub(crate) fn shift_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(
-        "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts WHERE id=?1",
-        params![id],
-        shift_from_row,
-    )
-    .unwrap_or_else(|_| json!(null))
+    shift_select()
+        .where_eq("id", id)
+        .first(c, shift_from_row)
+        .unwrap_or_else(|_| json!(null))
 }
 
 pub(crate) fn shifts_json(c: &rusqlite::Connection) -> Vec<Value> {
-    match c.prepare_cached(
-        "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts ORDER BY id",
-    ) {
-        Ok(mut stmt) => stmt
-            .query_map([], shift_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    shift_select().order_by("id").get(c, shift_from_row)
 }
 
 /// Rentang tanggal [awal, awal bulan berikut) untuk filter bulan

@@ -2,16 +2,16 @@
 //! termasuk kebijakan luar jam kerja dan lembur otomatis.
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::common::*;
 use super::face::{require_selfie, validate_location, verify_face};
-use super::presenters::attendance_json;
+use super::presenters::{attendance_json, attendance_select, attendances_from};
 use super::requests::overtime_json;
 use crate::application::{overtime as overtime_app, recap, shift_swaps};
 use crate::domain::{attendance_policy, calendar};
 use crate::infrastructure::notifications;
+use crate::repositories::{Insert, Select, Update, col, now};
 use crate::services::{clock, db};
 
 pub(crate) struct Moment {
@@ -62,19 +62,22 @@ struct ShiftInfo {
 
 fn shift_info(c: &rusqlite::Connection, shift_id: Option<i64>) -> Option<ShiftInfo> {
     let id = shift_id?;
-    c.query_row(
-        "SELECT start_time,end_time,late_tolerance_minutes FROM shifts WHERE id=?1",
-        params![id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
-    )
-    .ok()
-    .and_then(|(start, end, tolerance)| {
-        Some(ShiftInfo {
-            start_min: clock::parse_hhmm(&start)?,
-            end_min: clock::parse_hhmm(&end)?,
-            tolerance,
+    Select::table("shifts")
+        .columns(vec![
+            col("start_time"), col("end_time"), col("late_tolerance_minutes"),
+        ])
+        .where_eq("id", id)
+        .first(c, |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
         })
-    })
+        .ok()
+        .and_then(|(start, end, tolerance)| {
+            Some(ShiftInfo {
+                start_min: clock::parse_hhmm(&start)?,
+                end_min: clock::parse_hhmm(&end)?,
+                tolerance,
+            })
+        })
 }
 
 pub(crate) fn do_check_in(
@@ -86,11 +89,12 @@ pub(crate) fn do_check_in(
     let user_id = user["id"].as_i64().unwrap_or_default();
     let loc = validate_location(c, user, body, moment.unix,
         &format!("{} {}", moment.date, moment.hms))?;
-    let existing: Option<(i64, Option<String>)> = c.query_row(
-        "SELECT id,check_in_at FROM attendances WHERE user_id=?1 AND date=?2",
-        params![user_id, moment.date],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    ).ok();
+    let existing: Option<(i64, Option<String>)> = Select::table("attendances")
+        .columns(vec![col("id"), col("check_in_at")])
+        .where_eq("user_id", user_id)
+        .where_eq("date", moment.date.as_str())
+        .first(c, |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok();
     if let Some((_, Some(_))) = existing {
         return Err(api_resp(409, json!({"message":"Kamu sudah absen masuk hari ini."})));
     }
@@ -128,27 +132,38 @@ pub(crate) fn do_check_in(
     }
     let note = body["note"].as_str().map(str::trim).filter(|v| !v.is_empty())
         .map(str::to_string).or_else(|| if reason.is_empty() { None } else { Some(reason.clone()) });
-    let result = c.execute(
-        "INSERT INTO attendances(user_id,office_id,shift_id,date,check_in_at,
-           check_in_lat,check_in_lng,check_in_distance_m,status,late_minutes,
-           selfie_in_path,selfie_in_hash,device_id,face_score,face_verified,
-           face_template_hash_in,
-           note,outside_reason,outside_kind,is_outside_hours,approval_status,
-           created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,1,?20,?15,?16,?17,?18,?19,
-           datetime('now'),datetime('now'))",
-        params![user_id, loc.office_id, shift_id, moment.date,
-                format!("{} {}", moment.date, moment.hms),
-                loc.lat, loc.lng, loc.distance_m, status, late_minutes,
-                selfie.0, selfie.1, device, face_score,
-                note,
-                if outside_kind.is_some() { Some(reason.clone()) } else { None },
-                outside_kind,
-                if outside_kind.is_some() { 1 } else { 0 },
-                // Luar jam tidak final: menunggu keputusan atasan/admin.
-                if outside_kind.is_some() { "pending" } else { "approved" },
-                face_hash],
-    );
+    let result = Insert::into("attendances")
+        .value("user_id", user_id)
+        .value("office_id", loc.office_id)
+        .value("shift_id", shift_id)
+        .value("date", moment.date.as_str())
+        .value("check_in_at", format!("{} {}", moment.date, moment.hms))
+        .value("check_in_lat", loc.lat)
+        .value("check_in_lng", loc.lng)
+        .value("check_in_distance_m", loc.distance_m)
+        .value("status", status.as_str())
+        .value("late_minutes", late_minutes)
+        .value("selfie_in_path", selfie.0.as_str())
+        .value("selfie_in_hash", selfie.1.as_str())
+        .value("device_id", device.as_str())
+        .value("face_score", face_score)
+        .value("face_verified", 1i64)
+        .value("face_template_hash_in", face_hash.as_str())
+        .value("note", note.as_deref())
+        .value(
+            "outside_reason",
+            if outside_kind.is_some() { Some(reason.as_str()) } else { None },
+        )
+        .value("outside_kind", outside_kind)
+        .value("is_outside_hours", if outside_kind.is_some() { 1i64 } else { 0 })
+        // Luar jam tidak final: menunggu keputusan atasan/admin.
+        .value(
+            "approval_status",
+            if outside_kind.is_some() { "pending" } else { "approved" },
+        )
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .execute(c);
     match result {
         Ok(_) => {
             let id = c.last_insert_rowid();
@@ -209,20 +224,24 @@ struct AttendanceRow {
 }
 
 fn attendance_row(c: &rusqlite::Connection, user_id: i64, date: &str) -> Option<AttendanceRow> {
-    c.query_row(
-        "SELECT id,date,check_in_at,check_out_at,break_start_at,break_end_at,break_minutes,
-                shift_id,outside_reason,outside_kind,approval_status,
-                reviewed_by,reviewed_at,review_note
-         FROM attendances WHERE user_id=?1 AND date=?2",
-        params![user_id, date],
-        |r| Ok(AttendanceRow {
+    Select::table("attendances")
+        .columns(vec![
+            col("id"), col("date"), col("check_in_at"), col("check_out_at"),
+            col("break_start_at"), col("break_end_at"), col("break_minutes"),
+            col("shift_id"), col("outside_reason"), col("outside_kind"),
+            col("approval_status"), col("reviewed_by"), col("reviewed_at"),
+            col("review_note"),
+        ])
+        .where_eq("user_id", user_id)
+        .where_eq("date", date)
+        .first(c, |r| Ok(AttendanceRow {
             id: r.get(0)?, date: r.get(1)?, check_in_at: r.get(2)?, check_out_at: r.get(3)?,
             break_start_at: r.get(4)?, break_end_at: r.get(5)?, break_minutes: r.get(6)?,
             shift_id: r.get(7)?, outside_reason: r.get(8)?, outside_kind: r.get(9)?,
             approval_status: r.get(10)?, reviewed_by: r.get(11)?,
             reviewed_at: r.get(12)?, review_note: r.get(13)?,
-        }),
-    ).ok()
+        }))
+        .ok()
 }
 
 /// Baris absensi untuk pulang/istirahat: tanggal momen, atau kemarin
@@ -320,19 +339,29 @@ pub(crate) fn do_check_out(
         } else {
             (row.reviewed_by, row.reviewed_at.clone(), row.review_note.clone())
         };
-    let _ = c.execute(
-        "UPDATE attendances SET check_out_at=?1,check_out_lat=?2,check_out_lng=?3,
-           check_out_distance_m=?4,work_minutes=?5,selfie_out_path=?6,selfie_out_hash=?7,
-           outside_reason=?8,outside_kind=?9,outside_minutes=?10,is_outside_hours=?11,
-           approval_status=?12,reviewed_by=?13,reviewed_at=?14,review_note=?15,
-           face_template_hash_out=?17,
-           updated_at=datetime('now') WHERE id=?16",
-        params![format!("{} {}", moment.date, moment.hms), loc.lat, loc.lng, loc.distance_m,
-                work, selfie.0.clone(), selfie.1.clone(), outside_reason, outside_kind, outside_minutes,
-                if outside_minutes > 0 || outside_kind.is_some() { 1 } else { 0 },
-                approval_status, reviewed_by, reviewed_at, review_note, row.id,
-                face_hash_out],
-    );
+    let _ = Update::table("attendances")
+        .set("check_out_at", format!("{} {}", moment.date, moment.hms))
+        .set("check_out_lat", loc.lat)
+        .set("check_out_lng", loc.lng)
+        .set("check_out_distance_m", loc.distance_m)
+        .set("work_minutes", work)
+        .set("selfie_out_path", selfie.0.as_str())
+        .set("selfie_out_hash", selfie.1.as_str())
+        .set("outside_reason", outside_reason.as_deref())
+        .set("outside_kind", outside_kind.as_deref())
+        .set("outside_minutes", outside_minutes)
+        .set(
+            "is_outside_hours",
+            if outside_minutes > 0 || outside_kind.is_some() { 1i64 } else { 0 },
+        )
+        .set("approval_status", approval_status)
+        .set("reviewed_by", reviewed_by)
+        .set("reviewed_at", reviewed_at.as_deref())
+        .set("review_note", review_note.as_deref())
+        .set("face_template_hash_out", face_hash_out.as_str())
+        .set_expr("updated_at", now())
+        .where_eq("id", row.id)
+        .execute(c);
     db::notify(c, user_id,
         if approval_status == "pending" { "Absen pulang menunggu persetujuan" } else { "Absen pulang berhasil" },
         &format!("Absen pulang tercatat pukul {} WIB. Total kerja {work} menit.{}",
@@ -442,9 +471,11 @@ pub(crate) fn do_break_start(
         return Err(api_err_code(409, "break_already_taken",
             "Istirahat hari ini sudah selesai. Satu kali istirahat per hari."));
     }
-    let _ = c.execute(
-        "UPDATE attendances SET break_start_at=?1,updated_at=datetime('now') WHERE id=?2",
-        params![format!("{} {}", moment.date, moment.hms), row.id]);
+    let _ = Update::table("attendances")
+        .set("break_start_at", format!("{} {}", moment.date, moment.hms))
+        .set_expr("updated_at", now())
+        .where_eq("id", row.id)
+        .execute(c);
     db::notify(c, user_id, "Istirahat dimulai",
         &format!("Istirahat dimulai pukul {} WIB.", moment.hms), "attendance");
     Ok(attendance_json(c, row.id))
@@ -488,9 +519,12 @@ pub(crate) fn do_break_end(
     let day_diff = calendar::parse_date(&moment.date).map(|v| v.3).unwrap_or(0)
         - calendar::parse_date(&start_date).map(|v| v.3).unwrap_or(0);
     let break_minutes = (day_diff * 24 * 60 + moment.minutes - start_minutes).max(0);
-    let _ = c.execute(
-        "UPDATE attendances SET break_end_at=?1,break_minutes=?2,updated_at=datetime('now') WHERE id=?3",
-        params![format!("{} {}", moment.date, moment.hms), break_minutes, row.id]);
+    let _ = Update::table("attendances")
+        .set("break_end_at", format!("{} {}", moment.date, moment.hms))
+        .set("break_minutes", break_minutes)
+        .set_expr("updated_at", now())
+        .where_eq("id", row.id)
+        .execute(c);
     db::notify(c, user_id, "Istirahat selesai",
         &format!("Istirahat selesai pukul {} WIB. Durasi {break_minutes} menit.", moment.hms),
         "attendance");
@@ -520,10 +554,13 @@ pub async fn attendance_history(request: Request) -> Response {
     let month = month_param(&request);
     let (start, end) = month_range(&month);
     let c = db::conn();
-    let history = super::presenters::attendances_json(
+    let history = attendances_from(
         &c,
-        "WHERE a.user_id=?1 AND a.date>=?2 AND a.date<?3 ORDER BY a.date DESC",
-        &[&user_id, &start, &end],
+        attendance_select()
+            .where_eq("a.user_id", user_id)
+            .where_op("a.date", ">=", start.as_str())
+            .where_op("a.date", "<", end.as_str())
+            .order_by("a.date DESC"),
     );
     resp(200, json!({"month": month, "history": history}))
 }

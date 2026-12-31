@@ -17,7 +17,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+
+use crate::repositories::{Select, col, raw};
 use serde_json::{Value, json};
 
 use crate::domain::calendar;
@@ -29,24 +31,20 @@ fn round2(v: f64) -> f64 {
 
 pub fn holiday_dates(c: &Connection, month: &str) -> Vec<(String, String)> {
     let (start, end) = clock::month_range(month);
-    let mut out = Vec::new();
-    if let Ok(mut stmt) =
-        c.prepare_cached("SELECT date,name FROM holidays WHERE date>=?1 AND date<?2 ORDER BY date")
-    {
-        if let Ok(rows) = stmt.query_map(params![start, end], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        }) {
-            out = rows.filter_map(|r| r.ok()).collect();
-        }
-    }
-    out
+    Select::table("holidays")
+        .columns(vec![col("date"), col("name")])
+        .where_op("date", ">=", start.as_str())
+        .where_op("date", "<", end.as_str())
+        .order_by("date")
+        .get(c, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
 }
 
 pub fn is_holiday(c: &Connection, date: &str) -> Option<String> {
-    c.query_row("SELECT name FROM holidays WHERE date=?1", params![date], |r| {
-        r.get::<_, String>(0)
-    })
-    .ok()
+    Select::table("holidays")
+        .columns(vec![col("name")])
+        .where_eq("date", date)
+        .first(c, |r| r.get::<_, String>(0))
+        .ok()
 }
 
 struct MonthContext {
@@ -164,61 +162,72 @@ fn apply_attendance(data: &mut UserData, row: &AttendanceRow) {
     }
 }
 
-const ATTENDANCE_AGG_SELECT: &str = "SELECT user_id,date,status,late_minutes,work_minutes,
-        break_minutes,break_end_at
-     FROM attendances
-     WHERE date>=?1 AND date<?2 AND check_in_at IS NOT NULL
-       AND approval_status='approved'";
+fn attendance_select(start: &str, end: &str) -> Select {
+    Select::table("attendances")
+        .columns(vec![
+            col("user_id"), col("date"), col("status"), col("late_minutes"),
+            col("work_minutes"), col("break_minutes"), col("break_end_at"),
+        ])
+        .where_op("date", ">=", start)
+        .where_op("date", "<", end)
+        .where_expr("check_in_at IS NOT NULL")
+        .where_eq("approval_status", "approved")
+}
 
-const OVERTIME_SUM_SELECT: &str = "SELECT o.user_id,o.status,
-        COALESCE(SUM(o.hours),0),COALESCE(SUM(o.amount),0)
-     FROM overtimes o
-     LEFT JOIN attendances a ON a.id=o.attendance_id
-     WHERE o.date>=?1 AND o.date<?2
-       AND (o.attendance_id IS NULL OR a.approval_status='approved')";
+fn overtime_sum_select(start: &str, end: &str) -> Select {
+    Select::table("overtimes o")
+        .columns(vec![
+            col("o.user_id"), col("o.status"),
+            raw("COALESCE(SUM(o.hours),0)"), raw("COALESCE(SUM(o.amount),0)"),
+        ])
+        .join("LEFT JOIN attendances a ON a.id=o.attendance_id")
+        .where_op("o.date", ">=", start)
+        .where_op("o.date", "<", end)
+        .where_expr("(o.attendance_id IS NULL OR a.approval_status='approved')")
+}
+
+fn attendance_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttendanceRow> {
+    Ok((
+        r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+        r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
+        r.get::<_, Option<String>>(6)?,
+    ))
+}
+
+fn overtime_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, String, f64, i64)> {
+    Ok((
+        r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
+        r.get::<_, f64>(2)?, r.get::<_, i64>(3)?,
+    ))
+}
 
 pub fn recap(c: &Connection, user_id: i64, month: &str) -> Value {
     let ctx = month_context(c, month);
     let (start, end) = clock::month_range(month);
     let mut data = UserData::default();
 
-    if let Ok(mut stmt) = c.prepare_cached(&format!("{ATTENDANCE_AGG_SELECT} AND user_id=?3")) {
-        if let Ok(rows) = stmt.query_map(params![start, end, user_id], |r| {
-            Ok((
-                r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
-                r.get::<_, Option<String>>(6)?,
-            ))
-        }) {
-            for row in rows.filter_map(|r| r.ok()) {
-                apply_attendance(&mut data, &row);
-            }
-        }
+    for row in attendance_select(&start, &end)
+        .where_eq("user_id", user_id)
+        .get(c, attendance_row)
+    {
+        apply_attendance(&mut data, &row);
     }
 
-    if let Ok(mut stmt) = c.prepare_cached(
-        "SELECT start_date,end_date FROM leave_requests
-         WHERE user_id=?1 AND status='disetujui' AND start_date<?3 AND end_date>=?2",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![user_id, start, end], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        }) {
-            data.leave_ranges = rows.filter_map(|r| r.ok()).collect();
-        }
-    }
+    data.leave_ranges = Select::table("leave_requests")
+        .columns(vec![col("start_date"), col("end_date")])
+        .where_eq("user_id", user_id)
+        .where_eq("status", "disetujui")
+        .where_op("start_date", "<", end.as_str())
+        .where_op("end_date", ">=", start.as_str())
+        .get(c, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
 
-    if let Ok(mut stmt) = c.prepare_cached(&format!("{OVERTIME_SUM_SELECT} AND o.user_id=?3 GROUP BY o.status")) {
-        if let Ok(rows) = stmt.query_map(params![start, end, user_id], |r| {
-            Ok((
-                r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?, r.get::<_, i64>(3)?,
-            ))
-        }) {
-            for (_, status, hours, amount) in rows.filter_map(|r| r.ok()) {
-                data.overtime_hours.insert(status.clone(), hours);
-                data.overtime_amount.insert(status, amount);
-            }
-        }
+    for (_, status, hours, amount) in overtime_sum_select(&start, &end)
+        .where_eq("o.user_id", user_id)
+        .group_by("o.status")
+        .get(c, overtime_row)
+    {
+        data.overtime_hours.insert(status.clone(), hours);
+        data.overtime_amount.insert(status, amount);
     }
 
     build_recap(user_id, month, &ctx, &data)
@@ -232,46 +241,29 @@ pub fn recap_all(c: &Connection, month: &str, users: &[Value]) -> Vec<Value> {
     let (start, end) = clock::month_range(month);
     let mut by_user: HashMap<i64, UserData> = HashMap::new();
 
-    if let Ok(mut stmt) = c.prepare_cached(ATTENDANCE_AGG_SELECT) {
-        if let Ok(rows) = stmt.query_map(params![start, end], |r| {
-            Ok((
-                r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
-                r.get::<_, Option<String>>(6)?,
-            ))
-        }) {
-            for row in rows.filter_map(|r| r.ok()) {
-                apply_attendance(by_user.entry(row.0).or_default(), &row);
-            }
-        }
+    for row in attendance_select(&start, &end).get(c, attendance_row) {
+        apply_attendance(by_user.entry(row.0).or_default(), &row);
     }
 
-    if let Ok(mut stmt) = c.prepare_cached(
-        "SELECT user_id,start_date,end_date FROM leave_requests
-         WHERE status='disetujui' AND start_date<?2 AND end_date>=?1",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![start, end], |r| {
+    let leave_rows: Vec<(i64, String, String)> = Select::table("leave_requests")
+        .columns(vec![col("user_id"), col("start_date"), col("end_date")])
+        .where_eq("status", "disetujui")
+        .where_op("start_date", "<", end.as_str())
+        .where_op("end_date", ">=", start.as_str())
+        .get(c, |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-        }) {
-            for (user_id, s, e) in rows.filter_map(|r| r.ok()) {
-                by_user.entry(user_id).or_default().leave_ranges.push((s, e));
-            }
-        }
+        });
+    for (user_id, s, e) in leave_rows {
+        by_user.entry(user_id).or_default().leave_ranges.push((s, e));
     }
 
-    if let Ok(mut stmt) = c.prepare_cached(&format!("{OVERTIME_SUM_SELECT} GROUP BY o.user_id,o.status")) {
-        if let Ok(rows) = stmt.query_map(params![start, end], |r| {
-            Ok((
-                r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?, r.get::<_, i64>(3)?,
-            ))
-        }) {
-            for (user_id, status, hours, amount) in rows.filter_map(|r| r.ok()) {
-                let data = by_user.entry(user_id).or_default();
-                data.overtime_hours.insert(status.clone(), hours);
-                data.overtime_amount.insert(status, amount);
-            }
-        }
+    for (user_id, status, hours, amount) in overtime_sum_select(&start, &end)
+        .group_by("o.user_id,o.status")
+        .get(c, overtime_row)
+    {
+        let data = by_user.entry(user_id).or_default();
+        data.overtime_hours.insert(status.clone(), hours);
+        data.overtime_amount.insert(status, amount);
     }
 
     let empty = UserData::default();

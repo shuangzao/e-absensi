@@ -1,11 +1,12 @@
 //! Handler payroll dan laporan bulanan.
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::json;
 
 use super::common::*;
+use super::presenters::{attendance_select, attendances_from};
 use crate::infrastructure::settings;
+use crate::repositories::{Select, col, raw};
 use crate::services::db;
 
 // ---------- Payroll & laporan ----------
@@ -29,61 +30,62 @@ pub(crate) fn month_stats(c: &rusqlite::Connection, user_id: i64, month: &str) -
     // bukan satu query per angka. Absensi pending/ditolak dan
     // lembur terkait absensi non-final tidak dihitung.
     let (start, end) = month_range(month);
-    let attendance = c
-        .query_row(
-            "SELECT
-               COALESCE(SUM(check_in_at IS NOT NULL),0),
-               COALESCE(SUM(status='telat'),0),
-               COALESCE(SUM(late_minutes),0),
-               COALESCE(SUM(work_minutes),0),
-               COALESCE(SUM(break_minutes),0),
-               COALESCE(SUM(break_end_at IS NOT NULL),0)
-             FROM attendances
-             WHERE user_id=?1 AND date>=?2 AND date<?3
-               AND approval_status='approved'",
-            params![user_id, start, end],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
-                ))
-            },
-        )
+    // Agregat absensi final lewat builder (kolom raw ekspresi SUM).
+    let attendance = Select::table("attendances")
+        .columns(vec![
+            raw("COALESCE(SUM(check_in_at IS NOT NULL),0)"),
+            raw("COALESCE(SUM(status='telat'),0)"),
+            raw("COALESCE(SUM(late_minutes),0)"),
+            raw("COALESCE(SUM(work_minutes),0)"),
+            raw("COALESCE(SUM(break_minutes),0)"),
+            raw("COALESCE(SUM(break_end_at IS NOT NULL),0)"),
+        ])
+        .where_eq("user_id", user_id)
+        .where_op("date", ">=", start.as_str())
+        .where_op("date", "<", end.as_str())
+        .where_expr("approval_status='approved'")
+        .first(c, |r| {
+            Ok((
+                r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
+            ))
+        })
         .unwrap_or_default();
-    let leave_days: i64 = c
-        .query_row(
-            "SELECT COUNT(*) FROM leave_requests
-             WHERE user_id=?1 AND start_date>=?2 AND start_date<?3 AND status='disetujui'",
-            params![user_id, start, end],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+    let leave_days: i64 = Select::table("leave_requests")
+        .where_eq("user_id", user_id)
+        .where_op("start_date", ">=", start.as_str())
+        .where_op("start_date", "<", end.as_str())
+        .where_expr("status='disetujui'")
+        .count(c);
     let (mut overtime_hours_approved, mut overtime_amount_approved) = (0.0f64, 0i64);
     let (mut overtime_hours_pending, mut overtime_amount_pending) = (0.0f64, 0i64);
-    if let Ok(mut stmt) = c.prepare_cached(
-        "SELECT o.status,COALESCE(SUM(o.hours),0),COALESCE(SUM(o.amount),0)
-         FROM overtimes o
-         LEFT JOIN attendances a ON a.id=o.attendance_id
-         WHERE o.user_id=?1 AND o.date>=?2 AND o.date<?3
-           AND (o.attendance_id IS NULL OR a.approval_status='approved')
-         GROUP BY o.status",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![user_id, start, end], |r| {
+    // Agregat lembur per status JOIN absensi lewat builder.
+    let overtime_rows = Select::table("overtimes o")
+        .columns(vec![
+            col("o.status"),
+            raw("COALESCE(SUM(o.hours),0)"),
+            raw("COALESCE(SUM(o.amount),0)"),
+        ])
+        .join("LEFT JOIN attendances a ON a.id=o.attendance_id")
+        .where_eq("o.user_id", user_id)
+        .where_op("o.date", ">=", start.as_str())
+        .where_op("o.date", "<", end.as_str())
+        .where_expr("(o.attendance_id IS NULL OR a.approval_status='approved')")
+        .group_by("o.status")
+        .get(c, |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, i64>(2)?))
-        }) {
-            for (status, hours, amount) in rows.filter_map(|r| r.ok()) {
-                match status.as_str() {
-                    "disetujui" => {
-                        overtime_hours_approved = hours;
-                        overtime_amount_approved = amount;
-                    }
-                    "pending" => {
-                        overtime_hours_pending = hours;
-                        overtime_amount_pending = amount;
-                    }
-                    _ => {}
-                }
+        });
+    for (status, hours, amount) in overtime_rows {
+        match status.as_str() {
+            "disetujui" => {
+                overtime_hours_approved = hours;
+                overtime_amount_approved = amount;
             }
+            "pending" => {
+                overtime_hours_pending = hours;
+                overtime_amount_pending = amount;
+            }
+            _ => {}
         }
     }
     MonthStats {
@@ -153,15 +155,19 @@ pub async fn monthly_report(request: Request) -> Response {
     let c = db::conn();
     let s = month_stats(&c, user_id, &month);
     let (start, end) = month_range(&month);
-    let days = super::presenters::attendances_json(
+    let days = attendances_from(
         &c,
-        "WHERE a.user_id=?1 AND a.date>=?2 AND a.date<?3 ORDER BY a.date ASC",
-        &[&user_id, &start, &end],
+        attendance_select()
+            .where_eq("a.user_id", user_id)
+            .where_op("a.date", ">=", start.as_str())
+            .where_op("a.date", "<", end.as_str())
+            .order_by("a.date ASC"),
     );
-    let leave_count: i64 = c.query_row(
-        "SELECT COUNT(*) FROM leave_requests
-         WHERE user_id=?1 AND start_date>=?2 AND start_date<?3",
-        params![user_id, start, end], |r| r.get(0)).unwrap_or(0);
+    let leave_count: i64 = Select::table("leave_requests")
+        .where_eq("user_id", user_id)
+        .where_op("start_date", ">=", start.as_str())
+        .where_op("start_date", "<", end.as_str())
+        .count(&c);
     resp(200, json!({
         "month": month,
         "present": s.present_days, "late": s.late_days,

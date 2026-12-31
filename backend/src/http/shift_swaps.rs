@@ -2,8 +2,9 @@
 //! dan tanggapan rekan. Persetujuan akhir lewat /api/approvals.
 
 use laravel::prelude::*;
-use rusqlite::params;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use crate::repositories::{Select, col};
 
 use crate::application::shift_swaps;
 use crate::http::handlers::{auth, body_json, err_code, resp, unauthorized};
@@ -25,27 +26,21 @@ pub async fn list(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let items = shift_swaps::shift_swaps_json(
-        &c,
-        "WHERE w.requester_id=?1 OR w.target_user_id=?1 ORDER BY w.id DESC LIMIT 100",
-        &[&user_id],
-    );
+    let items = shift_swaps::shift_swaps_for_user(&c, user_id);
     // Assignment hasil tukar yang sudah disetujui (shift efektif per tanggal).
-    let mut assignments = Vec::new();
-    if let Ok(mut stmt) = c.prepare_cached(
-        "SELECT a.date,a.shift_id,s.name FROM shift_assignments a
-         JOIN shifts s ON s.id=a.shift_id WHERE a.user_id=?1 ORDER BY a.date DESC LIMIT 100",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![user_id], |r| {
+    let assignments: Vec<Value> = Select::table("shift_assignments a")
+        .columns(vec![col("a.date"), col("a.shift_id"), col("s.name")])
+        .join("JOIN shifts s ON s.id=a.shift_id")
+        .where_eq("a.user_id", user_id)
+        .order_by("a.date DESC")
+        .limit(100)
+        .get(&c, |r| {
             Ok(json!({
                 "date": r.get::<_, String>(0)?,
                 "shift_id": r.get::<_, i64>(1)?,
                 "shift_name": r.get::<_, String>(2)?,
             }))
-        }) {
-            assignments = rows.filter_map(|r| r.ok()).collect();
-        }
-    }
+        });
     resp(200, json!({"shift_swaps": items, "assignments": assignments}))
 }
 
@@ -54,13 +49,16 @@ pub async fn colleagues(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let mut items = Vec::new();
-    if let Ok(mut stmt) = c.prepare_cached(
-        "SELECT u.id,u.name,u.position,u.role,s.name,u.employee_number,u.avatar_path,u.division
-         FROM users u
-         LEFT JOIN shifts s ON s.id=u.shift_id WHERE u.id<>?1 ORDER BY u.name ASC LIMIT 200",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![user_id], |r| {
+    let items: Vec<Value> = Select::table("users u")
+        .columns(vec![
+            col("u.id"), col("u.name"), col("u.position"), col("u.role"), col("s.name"),
+            col("u.employee_number"), col("u.avatar_path"), col("u.division"),
+        ])
+        .join("LEFT JOIN shifts s ON s.id=u.shift_id")
+        .where_op("u.id", "<>", user_id)
+        .order_by("u.name ASC")
+        .limit(200)
+        .get(&c, |r| {
             Ok(json!({
                 "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?,
                 "position": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?,
@@ -70,10 +68,7 @@ pub async fn colleagues(request: Request) -> Response {
                     "avatars", r.get::<_, Option<String>>(6)?.as_deref()),
                 "division": r.get::<_, String>(7)?,
             }))
-        }) {
-            items = rows.filter_map(|r| r.ok()).collect();
-        }
-    }
+        });
     resp(200, json!({"colleagues": items}))
 }
 

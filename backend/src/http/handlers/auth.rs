@@ -1,12 +1,12 @@
 //! Handler autentikasi + profil/kantor/shift.
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::common::*;
 use crate::application::{recap, shift_swaps};
 use crate::domain::calendar;
+use crate::repositories::{Insert, Select, Update, col, now, query};
 use crate::services::{auth as authsvc, clock, db};
 
 pub async fn health() -> Response {
@@ -43,24 +43,27 @@ pub async fn register(request: Request) -> Response {
     }
     let c = db::conn();
     // Kantor & shift bawaan: yang pertama (seed). office_id/shift_id
-    // eksplisit dari body dihormati bila ada di database. Satu query.
-    let (office_id, shift_id) = c
-        .query_row(
-            "SELECT
-               COALESCE((SELECT id FROM offices WHERE id=?1),
-                        (SELECT id FROM offices ORDER BY id LIMIT 1)),
-               COALESCE((SELECT id FROM shifts WHERE id=?2),
-                        (SELECT id FROM shifts ORDER BY id LIMIT 1))",
-            params![body["office_id"].as_i64(), body["shift_id"].as_i64()],
-            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
-        )
-        .unwrap_or((None, None));
+    // eksplisit dari body dihormati bila ada di database.
+    let office_id = resolve_default_id(&c, "offices", body["office_id"].as_i64());
+    let shift_id = resolve_default_id(&c, "shifts", body["shift_id"].as_i64());
     let hash = authsvc::hash_password(password);
-    match c.execute(
-        "INSERT INTO users(name,username,email,password_hash,role,position,phone,address,division,office_id,shift_id,base_salary,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,'karyawan',?5,?6,?7,?8,?9,?10,?11,datetime('now'),datetime('now'))",
-        params![name, username, email, hash, position, phone, address, division, office_id, shift_id, db::default_base_salary()],
-    ) {
+    match Insert::into("users")
+        .value("name", name)
+        .value("username", username.as_str())
+        .value("email", email)
+        .value("password_hash", hash)
+        .value("role", "karyawan")
+        .value("position", position)
+        .value("phone", phone)
+        .value("address", address)
+        .value("division", division)
+        .value("office_id", office_id)
+        .value("shift_id", shift_id)
+        .value("base_salary", db::default_base_salary())
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .execute(&c)
+    {
         Ok(_) => {
             let id = c.last_insert_rowid();
             db::ensure_employee_number(&c, id);
@@ -81,11 +84,7 @@ pub async fn login(request: Request) -> Response {
         .unwrap_or_default().trim().to_lowercase();
     let password = body["password"].as_str().unwrap_or_default();
     let c = db::conn();
-    let row = c.query_row(
-        "SELECT id,password_hash FROM users WHERE username=?1 OR email=?1",
-        params![ident],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-    );
+    let row = find_login_user(&c, &ident);
     let verified = match &row {
         Ok((_, hash)) => authsvc::verify_password(password, hash),
         Err(_) => {
@@ -159,15 +158,16 @@ pub async fn google_login(request: Request) -> Response {
     let name = claims["name"].as_str().unwrap_or_default().trim();
     let name = if name.is_empty() { email.split('@').next().unwrap_or("Pengguna") } else { name };
     let c = db::conn();
-    let existing: Option<i64> = c.query_row(
-        "SELECT id FROM users WHERE google_sub=?1", params![sub], |r| r.get(0)).ok()
-        .or_else(|| c.query_row(
-            "SELECT id FROM users WHERE email=?1", params![email], |r| r.get(0)).ok());
+    let existing: Option<i64> = user_id_by(&c, "google_sub", &sub)
+        .or_else(|| user_id_by(&c, "email", &email));
     let user_id = match existing {
         Some(id) => {
-            let _ = c.execute(
-                "UPDATE users SET google_sub=?1,email=?2,updated_at=datetime('now') WHERE id=?3",
-                params![sub, email, id]);
+            let _ = Update::table("users")
+                .set("google_sub", sub.as_str())
+                .set("email", email.as_str())
+                .set_expr("updated_at", now())
+                .where_eq("id", id)
+                .execute(&c);
             id
         }
         None => {
@@ -176,13 +176,12 @@ pub async fn google_login(request: Request) -> Response {
                 .collect::<String>().to_lowercase();
             let base = if base.len() < 3 { format!("{base}user") } else { base };
             // Username yang sudah dipakai dengan awalan sama, satu query.
-            let taken: std::collections::HashSet<String> = c
-                .prepare_cached("SELECT username FROM users WHERE username LIKE ?1")
-                .and_then(|mut stmt| {
-                    stmt.query_map(params![format!("{base}%")], |r| r.get::<_, String>(0))
-                        .map(|rows| rows.filter_map(|r| r.ok()).collect())
-                })
-                .unwrap_or_default();
+            let taken: std::collections::HashSet<String> = Select::table("users")
+                .columns(vec![col("username")])
+                .where_op("username", " LIKE ", format!("{base}%"))
+                .get(&c, |r| r.get::<_, String>(0))
+                .into_iter()
+                .collect();
             let mut username = base.clone();
             let mut suffix = 1;
             while taken.contains(&username) {
@@ -190,12 +189,21 @@ pub async fn google_login(request: Request) -> Response {
                 username = format!("{base}{suffix}");
             }
             let unusable = authsvc::hash_password(&authsvc::random_token());
-            match c.execute(
-                "INSERT INTO users(name,username,email,password_hash,google_sub,role,position,office_id,shift_id,base_salary,created_at,updated_at)
-                 VALUES(?1,?2,?3,?4,?5,'karyawan','Karyawan',
-                   (SELECT id FROM offices ORDER BY id LIMIT 1),
-                   (SELECT id FROM shifts ORDER BY id LIMIT 1),?6,datetime('now'),datetime('now'))",
-                params![name, username, email, unusable, sub, db::default_base_salary()]) {
+            match Insert::into("users")
+                .value("name", name)
+                .value("username", username.as_str())
+                .value("email", email.as_str())
+                .value("password_hash", unusable)
+                .value("google_sub", sub.as_str())
+                .value("role", "karyawan")
+                .value("position", "Karyawan")
+                .value("office_id", resolve_default_id(&c, "offices", None))
+                .value("shift_id", resolve_default_id(&c, "shifts", None))
+                .value("base_salary", db::default_base_salary())
+                .expr("created_at", now())
+                .expr("updated_at", now())
+                .execute(&c)
+            {
                 Ok(_) => {
                     let id = c.last_insert_rowid();
                     db::ensure_employee_number(&c, id);
@@ -221,10 +229,9 @@ pub async fn me(request: Request) -> Response {
             let effective_shift = shift_swaps::effective_shift_id(
                 &c, user["id"].as_i64().unwrap_or_default(), &today);
             let shift = effective_shift.map(|id| shift_json(&c, id)).unwrap_or(json!(null));
-            let face_enrolled: bool = c.query_row(
-                "SELECT COUNT(*) FROM face_templates WHERE user_id=?1",
-                params![user["id"].as_i64().unwrap_or_default()], |r| r.get::<_, i64>(0))
-                .map(|n| n > 0).unwrap_or(false);
+            let face_enrolled: bool = Select::table("face_templates")
+                .where_eq("user_id", user["id"].as_i64().unwrap_or_default())
+                .exists(&c);
             let holiday = recap::is_holiday(&c, &today);
             resp(200, json!({"user": user_json(&c, user["id"].as_i64().unwrap_or_default()),
                 "office": office, "shift": shift, "face_enrolled": face_enrolled,
@@ -250,4 +257,51 @@ pub async fn shifts(request: Request) -> Response {
     }
     let c = db::conn();
     resp(200, json!({"shifts": shifts_json(&c)}))
+}
+
+// ---------- Repository lokal ----------
+
+/// Id eksplisit bila ada di tabel, selain itu baris pertama
+/// (seed). `table` hanya "offices"/"shifts" dari pemanggil internal.
+fn resolve_default_id(
+    c: &rusqlite::Connection,
+    table: &'static str,
+    requested: Option<i64>,
+) -> Option<i64> {
+    if let Some(id) = requested {
+        if Select::table(table).where_eq("id", id).exists(c) {
+            return Some(id);
+        }
+    }
+    Select::table(table)
+        .columns(vec![col("id")])
+        .order_by("id")
+        .first(c, |r| r.get::<_, i64>(0))
+        .ok()
+}
+
+/// Id pengguna menurut kolom unik (`google_sub`/`email`, internal).
+fn user_id_by(c: &rusqlite::Connection, column: &'static str, value: &str) -> Option<i64> {
+    Select::table("users")
+        .columns(vec![col("id")])
+        .where_eq(column, value)
+        .first(c, |r| r.get(0))
+        .ok()
+}
+
+/// Pengguna untuk login menurut username ATAU email.
+///
+/// Kompleks: kondisi OR dengan satu parameter yang sama tidak bisa
+/// disusun builder (where digabung AND), jadi lewat complex_first
+/// di helper repository ini saja.
+fn find_login_user(
+    c: &rusqlite::Connection,
+    ident: &str,
+) -> rusqlite::Result<(i64, String)> {
+    query::complex_first(
+        c,
+        "SELECT id,password_hash FROM users WHERE username=?1 OR email=?1",
+        &[&ident],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+    )
 }

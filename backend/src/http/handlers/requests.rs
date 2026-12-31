@@ -2,8 +2,9 @@
 //! lampiran opsional (PDF/DOCX/gambar, maks 5 MB).
 
 use laravel::prelude::*;
-use rusqlite::params;
 use serde_json::{Value, json};
+
+use crate::repositories::{Insert, Select, col, now, query};
 
 use super::common::*;
 use crate::application::overtime as overtime_app;
@@ -72,10 +73,22 @@ fn attachment_fields(
 
 // ---------- Izin / cuti ----------
 
-const LEAVE_SELECT: &str = "SELECT l.id,l.type,l.start_date,l.end_date,l.reason,l.status,
-        l.created_at,l.reviewed_by,l.reviewed_at,l.review_note,l.user_id,
-        l.attachment_name,l.attachment_path,l.attachment_mime,u.name
-     FROM leave_requests l JOIN users u ON u.id=l.user_id";
+/// Kolom presenter izin; satu sumber untuk builder maupun
+/// helper kompleks lama di bawah.
+const LEAVE_COLUMNS: &[&str] = &[
+    "l.id", "l.type", "l.start_date", "l.end_date", "l.reason", "l.status",
+    "l.created_at", "l.reviewed_by", "l.reviewed_at", "l.review_note",
+    "l.user_id", "l.attachment_name", "l.attachment_path",
+    "l.attachment_mime", "u.name",
+];
+
+/// Repository lokal: query izin JOIN pengguna. Pemanggil menyusun
+/// filter/urutan lewat builder, bukan SQL mentah.
+fn leave_select() -> Select {
+    Select::table("leave_requests l")
+        .columns(LEAVE_COLUMNS.iter().map(|c| col(c)).collect())
+        .join("JOIN users u ON u.id=l.user_id")
+}
 
 fn leave_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let (attachment_name, attachment_url, attachment_mime) = attachment_fields(
@@ -100,24 +113,28 @@ fn leave_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(crate) fn leave_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(&format!("{LEAVE_SELECT} WHERE l.id=?1"), params![id], leave_from_row)
+    leave_select()
+        .where_eq("l.id", id)
+        .first(c, leave_from_row)
         .unwrap_or_else(|_| json!(null))
 }
 
-/// Daftar izin satu query; `where_order` potongan SQL internal tetap.
+/// Daftar izin satu query untuk pemanggil lama (admin/approvals)
+/// yang masih menyusun `where_order` internal tetap (bukan masukan
+/// pengguna). Pemanggil di modul ini memakai builder `leave_select`.
 pub(crate) fn leaves_json(
     c: &rusqlite::Connection,
     where_order: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
-    let sql = format!("{LEAVE_SELECT} {where_order}");
-    match c.prepare_cached(&sql) {
-        Ok(mut stmt) => stmt
-            .query_map(params, leave_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    // Kompleks: JOIN pengguna dengan potongan WHERE/ORDER dinamis
+    // dari pemanggil lama; lewat complex_get di helper ini saja.
+    let sql = format!(
+        "SELECT {} FROM leave_requests l \
+         JOIN users u ON u.id=l.user_id {where_order}",
+        LEAVE_COLUMNS.join(",")
+    );
+    query::complex_get(c, &sql, params, leave_from_row)
 }
 
 pub async fn create_leave(request: Request) -> Response {
@@ -138,10 +155,12 @@ pub async fn create_leave(request: Request) -> Response {
         return resp(422, json!({"message":"Alasan wajib diisi."}));
     }
     let c = db::conn();
-    let overlap: i64 = c.query_row(
-        "SELECT COUNT(*) FROM leave_requests WHERE user_id=?1 AND status!='ditolak'
-           AND start_date<=?3 AND end_date>=?2",
-        params![user_id, start, end], |r| r.get(0)).unwrap_or(0);
+    let overlap: i64 = Select::table("leave_requests")
+        .where_eq("user_id", user_id)
+        .where_expr("status!='ditolak'")
+        .where_op("start_date", "<=", end)
+        .where_op("end_date", ">=", start)
+        .count(&c);
     if overlap > 0 {
         return resp(409, json!({"message":"Sudah ada pengajuan izin/cuti pada tanggal tersebut."}));
     }
@@ -153,12 +172,20 @@ pub async fn create_leave(request: Request) -> Response {
         Some(a) => (Some(a.name.as_str()), Some(a.path.as_str()), Some(a.mime.as_str())),
         None => (None, None, None),
     };
-    match c.execute(
-        "INSERT INTO leave_requests(user_id,type,start_date,end_date,reason,status,
-           attachment_name,attachment_path,attachment_mime,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8,datetime('now'),datetime('now'))",
-        params![user_id, kind, start, end, reason, att_name, att_path, att_mime],
-    ) {
+    match Insert::into("leave_requests")
+        .value("user_id", user_id)
+        .value("type", kind.as_str())
+        .value("start_date", start)
+        .value("end_date", end)
+        .value("reason", reason)
+        .value("status", "pending")
+        .value("attachment_name", att_name)
+        .value("attachment_path", att_path)
+        .value("attachment_mime", att_mime)
+        .expr("created_at", now())
+        .expr("updated_at", now())
+        .execute(&c)
+    {
         Ok(_) => {
             let id = c.last_insert_rowid();
             db::notify(&c, user_id, "Pengajuan terkirim",
@@ -182,20 +209,37 @@ pub async fn list_leave(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let items = leaves_json(&c, "WHERE l.user_id=?1 ORDER BY l.id DESC LIMIT 100", &[&user_id]);
+    let items = leave_select()
+        .where_eq("l.user_id", user_id)
+        .order_by("l.id DESC")
+        .limit(100)
+        .get(&c, leave_from_row);
     resp(200, json!({"leave_requests": items.clone(), "leaves": items}))
 }
 
 // ---------- Lembur ----------
 
-const OVERTIME_SELECT: &str = "SELECT o.id,o.date,o.start_time,o.end_time,o.hours,o.reason,
-        o.status,o.amount,o.created_at,o.reviewed_by,o.reviewed_at,o.review_note,o.user_id,
-        o.source,o.attendance_id,o.minutes,o.evidence_selfie_path,o.evidence_selfie_hash,
-        o.evidence_lat,o.evidence_lng,
-        o.base_salary_snapshot,o.rate_divisor,o.first_multiplier,o.next_multiplier,o.hourly_rate,
-        o.first_hours,o.next_hours,o.first_amount,o.next_amount,
-        o.attachment_name,o.attachment_path,o.attachment_mime,u.name
-     FROM overtimes o JOIN users u ON u.id=o.user_id";
+/// Kolom presenter lembur; satu sumber untuk builder maupun
+/// helper kompleks lama di bawah.
+const OVERTIME_COLUMNS: &[&str] = &[
+    "o.id", "o.date", "o.start_time", "o.end_time", "o.hours", "o.reason",
+    "o.status", "o.amount", "o.created_at", "o.reviewed_by",
+    "o.reviewed_at", "o.review_note", "o.user_id",
+    "o.source", "o.attendance_id", "o.minutes", "o.evidence_selfie_path",
+    "o.evidence_selfie_hash", "o.evidence_lat", "o.evidence_lng",
+    "o.base_salary_snapshot", "o.rate_divisor", "o.first_multiplier",
+    "o.next_multiplier", "o.hourly_rate",
+    "o.first_hours", "o.next_hours", "o.first_amount", "o.next_amount",
+    "o.attachment_name", "o.attachment_path", "o.attachment_mime", "u.name",
+];
+
+/// Repository lokal: query lembur JOIN pengguna. Pemanggil menyusun
+/// filter/urutan lewat builder, bukan SQL mentah.
+fn overtime_select() -> Select {
+    Select::table("overtimes o")
+        .columns(OVERTIME_COLUMNS.iter().map(|c| col(c)).collect())
+        .join("JOIN users u ON u.id=o.user_id")
+}
 
 fn overtime_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let amount = r.get::<_, i64>(7)?;
@@ -252,24 +296,28 @@ fn overtime_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(crate) fn overtime_json(c: &rusqlite::Connection, id: i64) -> Value {
-    c.query_row(&format!("{OVERTIME_SELECT} WHERE o.id=?1"), params![id], overtime_from_row)
+    overtime_select()
+        .where_eq("o.id", id)
+        .first(c, overtime_from_row)
         .unwrap_or_else(|_| json!(null))
 }
 
-/// Daftar lembur satu query; `where_order` potongan SQL internal tetap.
+/// Daftar lembur satu query untuk pemanggil lama (admin/approvals)
+/// yang masih menyusun `where_order` internal tetap (bukan masukan
+/// pengguna). Pemanggil di modul ini memakai builder `overtime_select`.
 pub(crate) fn overtimes_json(
     c: &rusqlite::Connection,
     where_order: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
-    let sql = format!("{OVERTIME_SELECT} {where_order}");
-    match c.prepare_cached(&sql) {
-        Ok(mut stmt) => stmt
-            .query_map(params, overtime_from_row)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    // Kompleks: JOIN pengguna dengan potongan WHERE/ORDER dinamis
+    // dari pemanggil lama; lewat complex_get di helper ini saja.
+    let sql = format!(
+        "SELECT {} FROM overtimes o \
+         JOIN users u ON u.id=o.user_id {where_order}",
+        OVERTIME_COLUMNS.join(",")
+    );
+    query::complex_get(c, &sql, params, overtime_from_row)
 }
 
 pub async fn create_overtime(request: Request) -> Response {
@@ -341,6 +389,10 @@ pub async fn list_overtime(request: Request) -> Response {
     let Some(user) = auth(&request) else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
-    let items = overtimes_json(&c, "WHERE o.user_id=?1 ORDER BY o.id DESC LIMIT 100", &[&user_id]);
+    let items = overtime_select()
+        .where_eq("o.user_id", user_id)
+        .order_by("o.id DESC")
+        .limit(100)
+        .get(&c, overtime_from_row);
     resp(200, json!({"overtimes": items}))
 }
