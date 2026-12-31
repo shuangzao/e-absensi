@@ -80,10 +80,9 @@ import org.osmdroid.views.overlay.Polygon
         binding.recenter.setOnClickListener { Anim.press(it); fitMap() }
         applySafeInsets()
         // Sheet sticky: mulai di peek, tidak bisa disembunyikan.
-        BottomSheetBehavior.from(binding.officeSheet).apply {
-            isHideable = false
-            state = BottomSheetBehavior.STATE_COLLAPSED
-        }
+        val sheetBehavior = BottomSheetBehavior.from(binding.officeSheet)
+        sheetBehavior.isHideable = false
+        sheetBehavior.state = BottomSheetBehavior.STATE_COLLAPSED
         setupMap()
         // Cache dulu supaya peta langsung tampil, lalu segarkan.
         val cached = repo.cachedOffices()
