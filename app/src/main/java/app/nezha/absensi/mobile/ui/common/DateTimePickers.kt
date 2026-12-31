@@ -657,9 +657,9 @@ class TimePickerSheet : AppSheet() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
         }
         hourWheel.layoutParams =
-            LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(hourWheel.dp(88), ViewGroup.LayoutParams.WRAP_CONTENT)
         minuteWheel.layoutParams =
-            LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(minuteWheel.dp(88), ViewGroup.LayoutParams.WRAP_CONTENT)
         wheelRow.addView(hourWheel)
         wheelRow.addView(TextView(ctx).apply {
             text = ":"; textSize = 26f; typeface = Typeface.DEFAULT_BOLD
