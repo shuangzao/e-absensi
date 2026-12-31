@@ -22,6 +22,6 @@ pub use api::{
 };
 pub use common::ADMIN_COOKIE;
 pub use pages::{
-    approvals_page, attendance_page, dashboard_page, employees_page, holidays_page, login,
+    approvals_page, attendance_page, dashboard_page, employees_page, holidays_page, hr_page, login,
     login_page, logout, offices_page, reports_page, settings_page, shifts_page,
 };

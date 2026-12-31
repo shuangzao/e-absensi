@@ -195,3 +195,24 @@ pub async fn settings_page(request: Request) -> Response {
     )
     .into_response()
 }
+
+pub async fn hr_page(request: Request) -> Response {
+    if let Err(r) = require_admin(&request).await {
+        return r;
+    }
+    let slug = request.path().trim_start_matches("/admin/hr/").trim_matches('/');
+    let component = match slug {
+        "divisions" => "Admin/Hr/Divisions",
+        "tasks" => "Admin/Hr/Tasks",
+        "announcements" => "Admin/Hr/Announcements",
+        "documents" => "Admin/Hr/Documents",
+        "reimbursements" => "Admin/Hr/Reimbursements",
+        "assets" => "Admin/Hr/Assets",
+        "surveys" => "Admin/Hr/Surveys",
+        "payslips" => "Admin/Hr/Payslips",
+        "wfh" => "Admin/Hr/Wfh",
+        "audit" => "Admin/Hr/Audit",
+        _ => return redirect("/admin"),
+    };
+    inertia::render(component, props! {}).into_response()
+}
