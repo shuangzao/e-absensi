@@ -10,9 +10,16 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
  *  langsung terbuka penuh tanpa setengah. */
 abstract class AppSheet : BottomSheetDialogFragment() {
     override fun getTheme(): Int = app.nezha.absensi.mobile.R.style.Theme_Absensi_BottomSheet
+    private var toastHost: ViewGroup? = null
     override fun onStart() {
         super.onStart()
         val dialog = dialog as? BottomSheetDialog ?: return
+        // Daftarkan decor window sheet ini sebagai host toast teratas,
+        // supaya toast tidak ketutupan sheet (window dialog terpisah).
+        (dialog.window?.decorView as? ViewGroup)?.let { host ->
+            toastHost = host
+            AppToast.registerSheetHost(host)
+        }
         val sheet = dialog.findViewById<View>(
             com.google.android.material.R.id.design_bottom_sheet) ?: return
         sheet.setBackgroundResource(android.R.color.transparent)
@@ -43,6 +50,11 @@ abstract class AppSheet : BottomSheetDialogFragment() {
             }
             walk(root)
         }
+    }
+    override fun onDestroyView() {
+        toastHost?.let { AppToast.unregisterSheetHost(it) }
+        toastHost = null
+        super.onDestroyView()
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
