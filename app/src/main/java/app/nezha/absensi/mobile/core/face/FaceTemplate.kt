@@ -55,8 +55,16 @@ object FaceTemplate {
     /**
      * Nilai frame: tepat satu wajah, cukup besar, menghadap kamera,
      * mata terbuka. Bila lolos, template siap dikirim.
+     *
+     * [formal] = foto pendaftaran/ganti wajah standar formal:
+     * sudut Euler lebih ketat (lurus), mata wajib terbuka lebar,
+     * senyum tidak berlebihan, mulut tertutup (bila kontur bibir
+     * terbaca). Pesan penolakan spesifik per sebab supaya pengguna
+     * tahu persis yang harus diperbaiki. Selfie absen tidak formal
+     * (cukup wajah pas + liveness kedip) agar tidak menyulitkan.
      */
-    fun assess(faces: List<Face>, frameWidth: Int, frameHeight: Int): Assessment {
+    fun assess(faces: List<Face>, frameWidth: Int, frameHeight: Int,
+               formal: Boolean = false): Assessment {
         if (faces.isEmpty())
             return Assessment(false, "Wajah belum terdeteksi", frameWidth = frameWidth, frameHeight = frameHeight)
         if (faces.size > 1)
@@ -75,9 +83,24 @@ object FaceTemplate {
         val frameShort = minOf(frameWidth, frameHeight).coerceAtLeast(1)
         if (box.width() < frameShort * 0.32f)
             return bad("Dekatkan wajah ke kamera")
-        if (abs(face.headEulerAngleY) > 22f || abs(face.headEulerAngleZ) > 22f ||
-            abs(face.headEulerAngleX) > 20f)
-            return bad("Hadapkan wajah lurus ke kamera")
+        // Formal: kepala lurus (Euler Y/Z/X kecil). Pesan menyebut
+        // arah yang salah, bukan sekadar "belum pas".
+        val limitY = if (formal) 12f else 22f
+        val limitZ = if (formal) 10f else 22f
+        val limitX = if (formal) 12f else 20f
+        if (abs(face.headEulerAngleY) > limitY)
+            return bad(if (formal)
+                "Wajah menoleh, luruskan menghadap kamera"
+                else "Hadapkan wajah lurus ke kamera")
+        if (abs(face.headEulerAngleZ) > limitZ)
+            return bad(if (formal)
+                "Kepala miring, tegakkan kepala lurus"
+                else "Hadapkan wajah lurus ke kamera")
+        if (abs(face.headEulerAngleX) > limitX)
+            return bad(if (formal)
+                if (face.headEulerAngleX > 0) "Kepala terlalu mendongak, luruskan"
+                else "Kepala terlalu menunduk, luruskan"
+                else "Hadapkan wajah lurus ke kamera")
         // Wajah wajib di tengah lingkaran: foto/wajah di pinggir
         // frame (mis. layar HP lain di samping) tidak lolos.
         val cx = box.exactCenterX() / frameWidth.coerceAtLeast(1)
@@ -86,9 +109,34 @@ object FaceTemplate {
             return bad("Posisikan wajah di tengah lingkaran")
         if (eyesClosed)
             return bad("Buka mata dan lihat ke kamera")
+        if (formal) {
+            // Mata wajib terbuka lebar (bukan setengah terpejam).
+            // Frame kedip liveness tetap terbaca eyesClosed di atas,
+            // jadi alur kedip tidak terganggu.
+            if (!eyesOpen)
+                return bad("Buka mata lebih lebar dan lihat ke kamera")
+            // Senyum berlebihan ditolak untuk foto formal; senyum
+            // tipis tetap boleh (ambang 0,75 probabilitas ML Kit).
+            val smile = face.smilingProbability
+            if (smile != null && smile > 0.75f)
+                return bad("Senyum terlalu lebar, rilekskan wajah")
+            // Mulut tertutup: jarak vertikal kontur bibir atas-bawah
+            // relatif tinggi wajah. Hanya dinilai bila kedua kontur
+            // terbaca; bila tidak, tidak mengarang penolakan.
+            val upper = face.getContour(FaceContour.UPPER_LIP_BOTTOM)?.points
+            val lower = face.getContour(FaceContour.LOWER_LIP_TOP)?.points
+            if (!upper.isNullOrEmpty() && !lower.isNullOrEmpty() &&
+                box.height() > 0) {
+                val upperY = upper.maxOf { it.y }
+                val lowerY = lower.minOf { it.y }
+                if ((lowerY - upperY) / box.height() > 0.045f)
+                    return bad("Tutup mulut untuk foto formal")
+            }
+        }
         val template = build(face) ?: return bad(
             "Cahaya kurang terang, coba tempat lebih terang")
-        return Assessment(true, "Wajah terdeteksi", template, detail(face),
+        return Assessment(true, "Wajah terdeteksi", template,
+            detail(face, formal),
             faceBox = box, frameWidth = frameWidth, frameHeight = frameHeight,
             faceCount = 1, eyesOpen = eyesOpen, eyesClosed = eyesClosed)
     }
@@ -127,7 +175,7 @@ object FaceTemplate {
     }
 
     /** Detail landmark bernama, untuk server yang ingin memverifikasi per titik. */
-    fun detail(face: Face): JsonObject {
+    fun detail(face: Face, formal: Boolean = false): JsonObject {
         val box = face.boundingBox
         val landmarks = JsonObject()
         LANDMARKS.forEachIndexed { i, type ->
@@ -141,6 +189,15 @@ object FaceTemplate {
             add("landmarks", landmarks)
             addProperty("template_version", 1)
             addProperty("source", "mlkit-face-detection")
+            addProperty("formal", formal)
+            addProperty("euler_x", face.headEulerAngleX)
+            addProperty("euler_y", face.headEulerAngleY)
+            addProperty("euler_z", face.headEulerAngleZ)
+            face.smilingProbability?.let { addProperty("smiling_probability", it) }
+            face.leftEyeOpenProbability?.let {
+                addProperty("left_eye_open_probability", it) }
+            face.rightEyeOpenProbability?.let {
+                addProperty("right_eye_open_probability", it) }
         }
     }
 

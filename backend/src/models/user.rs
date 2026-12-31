@@ -1,6 +1,6 @@
+use crate::models::{Attendance, FaceTemplate, LeaveRequest, Notification, Overtime, Token};
 use laravel::model::{HasMany, model};
 use laravel::time::Timestamp;
-use crate::models::{Attendance, FaceTemplate, LeaveRequest, Notification, Overtime, Token};
 #[model]
 pub struct User {
     pub id: i64,
@@ -24,6 +24,7 @@ pub struct User {
     pub office_id: Option<i64>,
     pub shift_id: Option<i64>,
     pub supervisor_id: Option<i64>,
+    pub division_id: Option<i64>,
     #[default]
     pub base_salary: i64,
     pub device_id: Option<String>,

@@ -7,6 +7,8 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
+import okhttp3.ResponseBody
 
 /** Endpoint E-ABSENSI. Respons JsonElement diparsing toleran di JsonParse. */
 interface Api {
@@ -63,4 +65,34 @@ interface Api {
     /** Lepas token FCM saat keluar: {token}. */
     @POST("api/push-token/unregister") suspend fun unregisterPushToken(
         @Body body: JsonObject): JsonElement
+
+    // ---- HR generik v0.2.0 ----
+    /** Daftar resource HR: wfh/tasks/progress/announcements/documents/
+     *  reimbursements/assets/surveys/overtime-attendance/dll. */
+    @GET("api/hr/{resource}") suspend fun hrList(
+        @Path("resource") resource: String): JsonElement
+    @POST("api/hr/{resource}") suspend fun hrCreate(
+        @Path("resource") resource: String, @Body body: JsonObject): JsonElement
+    @POST("api/hr/{resource}/{id}/approve") suspend fun hrApprove(
+        @Path("resource") resource: String, @Path("id") id: Long,
+        @Body body: JsonObject = JsonObject()): JsonElement
+    @POST("api/hr/{resource}/{id}/reject") suspend fun hrReject(
+        @Path("resource") resource: String, @Path("id") id: Long,
+        @Body body: JsonObject = JsonObject()): JsonElement
+
+    // ---- slip gaji (terkunci wajah+PIN) ----
+    @GET("api/payslips") suspend fun payslips(): JsonElement
+    /** Buka slip: {pin, face_verified, face_template?}. */
+    @POST("api/payslips/{id}/unlock") suspend fun payslipUnlock(
+        @Path("id") id: Long, @Body body: JsonObject): JsonElement
+    /** Unduh PDF slip sesudah unlock (token unlock bila server minta). */
+    @Streaming @GET("api/payslips/{id}/pdf") suspend fun payslipPdf(
+        @Path("id") id: Long,
+        @Query("unlock_token") unlockToken: String? = null): ResponseBody
+
+    // ---- chat XMPP ----
+    /** {token,jid,websocket_url,domain}. */
+    @GET("api/xmpp/token") suspend fun xmppToken(): JsonElement
+    /** {contacts:[{id,name,position,jid}],rooms:[{id,name,jid}]}. */
+    @GET("api/xmpp/contacts") suspend fun xmppContacts(): JsonElement
 }

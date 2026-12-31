@@ -15,7 +15,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             Some(token) => users::user_by_token(token.trim()).await,
             None => None,
         }
-        .filter(|user| user["role"].as_str() == Some("admin"));
+        .filter(|user| {
+            crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default())
+                .is_admin_like()
+        });
         Ok(props! {
             name => "E-Absensi Admin",
             auth => json!({ "user": user }),

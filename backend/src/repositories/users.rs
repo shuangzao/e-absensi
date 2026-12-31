@@ -6,6 +6,7 @@ use laravel::db::{self, col, values};
 use serde_json::{Value, json};
 
 use super::now_string;
+use crate::domain::rbac::Role;
 use crate::models::{FaceTemplate, Token, User};
 use crate::services::{auth as authsvc, clock, files};
 
@@ -34,6 +35,8 @@ struct UserRow {
     phone: String,
     address: String,
     division: String,
+    division_id: Option<i64>,
+    division_name: Option<String>,
     sup_id: Option<i64>,
     sup_name: Option<String>,
     sup_username: Option<String>,
@@ -74,14 +77,19 @@ impl UserRow {
             "face_enrolled": self.face_template_id.is_some(),
             "supervisor_id": self.supervisor_id,
             "subordinate_count": subordinate_count,
-            "is_supervisor": subordinate_count > 0 || self.role == "atasan",
+            "is_supervisor": subordinate_count > 0
+                || Role::parse(&self.role).can_approve(),
+            "role_canonical": Role::parse(&self.role).as_str(),
+            "permissions": Role::parse(&self.role).permissions(),
             "face_pin_set": self.pin_hash.is_some(),
             "pending_face_change": self.pending_face_change_count.unwrap_or(0) > 0,
             "employee_number": self.employee_number,
             "avatar_url": files::url_of("avatars", self.avatar_path.as_deref()),
             "phone": self.phone,
             "address": self.address,
-            "division": self.division,
+            "division": self.division_name.clone().unwrap_or_else(|| self.division.clone()),
+            "division_id": self.division_id,
+            "division_name": self.division_name,
             "supervisor_name": supervisor["name"].clone(),
             "supervisor": supervisor,
             "office_name": self.office_name,
@@ -107,31 +115,53 @@ fn user_query() -> db::Builder {
         .group_by(["user_id"]);
     db::table("users as u")
         .select([
-            "u.id as id", "u.name as name", "u.username as username",
-            "u.email as email", "u.role as role", "u.position as position",
-            "u.office_id as office_id", "u.shift_id as shift_id",
-            "u.base_salary as base_salary", "u.device_id as device_id",
+            "u.id as id",
+            "u.name as name",
+            "u.username as username",
+            "u.email as email",
+            "u.role as role",
+            "u.position as position",
+            "u.office_id as office_id",
+            "u.shift_id as shift_id",
+            "u.base_salary as base_salary",
+            "u.device_id as device_id",
             "u.device_flagged as device_flagged",
-            "ft.id as face_template_id", "u.supervisor_id as supervisor_id",
-            "sub.cnt as subordinate_count", "ft.pin_hash as pin_hash",
+            "ft.id as face_template_id",
+            "u.supervisor_id as supervisor_id",
+            "sub.cnt as subordinate_count",
+            "ft.pin_hash as pin_hash",
             "pfc.cnt as pending_face_change_count",
             "u.employee_number as employee_number",
-            "u.avatar_path as avatar_path", "u.phone as phone",
-            "u.address as address", "u.division as division",
-            "sup.id as sup_id", "sup.name as sup_name",
-            "sup.username as sup_username", "sup.position as sup_position",
+            "u.avatar_path as avatar_path",
+            "u.phone as phone",
+            "u.address as address",
+            "u.division as division",
+            "u.division_id as division_id",
+            "div.name as division_name",
+            "sup.id as sup_id",
+            "sup.name as sup_name",
+            "sup.username as sup_username",
+            "sup.position as sup_position",
             "sup.role as sup_role",
             "sup.employee_number as sup_employee_number",
             "sup.avatar_path as sup_avatar_path",
-            "o.name as office_name", "s.name as shift_name",
+            "o.name as office_name",
+            "s.name as shift_name",
             "u.account_status as account_status",
             "u.registration_reviewed_at as registration_reviewed_at",
             "u.registration_review_note as registration_review_note",
         ])
         .left_join("face_templates as ft", col("ft.user_id").eq(col("u.id")))
-        .left_join(db::sub(subordinates, "sub"), col("sub.supervisor_id").eq(col("u.id")))
-        .left_join(db::sub(pending_face, "pfc"), col("pfc.user_id").eq(col("u.id")))
+        .left_join(
+            db::sub(subordinates, "sub"),
+            col("sub.supervisor_id").eq(col("u.id")),
+        )
+        .left_join(
+            db::sub(pending_face, "pfc"),
+            col("pfc.user_id").eq(col("u.id")),
+        )
         .left_join("users as sup", col("sup.id").eq(col("u.supervisor_id")))
+        .left_join("divisions as div", col("div.id").eq(col("u.division_id")))
         .left_join("offices as o", col("o.id").eq(col("u.office_id")))
         .left_join("shifts as s", col("s.id").eq(col("u.shift_id")))
 }
@@ -150,7 +180,9 @@ pub async fn user_json(id: i64) -> Value {
         .unwrap_or_else(|| json!(null));
     if user["id"].as_i64().is_some()
         && user["account_status"].as_str() == Some("approved")
-        && user["employee_number"].as_str().is_none_or(|v| v.trim().is_empty())
+        && user["employee_number"]
+            .as_str()
+            .is_none_or(|v| v.trim().is_empty())
     {
         user["employee_number"] = json!(ensure_employee_number(id).await);
     }
@@ -363,6 +395,7 @@ pub struct EmployeeUpdate<'a> {
     pub base_salary: i64,
     pub supervisor_id: Option<i64>,
     pub division: &'a str,
+    pub division_id: Option<i64>,
     pub phone: &'a str,
     pub address: &'a str,
 }
@@ -379,6 +412,7 @@ pub async fn update_employee(id: i64, item: &EmployeeUpdate<'_>) {
             base_salary: item.base_salary,
             supervisor_id: item.supervisor_id,
             division: item.division,
+            division_id: item.division_id,
             phone: item.phone,
             address: item.address,
             updated_at: now_string(),
@@ -510,25 +544,41 @@ pub async fn user_by_token(token: &str) -> Option<Value> {
         phone: String,
         address: String,
         division: String,
+        division_id: Option<i64>,
+        division_name: Option<String>,
         account_status: String,
+        last_seen_at: Option<String>,
     }
     let now = now_string();
     let row = db::table("tokens as t")
         .select([
-            "u.id as id", "u.name as name", "u.username as username",
-            "u.email as email", "u.role as role", "u.position as position",
-            "u.office_id as office_id", "u.shift_id as shift_id",
-            "u.base_salary as base_salary", "u.device_id as device_id",
+            "u.id as id",
+            "u.name as name",
+            "u.username as username",
+            "u.email as email",
+            "u.role as role",
+            "u.position as position",
+            "u.office_id as office_id",
+            "u.shift_id as shift_id",
+            "u.base_salary as base_salary",
+            "u.device_id as device_id",
             "u.device_flagged as device_flagged",
             "u.supervisor_id as supervisor_id",
             "u.employee_number as employee_number",
-            "u.avatar_path as avatar_path", "u.phone as phone",
-            "u.address as address", "u.division as division",
+            "u.avatar_path as avatar_path",
+            "u.phone as phone",
+            "u.address as address",
+            "u.division as division",
+            "u.division_id as division_id",
+            "div.name as division_name",
             "u.account_status as account_status",
+            "t.last_seen_at as last_seen_at",
         ])
         .join("users as u", col("u.id").eq(col("t.user_id")))
+        .left_join("divisions as div", col("div.id").eq(col("u.division_id")))
         .filter(
-            col("t.token_hash").eq(hash)
+            col("t.token_hash").eq(hash.clone())
+                & col("t.revoked_at").is_null()
                 & col("u.account_status").eq("approved")
                 & (col("t.expires_at").is_null() | col("t.expires_at").gt(now)),
         )
@@ -551,17 +601,35 @@ pub async fn user_by_token(token: &str) -> Option<Value> {
         "device_flagged": row.device_flagged == 1,
         "supervisor_id": row.supervisor_id,
         "subordinate_count": subordinate_count,
-        "is_supervisor": subordinate_count > 0 || row.role == "atasan",
+        "is_supervisor": subordinate_count > 0
+            || Role::parse(&row.role).can_approve(),
+        "role_canonical": Role::parse(&row.role).as_str(),
+        "permissions": Role::parse(&row.role).permissions(),
         "employee_number": row.employee_number,
         "avatar_url": files::url_of("avatars", row.avatar_path.as_deref()),
         "phone": row.phone,
         "address": row.address,
-        "division": row.division,
+        "division": row.division_name.clone().unwrap_or_else(|| row.division.clone()),
+        "division_id": row.division_id,
+        "division_name": row.division_name,
         "account_status": row.account_status
     });
+    // last_seen sesi diperbarui paling sering 5 menit sekali agar
+    // guard auth tidak menulis di setiap request.
+    let stale_before = clock::format_unix_utc(clock::now_unix() - 300);
+    if row
+        .last_seen_at
+        .as_deref()
+        .is_none_or(|v| v < stale_before.as_str())
+    {
+        super::v020::touch_token(&hash).await;
+    }
     // Akun yang dibuat sebelum nomor pegawai ada (atau lewat jalur
     // lain) dilengkapi di sini agar JSON pengguna selalu utuh.
-    if user["employee_number"].as_str().is_none_or(|v| v.trim().is_empty()) {
+    if user["employee_number"]
+        .as_str()
+        .is_none_or(|v| v.trim().is_empty())
+    {
         user["employee_number"] = json!(ensure_employee_number(row.id).await);
     }
     Some(user)
@@ -614,8 +682,7 @@ pub async fn ensure_employee_number(user_id: i64) -> Option<String> {
         let updated = db::table("users")
             .filter(
                 col("id").eq(user_id)
-                    & (col("employee_number").is_null()
-                        | col("employee_number").eq("")),
+                    & (col("employee_number").is_null() | col("employee_number").eq("")),
             )
             .update(values! { employee_number: candidate.clone() })
             .await;
@@ -688,13 +755,16 @@ pub async fn approver_ids(owner_id: i64, admin_only: bool) -> Vec<i64> {
             .flatten()
             .flatten()
     };
-    let mut query = User::query()
-        .filter(User::id.ne(owner_id) & User::account_status.eq("approved"));
+    let mut query =
+        User::query().filter(User::id.ne(owner_id) & User::account_status.eq("approved"));
     query = match supervisor {
-        Some(supervisor_id) => {
-            query.filter(User::role.eq("admin") | User::id.eq(supervisor_id))
-        }
-        None => query.filter(User::role.eq("admin")),
+        Some(supervisor_id) => query.filter(
+            User::role.eq("admin")
+                | User::role.eq("owner")
+                | User::role.eq("hr")
+                | User::id.eq(supervisor_id),
+        ),
+        None => query.filter(User::role.eq("admin") | User::role.eq("owner") | User::role.eq("hr")),
     };
     query.pluck(User::id).await.unwrap_or_default()
 }
@@ -753,7 +823,8 @@ pub async fn account_status_of(user_id: i64) -> String {
 pub async fn approved_admin_ids() -> Vec<i64> {
     User::query()
         .filter(
-            User::role.eq("admin") & User::account_status.eq("approved"),
+            (User::role.eq("admin") | User::role.eq("owner") | User::role.eq("hr"))
+                & User::account_status.eq("approved"),
         )
         .order_by(User::id)
         .pluck(User::id)
@@ -772,12 +843,7 @@ pub async fn pending_registrations_count() -> i64 {
 
 /// Putuskan pendaftaran pending (hanya pending yang berubah);
 /// ditolak = semua token sesi dicabut. True bila terputuskan.
-pub async fn decide_registration(
-    id: i64,
-    approve: bool,
-    admin_id: i64,
-    note: &str,
-) -> bool {
+pub async fn decide_registration(id: i64, approve: bool, admin_id: i64, note: &str) -> bool {
     let status = if approve { "approved" } else { "rejected" };
     let now = now_string();
     let updated = db::table("users")
@@ -797,10 +863,7 @@ pub async fn decide_registration(
     if approve {
         ensure_employee_number(id).await;
     } else {
-        let _ = Token::query()
-            .filter(Token::user_id.eq(id))
-            .delete()
-            .await;
+        let _ = Token::query().filter(Token::user_id.eq(id)).delete().await;
     }
     true
 }

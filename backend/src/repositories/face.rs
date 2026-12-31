@@ -11,7 +11,7 @@ use crate::models::{FaceChangeRequest, FaceTemplate};
 /// pin_set).
 pub async fn face_status_row(
     user_id: i64,
-) -> Option<(i64, String, i64, Option<String>, Option<String>, bool)> {
+) -> Option<(i64, String, i64, Option<String>, Option<String>, bool, bool)> {
     #[derive(db::FromRow)]
     struct Row {
         dimension: i64,
@@ -20,11 +20,17 @@ pub async fn face_status_row(
         created_at: Option<String>,
         updated_at: Option<String>,
         pin_hash: Option<String>,
+        formal_verified: i64,
     }
     db::table("face_templates")
         .select([
-            "dimension", "mode", "template_version",
-            "created_at", "updated_at", "pin_hash",
+            "dimension",
+            "mode",
+            "template_version",
+            "created_at",
+            "updated_at",
+            "pin_hash",
+            "formal_verified",
         ])
         .filter(col("user_id").eq(user_id))
         .first::<Row>()
@@ -39,6 +45,7 @@ pub async fn face_status_row(
                 r.created_at,
                 r.updated_at,
                 r.pin_hash.is_some(),
+                r.formal_verified == 1,
             )
         })
 }
@@ -80,6 +87,7 @@ pub struct NewFaceTemplate<'a> {
     pub mode: &'a str,
     pub template_version: i64,
     pub pin_hash: &'a str,
+    pub formal_checks: Option<&'a str>,
 }
 
 pub async fn insert_face_template(item: &NewFaceTemplate<'_>) -> bool {
@@ -94,6 +102,8 @@ pub async fn insert_face_template(item: &NewFaceTemplate<'_>) -> bool {
             mode: item.mode,
             template_version: item.template_version,
             pin_hash: item.pin_hash,
+            formal_checks: item.formal_checks,
+            formal_verified: if item.formal_checks.is_some() { 1i64 } else { 0 },
             created_at: now.clone(),
             updated_at: now,
         })
@@ -116,10 +126,7 @@ pub async fn set_pin_hash(user_id: i64, pin_hash: &str) {
 /// Pengajuan ganti wajah pending terbaru pengguna, bila ada.
 pub async fn pending_face_change_id(user_id: i64) -> Option<i64> {
     FaceChangeRequest::query()
-        .filter(
-            FaceChangeRequest::user_id.eq(user_id)
-                & FaceChangeRequest::status.eq("pending"),
-        )
+        .filter(FaceChangeRequest::user_id.eq(user_id) & FaceChangeRequest::status.eq("pending"))
         .order_by(FaceChangeRequest::id.desc())
         .value(FaceChangeRequest::id)
         .await
@@ -135,6 +142,7 @@ pub struct FaceChangeInput<'a> {
     pub dimension: i64,
     pub mode: &'a str,
     pub template_version: i64,
+    pub formal_checks: Option<&'a str>,
 }
 
 /// Simpan pengajuan ganti wajah: satu pending per pengguna,
@@ -151,6 +159,7 @@ pub async fn save_face_change(item: &FaceChangeInput<'_>) -> Option<i64> {
                 dimension: item.dimension,
                 mode: item.mode,
                 template_version: item.template_version,
+                formal_checks: item.formal_checks,
                 updated_at: now,
             })
             .await
@@ -167,6 +176,7 @@ pub async fn save_face_change(item: &FaceChangeInput<'_>) -> Option<i64> {
                 dimension: item.dimension,
                 mode: item.mode,
                 template_version: item.template_version,
+                formal_checks: item.formal_checks,
                 status: "pending",
                 created_at: now.clone(),
                 updated_at: now,
@@ -189,11 +199,18 @@ pub async fn apply_face_change(id: i64) {
         dimension: i64,
         mode: String,
         template_version: i64,
+        formal_checks: Option<String>,
     }
     let row = db::table("face_change_requests")
         .select([
-            "user_id", "new_template", "new_template_hash",
-            "selfie_hash", "dimension", "mode", "template_version",
+            "user_id",
+            "new_template",
+            "new_template_hash",
+            "selfie_hash",
+            "dimension",
+            "mode",
+            "template_version",
+            "formal_checks",
         ])
         .filter(col("id").eq(id))
         .first::<Row>()
@@ -210,6 +227,8 @@ pub async fn apply_face_change(id: i64) {
                 dimension: row.dimension,
                 mode: row.mode,
                 template_version: row.template_version,
+                formal_verified: if row.formal_checks.is_some() { 1i64 } else { 0 },
+                formal_checks: row.formal_checks,
                 updated_at: now_string(),
             })
             .await;
@@ -223,10 +242,7 @@ pub async fn reset_face_data(user_id: i64) {
         .delete()
         .await;
     let _ = FaceChangeRequest::query()
-        .filter(
-            FaceChangeRequest::user_id.eq(user_id)
-                & FaceChangeRequest::status.eq("pending"),
-        )
+        .filter(FaceChangeRequest::user_id.eq(user_id) & FaceChangeRequest::status.eq("pending"))
         .delete()
         .await;
 }

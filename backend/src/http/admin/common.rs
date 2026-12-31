@@ -8,17 +8,16 @@ use laravel::inertia;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::http::handlers::{
-    auth, err_code, month_range, office_json, offices_json, resp, shift_json,
-    shifts_json, user_json, users_json,
-};
-use crate::repositories::{
-    attendances, face, face_changes, leave_overtime, offices, shift_swaps,
-    stats, users,
-};
 use crate::application::approvals as approvals_app;
 use crate::domain::approval::ApprovalKind;
+use crate::http::handlers::{
+    auth, err_code, month_range, office_json, offices_json, resp, shift_json, shifts_json,
+    user_json, users_json,
+};
 use crate::http::reports;
+use crate::repositories::{
+    attendances, face, face_changes, leave_overtime, offices, shift_swaps, stats, users,
+};
 use crate::services::{clock, db};
 
 pub const ADMIN_COOKIE: &str = "eabsensi_admin";
@@ -26,13 +25,17 @@ pub const ADMIN_COOKIE: &str = "eabsensi_admin";
 pub(crate) async fn admin_from_cookie(request: &Request) -> Option<Value> {
     let token = request.cookie(ADMIN_COOKIE)?;
     let user = users::user_by_token(token.trim()).await?;
-    (user["role"].as_str() == Some("admin")).then_some(user)
+    crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default())
+        .is_admin_like()
+        .then_some(user)
 }
 
 /// Admin untuk API JSON: Bearer token akun role admin.
 pub(crate) async fn admin_from_bearer(request: &Request) -> Option<Value> {
     let user = auth(request).await?;
-    (user["role"].as_str() == Some("admin")).then_some(user)
+    crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default())
+        .is_admin_like()
+        .then_some(user)
 }
 
 pub(crate) fn forbidden() -> Response {
@@ -83,10 +86,15 @@ pub(crate) async fn approvals_data() -> (Value, Value, Value, Value, Value) {
     let shift_swaps = shift_swaps::shift_swaps_pending_first().await;
     let face_changes = face_changes::face_changes_pending_first().await;
     let tag = |items: Vec<Value>, kind: &str| -> Value {
-        json!(items.into_iter().map(|mut item| {
-            item["kind"] = json!(kind);
-            item
-        }).collect::<Vec<_>>())
+        json!(
+            items
+                .into_iter()
+                .map(|mut item| {
+                    item["kind"] = json!(kind);
+                    item
+                })
+                .collect::<Vec<_>>()
+        )
     };
     (
         tag(attendances, "attendance"),
@@ -180,7 +188,10 @@ pub(crate) async fn review_registration(
         let body = if note.trim().is_empty() {
             "Pendaftaran kamu ditolak admin perusahaan. Hubungi admin bila ini keliru.".to_string()
         } else {
-            format!("Pendaftaran kamu ditolak admin perusahaan. Alasan: {}", note.trim())
+            format!(
+                "Pendaftaran kamu ditolak admin perusahaan. Alasan: {}",
+                note.trim()
+            )
         };
         db::notify(id, "Pendaftaran ditolak", &body, "registration_rejected").await;
     }
@@ -188,8 +199,13 @@ pub(crate) async fn review_registration(
               "user": user_json(id).await}))
 }
 
-pub(crate) async fn review(table: &str, id: i64, approve: bool,
-          admin_id: i64, note: &str) -> Result<Value, Response> {
+pub(crate) async fn review(
+    table: &str,
+    id: i64,
+    approve: bool,
+    admin_id: i64,
+    note: &str,
+) -> Result<Value, Response> {
     match approvals_app::review(admin_id, "admin", kind_of_table(table), id, approve, note).await {
         Ok(v) => Ok(json!({"id": id, "status": v["status"]})),
         Err((status, body)) => Err(resp(status, body)),
@@ -201,26 +217,36 @@ pub(crate) async fn save_office(id: Option<i64>, body: &Value) -> Result<Value, 
     let address = body["address"].as_str().unwrap_or_default().trim();
     let lat = body["latitude"].as_f64().or_else(|| body["lat"].as_f64());
     let lng = body["longitude"].as_f64().or_else(|| body["lng"].as_f64());
-    let radius = body["radius_m"].as_i64().or_else(|| body["radius"].as_i64()).unwrap_or(200);
+    let radius = body["radius_m"]
+        .as_i64()
+        .or_else(|| body["radius"].as_i64())
+        .unwrap_or(200);
     let (Some(lat), Some(lng)) = (lat, lng) else {
         return Err(err_code(422, "validation", "Koordinat kantor wajib diisi."));
     };
-    if name.is_empty() || !crate::services::geo::valid_coord(lat, lng) || !(10..=100_000).contains(&radius) {
-        return Err(err_code(422, "validation",
-            "Nama, koordinat, dan radius (10-100000 m) kantor harus valid."));
+    if name.is_empty()
+        || !crate::services::geo::valid_coord(lat, lng)
+        || !(10..=100_000).contains(&radius)
+    {
+        return Err(err_code(
+            422,
+            "validation",
+            "Nama, koordinat, dan radius (10-100000 m) kantor harus valid.",
+        ));
     }
-    let result = offices::save_office(id, &offices::OfficeInput {
-        name,
-        address,
-        latitude: lat,
-        longitude: lng,
-        radius_m: radius,
-    })
+    let result = offices::save_office(
+        id,
+        &offices::OfficeInput {
+            name,
+            address,
+            latitude: lat,
+            longitude: lng,
+            radius_m: radius,
+        },
+    )
     .await;
     match result {
-        offices::SaveResult::NotFound => {
-            Err(err_code(404, "not_found", "Kantor tidak ditemukan."))
-        }
+        offices::SaveResult::NotFound => Err(err_code(404, "not_found", "Kantor tidak ditemukan.")),
         offices::SaveResult::Saved(saved_id) => {
             crate::services::cache::forget_offices().await;
             Ok(office_json(saved_id).await)
@@ -247,23 +273,27 @@ pub(crate) async fn save_shift(id: Option<i64>, body: &Value) -> Result<Value, R
         || !(0..=240).contains(&tolerance)
         || !(0..=480).contains(&break_duration)
     {
-        return Err(err_code(422, "validation",
-            "Nama shift, jam kerja, dan jam istirahat (HH:MM) harus valid."));
+        return Err(err_code(
+            422,
+            "validation",
+            "Nama shift, jam kerja, dan jam istirahat (HH:MM) harus valid.",
+        ));
     }
-    let result = offices::save_shift(id, &offices::ShiftInput {
-        name,
-        start_time: start,
-        end_time: end,
-        late_tolerance_minutes: tolerance,
-        break_start_time: break_start,
-        break_end_time: break_end,
-        break_duration_minutes: break_duration,
-    })
+    let result = offices::save_shift(
+        id,
+        &offices::ShiftInput {
+            name,
+            start_time: start,
+            end_time: end,
+            late_tolerance_minutes: tolerance,
+            break_start_time: break_start,
+            break_end_time: break_end,
+            break_duration_minutes: break_duration,
+        },
+    )
     .await;
     match result {
-        offices::SaveResult::NotFound => {
-            Err(err_code(404, "not_found", "Shift tidak ditemukan."))
-        }
+        offices::SaveResult::NotFound => Err(err_code(404, "not_found", "Shift tidak ditemukan.")),
         offices::SaveResult::Saved(saved_id) => {
             crate::services::cache::forget_shifts().await;
             Ok(shift_json(saved_id).await)
@@ -279,23 +309,41 @@ pub(crate) async fn update_employee(id: i64, body: &Value) -> Result<Value, Resp
     if current.is_null() {
         return Err(err_code(404, "not_found", "Karyawan tidak ditemukan."));
     }
-    let name = body["name"].as_str().map(str::trim).filter(|v| !v.is_empty())
+    let name = body["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
         .unwrap_or_else(|| current["name"].as_str().unwrap_or_default());
-    let position = body["position"].as_str().map(str::trim).filter(|v| !v.is_empty())
+    let position = body["position"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
         .unwrap_or_else(|| current["position"].as_str().unwrap_or("Karyawan"));
-    let role = body["role"].as_str()
-        .filter(|v| ["admin", "atasan", "karyawan"].contains(v))
+    let role = body["role"]
+        .as_str()
+        .filter(|v| crate::domain::rbac::is_storable_role(v))
         .unwrap_or_else(|| current["role"].as_str().unwrap_or("karyawan"));
-    let office_id = body["office_id"].as_i64().or_else(|| current["office_id"].as_i64());
-    let shift_id = body["shift_id"].as_i64().or_else(|| current["shift_id"].as_i64());
-    let base_salary = body["base_salary"].as_i64()
+    let office_id = body["office_id"]
+        .as_i64()
+        .or_else(|| current["office_id"].as_i64());
+    let shift_id = body["shift_id"]
+        .as_i64()
+        .or_else(|| current["shift_id"].as_i64());
+    let base_salary = body["base_salary"]
+        .as_i64()
         .filter(|v| *v >= 0)
         .unwrap_or_else(|| current["base_salary"].as_i64().unwrap_or_default());
     // Divisi/kontak: kunci hadir = ubah (termasuk dikosongkan).
     let text_field = |key: &str, max_len: usize| -> Option<String> {
         if body.get(key).is_some() {
-            Some(body[key].as_str().map(str::trim)
-                .filter(|v| v.len() <= max_len).unwrap_or_default().to_string())
+            Some(
+                body[key]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| v.len() <= max_len)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
         } else {
             current[key].as_str().map(str::to_string)
         }
@@ -310,18 +358,23 @@ pub(crate) async fn update_employee(id: i64, body: &Value) -> Result<Value, Resp
         match body["supervisor_id"].as_i64() {
             Some(supervisor_id) => {
                 if supervisor_id == id {
-                    return Err(err_code(422, "validation",
-                        "Pengguna tidak bisa menjadi atasan dirinya sendiri."));
+                    return Err(err_code(
+                        422,
+                        "validation",
+                        "Pengguna tidak bisa menjadi atasan dirinya sendiri.",
+                    ));
                 }
                 if !users::user_exists(supervisor_id).await {
                     return Err(err_code(422, "validation", "Atasan tidak ditemukan."));
                 }
                 // Siklus rantai atasan: CTE rekursif di repository.
-                let cycle =
-                    users::supervisor_chain_contains(supervisor_id, id).await;
+                let cycle = users::supervisor_chain_contains(supervisor_id, id).await;
                 if cycle {
-                    return Err(err_code(422, "validation",
-                        "Atasan itu membentuk siklus rantai atasan."));
+                    return Err(err_code(
+                        422,
+                        "validation",
+                        "Atasan itu membentuk siklus rantai atasan.",
+                    ));
                 }
                 Some(supervisor_id)
             }
@@ -330,18 +383,44 @@ pub(crate) async fn update_employee(id: i64, body: &Value) -> Result<Value, Resp
     } else {
         current["supervisor_id"].as_i64()
     };
-    users::update_employee(id, &users::EmployeeUpdate {
-        name,
-        position,
-        role,
-        office_id,
-        shift_id,
-        base_salary,
-        supervisor_id,
-        division: &division,
-        phone: &phone,
-        address: &address,
-    })
+    // Divisi terstruktur: division_id eksplisit menang; teks
+    // division lama tetap diterima untuk klien lama.
+    let division_id = if body.get("division_id").is_some() {
+        match body["division_id"].as_i64() {
+            Some(division_id) => {
+                if !crate::repositories::v020::division_exists(division_id).await {
+                    return Err(err_code(422, "validation", "Divisi tidak ditemukan."));
+                }
+                Some(division_id)
+            }
+            None => None,
+        }
+    } else {
+        current["division_id"].as_i64()
+    };
+    let division = match division_id {
+        Some(division_id) => crate::repositories::v020::division_json(division_id).await["name"]
+            .as_str()
+            .unwrap_or(&division)
+            .to_string(),
+        None => division,
+    };
+    users::update_employee(
+        id,
+        &users::EmployeeUpdate {
+            name,
+            position,
+            role,
+            office_id,
+            shift_id,
+            base_salary,
+            supervisor_id,
+            division: &division,
+            division_id,
+            phone: &phone,
+            address: &address,
+        },
+    )
     .await;
     Ok(user_json(id).await)
 }

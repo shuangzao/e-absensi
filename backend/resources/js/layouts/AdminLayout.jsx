@@ -1,54 +1,107 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
+import {
+    AppShell,
+    Button,
+    SideNav,
+    SideNavHeading,
+    SideNavItem,
+    SideNavSection,
+    TopNav,
+} from '@astryxdesign/core';
 
-const NAV = [
-    ['/admin', 'Dashboard'],
-    ['/admin/employees', 'Karyawan'],
-    ['/admin/attendance', 'Absensi'],
-    ['/admin/approvals', 'Approval'],
-    ['/admin/offices', 'Kantor'],
-    ['/admin/shifts', 'Shift & Istirahat'],
-    ['/admin/reports', 'Laporan'],
-    ['/admin/holidays', 'Hari Libur'],
-    ['/admin/settings', 'Pengaturan'],
+// Navigasi panel admin (Astryx AppShell + SideNav; drawer mobile otomatis
+// dari AppShell di bawah breakpoint md). Rute HR: /admin/hr/{slug} —
+// halaman Inertia Admin/Hr/*, data dari /api/hr/{resource}.
+const SECTIONS = [
+    ['Utama', [
+        ['/admin', 'Dashboard'],
+        ['/admin/employees', 'Karyawan'],
+        ['/admin/attendance', 'Absensi'],
+        ['/admin/approvals', 'Approval'],
+        ['/admin/reports', 'Laporan'],
+    ]],
+    ['HR', [
+        ['/admin/hr/divisions', 'Divisi'],
+        ['/admin/hr/tasks', 'Tugas'],
+        ['/admin/hr/announcements', 'Pengumuman'],
+        ['/admin/hr/documents', 'Dokumen'],
+        ['/admin/hr/reimbursements', 'Reimbursement'],
+        ['/admin/hr/assets', 'Aset'],
+        ['/admin/hr/surveys', 'Survei'],
+        ['/admin/hr/payslips', 'Slip Gaji'],
+        ['/admin/hr/wfh', 'WFH'],
+        ['/admin/hr/audit', 'Audit'],
+    ]],
+    ['Sistem', [
+        ['/admin/offices', 'Kantor'],
+        ['/admin/shifts', 'Shift & Istirahat'],
+        ['/admin/holidays', 'Hari Libur'],
+        ['/admin/settings', 'Pengaturan'],
+    ]],
 ];
 
-export default function AdminLayout({ title, sub, children }) {
+export default function AdminLayout({ title, sub, actions, children }) {
     const page = usePage();
     const user = page.props.auth?.user;
     const toast = page.flash?.toast;
     const url = page.url.split('?')[0];
 
-    return (
-        <div className="shell">
-            <aside className="sidebar">
-                <div className="brand">
-                    E-Absensi
-                    <small>Panel Admin</small>
-                </div>
-                {NAV.map(([href, label]) => (
-                    <Link
-                        key={href}
-                        href={href}
-                        className={`nav-link${url === href ? ' active' : ''}`}
-                    >
-                        {label}
-                    </Link>
-                ))}
-                <div className="sidebar-foot">
+    const sideNav = (
+        <SideNav
+            header={(
+                <SideNavHeading
+                    heading="E-Absensi"
+                    subheading="Panel Admin HR"
+                    headingHref="/admin"
+                />
+            )}
+            footer={(
+                <div className="hr-sidenav-foot">
                     <div className="who">
                         <strong>{user?.name ?? 'Admin'}</strong>
-                        {user?.username}
+                        <span>{user?.username ?? ''}</span>
                     </div>
-                    <button
-                        type="button"
-                        className="btn ghost small"
+                    <Button
+                        label="Keluar"
+                        variant="ghost"
                         onClick={() => router.post('/admin/logout')}
-                    >
-                        Keluar
-                    </button>
+                    />
                 </div>
-            </aside>
-            <main className="main">
+            )}
+        >
+            {SECTIONS.map(([section, items]) => (
+                <SideNavSection key={section} title={section}>
+                    {items.map(([href, label]) => (
+                        <SideNavItem
+                            key={href}
+                            label={label}
+                            href={href}
+                            isSelected={url === href}
+                            onClick={(e) => {
+                                e.preventDefault();
+                                router.visit(href);
+                            }}
+                        />
+                    ))}
+                </SideNavSection>
+            ))}
+        </SideNav>
+    );
+
+    return (
+        <AppShell
+            variant="section"
+            sideNav={sideNav}
+            topNav={(
+                <TopNav
+                    label="Panel Admin E-Absensi"
+                    heading={<strong className="hr-topnav-title">{title}</strong>}
+                    endContent={actions ?? null}
+                />
+            )}
+            mobileNav={{ breakpoint: 'md' }}
+        >
+            <main className="main hr-main">
                 <h1>{title}</h1>
                 {sub ? <p className="sub">{sub}</p> : null}
                 {typeof toast === 'string' && toast ? (
@@ -56,7 +109,7 @@ export default function AdminLayout({ title, sub, children }) {
                 ) : null}
                 {children}
             </main>
-        </div>
+        </AppShell>
     );
 }
 

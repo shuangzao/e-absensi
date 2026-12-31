@@ -45,6 +45,12 @@ import app.nezha.absensi.mobile.ui.profile.ProfileFragment
 import app.nezha.absensi.mobile.ui.report.ReportFragment
 import app.nezha.absensi.mobile.ui.request.RequestFragment
 import app.nezha.absensi.mobile.ui.swap.ShiftSwapFragment
+import app.nezha.absensi.mobile.ui.chat.ChatFragment
+import app.nezha.absensi.mobile.ui.chat.ChatListFragment
+import app.nezha.absensi.mobile.ui.hr.HrFeature
+import app.nezha.absensi.mobile.ui.hr.HrHubFragment
+import app.nezha.absensi.mobile.ui.hr.HrListFragment
+import app.nezha.absensi.mobile.ui.hr.PayslipFragment
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Deferred
@@ -144,6 +150,11 @@ import retrofit2.HttpException
             "registration", "registration_rejected" -> openNotifications()
             "shift_swap" -> openShiftSwaps()
             "approval", "leave", "overtime", "face" -> openApprovals()
+            "chat", "message", "xmpp" -> openChatList()
+            "payslip", "payslips", "slip_gaji" -> openPayslips()
+            "hr", "wfh", "task", "tasks", "progress", "announcement",
+            "document", "reimbursement", "asset", "survey",
+            "overtime_attendance" -> openHrHub()
             else -> openNotifications()
         }
     }
@@ -421,6 +432,21 @@ import retrofit2.HttpException
     }
     fun openNotifications(shared: View? = null) =
         openSecondary(NotificationFragment(), shared, "bell")
+    /** Hub HR v0.2.0 dari menu cepat Home (shared element kartu). */
+    fun openHrHub(shared: View? = null) =
+        openSecondary(HrHubFragment(), shared,
+            if (shared != null) "hr_hub_card" else null)
+    fun openHrList(feature: HrFeature, shared: View? = null) =
+        openSecondary(HrListFragment.newInstance(feature), shared,
+            if (shared != null) "hr_${feature.key}_card" else null)
+    fun openPayslips(shared: View? = null) =
+        openSecondary(PayslipFragment(), shared,
+            if (shared != null) "payslip_card" else null)
+    fun openChatList(shared: View? = null) =
+        openSecondary(ChatListFragment(), shared,
+            if (shared != null) "chat_card" else null)
+    fun openChat(jid: String, title: String, groupChat: Boolean) =
+        openSecondary(ChatFragment.newInstance(jid, title, groupChat))
     /**
      * Layar sekunder di atas tab. Dengan shared element: SATU
      * spesifikasi transisi untuk masuk dan kembali (SharedTransition)

@@ -49,6 +49,8 @@ struct AttendanceRow {
     reviewed_at: Option<String>,
     review_note: Option<String>,
     employee_number: Option<String>,
+    work_mode: String,
+    wfh_request_id: Option<i64>,
 }
 
 fn break_status(start: Option<&str>, end: Option<&str>) -> &'static str {
@@ -69,7 +71,10 @@ fn break_minutes_live(start: Option<&str>, end: Option<&str>, stored: i64) -> i6
     if start.get(..10) != Some(today.as_str()) {
         return stored;
     }
-    let start_minutes = start.get(11..16).and_then(clock::parse_hhmm).unwrap_or(now_minutes);
+    let start_minutes = start
+        .get(11..16)
+        .and_then(clock::parse_hhmm)
+        .unwrap_or(now_minutes);
     let mut diff = now_minutes - start_minutes;
     if diff < 0 {
         diff += 24 * 60;
@@ -79,7 +84,9 @@ fn break_minutes_live(start: Option<&str>, end: Option<&str>, stored: i64) -> i6
 
 impl AttendanceRow {
     fn into_json(self) -> Value {
-        json!({
+        let work_mode = self.work_mode.clone();
+        let wfh_request_id = self.wfh_request_id;
+        let mut item = json!({
             "id": self.id, "date": self.date,
             "check_in_at": self.check_in_at, "check_in": self.check_in_at,
             "check_out_at": self.check_out_at, "check_out": self.check_out_at,
@@ -119,7 +126,11 @@ impl AttendanceRow {
             "reviewed_at": self.reviewed_at,
             "review_note": self.review_note,
             "employee_number": self.employee_number
-        })
+        });
+        item["work_mode"] = json!(work_mode);
+        item["is_wfh"] = json!(work_mode == "wfh");
+        item["wfh_request_id"] = json!(wfh_request_id);
+        item
     }
 }
 
@@ -129,11 +140,15 @@ impl AttendanceRow {
 pub fn attendance_query() -> db::Builder {
     db::table("attendances as a")
         .select([
-            "a.id as id", "a.date as date",
-            "a.check_in_at as check_in_at", "a.check_out_at as check_out_at",
-            "a.status as status", "a.late_minutes as late_minutes",
+            "a.id as id",
+            "a.date as date",
+            "a.check_in_at as check_in_at",
+            "a.check_out_at as check_out_at",
+            "a.status as status",
+            "a.late_minutes as late_minutes",
             "a.work_minutes as work_minutes",
-            "a.check_in_lat as check_in_lat", "a.check_in_lng as check_in_lng",
+            "a.check_in_lat as check_in_lat",
+            "a.check_in_lng as check_in_lng",
             "a.check_in_distance_m as check_in_distance_m",
             "a.check_out_lat as check_out_lat",
             "a.check_out_lng as check_out_lng",
@@ -144,18 +159,24 @@ pub fn attendance_query() -> db::Builder {
             "a.break_start_at as break_start_at",
             "a.break_end_at as break_end_at",
             "a.break_minutes as break_minutes",
-            "a.face_score as face_score", "a.face_verified as face_verified",
-            "a.shift_id as shift_id", "a.note as note",
+            "a.face_score as face_score",
+            "a.face_verified as face_verified",
+            "a.shift_id as shift_id",
+            "a.note as note",
             "a.outside_reason as outside_reason",
             "a.outside_kind as outside_kind",
             "a.outside_minutes as outside_minutes",
             "a.is_outside_hours as is_outside_hours",
-            "a.user_id as user_id", "u.name as employee_name",
+            "a.user_id as user_id",
+            "u.name as employee_name",
             "u.position as position",
             "a.approval_status as approval_status",
-            "a.reviewed_by as reviewed_by", "a.reviewed_at as reviewed_at",
+            "a.reviewed_by as reviewed_by",
+            "a.reviewed_at as reviewed_at",
             "a.review_note as review_note",
             "u.employee_number as employee_number",
+            "a.work_mode as work_mode",
+            "a.wfh_request_id as wfh_request_id",
         ])
         .join("offices as o", col("o.id").eq(col("a.office_id")))
         .join("users as u", col("u.id").eq(col("a.user_id")))
@@ -237,6 +258,7 @@ pub struct DayRow {
     pub reviewed_by: Option<i64>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
+    pub work_mode: String,
 }
 
 pub async fn day_row(user_id: i64, date: &str) -> Option<DayRow> {
@@ -256,14 +278,25 @@ pub async fn day_row(user_id: i64, date: &str) -> Option<DayRow> {
         reviewed_by: Option<i64>,
         reviewed_at: Option<String>,
         review_note: Option<String>,
+        work_mode: String,
     }
     db::table("attendances")
         .select([
-            "id", "date", "check_in_at", "check_out_at",
-            "break_start_at", "break_end_at", "break_minutes",
-            "shift_id", "outside_reason", "outside_kind",
-            "approval_status", "reviewed_by", "reviewed_at",
+            "id",
+            "date",
+            "check_in_at",
+            "check_out_at",
+            "break_start_at",
+            "break_end_at",
+            "break_minutes",
+            "shift_id",
+            "outside_reason",
+            "outside_kind",
+            "approval_status",
+            "reviewed_by",
+            "reviewed_at",
             "review_note",
+            "work_mode",
         ])
         .filter(col("user_id").eq(user_id) & col("date").eq(date))
         .first::<Row>()
@@ -285,6 +318,7 @@ pub async fn day_row(user_id: i64, date: &str) -> Option<DayRow> {
             reviewed_by: r.reviewed_by,
             reviewed_at: r.reviewed_at,
             review_note: r.review_note,
+            work_mode: r.work_mode,
         })
 }
 
@@ -326,6 +360,8 @@ pub struct NewAttendance<'a> {
     pub outside_kind: Option<&'a str>,
     pub is_outside_hours: bool,
     pub approval_status: &'a str,
+    pub work_mode: &'a str,
+    pub wfh_request_id: Option<i64>,
 }
 
 /// Sisipkan absen masuk; None bila gagal (sudah absen hari itu).
@@ -355,6 +391,8 @@ pub async fn insert_check_in(item: &NewAttendance<'_>) -> Option<i64> {
                 outside_kind: item.outside_kind,
                 is_outside_hours: if item.is_outside_hours { 1i64 } else { 0 },
                 approval_status: item.approval_status,
+                work_mode: item.work_mode,
+                wfh_request_id: item.wfh_request_id,
                 created_at: now.clone(),
                 updated_at: now,
             },
@@ -451,10 +489,7 @@ pub async fn selfie_hash_reused(hash: &str) -> bool {
 /// Template wajah persis sama pernah dipakai absensi pengguna ini?
 pub async fn face_template_hash_replayed(user_id: i64, hash: &str) -> bool {
     let in_used = Attendance::query()
-        .filter(
-            Attendance::user_id.eq(user_id)
-                & Attendance::face_template_hash_in.eq(hash),
-        )
+        .filter(Attendance::user_id.eq(user_id) & Attendance::face_template_hash_in.eq(hash))
         .exists()
         .await
         .unwrap_or(false);
@@ -462,10 +497,7 @@ pub async fn face_template_hash_replayed(user_id: i64, hash: &str) -> bool {
         return true;
     }
     Attendance::query()
-        .filter(
-            Attendance::user_id.eq(user_id)
-                & Attendance::face_template_hash_out.eq(hash),
-        )
+        .filter(Attendance::user_id.eq(user_id) & Attendance::face_template_hash_out.eq(hash))
         .exists()
         .await
         .unwrap_or(false)
@@ -486,7 +518,8 @@ pub async fn last_attendance_location(
     }
     let latest_in = db::table("attendances")
         .select([
-            "check_in_lat as lat", "check_in_lng as lng",
+            "check_in_lat as lat",
+            "check_in_lng as lng",
             "check_in_at as at",
         ])
         .filter(col("user_id").eq(user_id) & col("check_in_lat").is_not_null())
@@ -497,7 +530,8 @@ pub async fn last_attendance_location(
         .flatten();
     let latest_out = db::table("attendances")
         .select([
-            "check_out_lat as lat", "check_out_lng as lng",
+            "check_out_lat as lat",
+            "check_out_lng as lng",
             "check_out_at as at",
         ])
         .filter(col("user_id").eq(user_id) & col("check_out_lat").is_not_null())

@@ -1,5 +1,8 @@
+use crate::http::{
+    admin, approvals, handlers, holidays, reports, settings, shift_swaps, sync, v020, v020_hr,
+    v020_ops,
+};
 use laravel::prelude::*;
-use crate::http::{admin, approvals, handlers, holidays, reports, settings, shift_swaps, sync};
 
 pub fn routes(route: &mut Router) {
     route.get("/api/health", handlers::health);
@@ -42,33 +45,75 @@ pub fn routes(route: &mut Router) {
     route.get("/api/reports/recap", reports::recap_mine);
     route.get("/api/notifications", handlers::notifications);
     route.post("/api/notifications/read", handlers::read_notifications);
-    route.post("/api/admin/notifications/broadcast", handlers::broadcast_notification);
+    route.post(
+        "/api/admin/notifications/broadcast",
+        handlers::broadcast_notification,
+    );
     // Token push FCM perangkat (auth): daftar saat login/rotasi,
     // lepas saat logout. DELETE alias untuk klien yang mendukungnya.
     route.post("/api/push-token", handlers::register_push_token);
-    route.post("/api/push-token/unregister", handlers::unregister_push_token);
+    route.post(
+        "/api/push-token/unregister",
+        handlers::unregister_push_token,
+    );
     route.delete("/api/push-token", handlers::unregister_push_token);
 
     // API admin (Bearer akun role admin): approval & kelola data.
     route.get("/api/admin/dashboard", admin::api_dashboard);
     route.get("/api/admin/employees", admin::api_employees);
     route.post("/api/admin/employees/{id}", admin::api_update_employee);
-    route.post("/api/admin/employees/{id}/approve-registration", admin::api_approve_registration);
-    route.post("/api/admin/employees/{id}/reject-registration", admin::api_reject_registration);
-    route.post("/api/admin/employees/{id}/reset-device", admin::api_reset_device);
-    route.post("/api/admin/employees/{id}/reset-face", admin::api_reset_face);
+    route.post(
+        "/api/admin/employees/{id}/approve-registration",
+        admin::api_approve_registration,
+    );
+    route.post(
+        "/api/admin/employees/{id}/reject-registration",
+        admin::api_reject_registration,
+    );
+    route.post(
+        "/api/admin/employees/{id}/reset-device",
+        admin::api_reset_device,
+    );
+    route.post(
+        "/api/admin/employees/{id}/reset-face",
+        admin::api_reset_face,
+    );
     route.get("/api/admin/attendance", admin::api_attendance);
     route.get("/api/admin/approvals", admin::api_approvals);
-    route.post("/api/admin/attendance/{id}/approve", admin::api_approve_attendance);
-    route.post("/api/admin/attendance/{id}/reject", admin::api_reject_attendance);
+    route.post(
+        "/api/admin/attendance/{id}/approve",
+        admin::api_approve_attendance,
+    );
+    route.post(
+        "/api/admin/attendance/{id}/reject",
+        admin::api_reject_attendance,
+    );
     route.post("/api/admin/leave/{id}/approve", admin::api_approve_leave);
     route.post("/api/admin/leave/{id}/reject", admin::api_reject_leave);
-    route.post("/api/admin/overtime/{id}/approve", admin::api_approve_overtime);
-    route.post("/api/admin/overtime/{id}/reject", admin::api_reject_overtime);
-    route.post("/api/admin/shift-swap/{id}/approve", admin::api_approve_shift_swap);
-    route.post("/api/admin/shift-swap/{id}/reject", admin::api_reject_shift_swap);
-    route.post("/api/admin/face-change/{id}/approve", admin::api_approve_face_change);
-    route.post("/api/admin/face-change/{id}/reject", admin::api_reject_face_change);
+    route.post(
+        "/api/admin/overtime/{id}/approve",
+        admin::api_approve_overtime,
+    );
+    route.post(
+        "/api/admin/overtime/{id}/reject",
+        admin::api_reject_overtime,
+    );
+    route.post(
+        "/api/admin/shift-swap/{id}/approve",
+        admin::api_approve_shift_swap,
+    );
+    route.post(
+        "/api/admin/shift-swap/{id}/reject",
+        admin::api_reject_shift_swap,
+    );
+    route.post(
+        "/api/admin/face-change/{id}/approve",
+        admin::api_approve_face_change,
+    );
+    route.post(
+        "/api/admin/face-change/{id}/reject",
+        admin::api_reject_face_change,
+    );
     route.get("/api/admin/holidays", holidays::admin_list);
     route.post("/api/admin/holidays", holidays::admin_create);
     route.post("/api/admin/holidays/{id}", holidays::admin_update);
@@ -81,4 +126,128 @@ pub fn routes(route: &mut Router) {
     route.post("/api/admin/shifts/{id}", admin::api_update_shift);
     route.get("/api/admin/reports/monthly", admin::api_report);
     route.get("/api/admin/reports/recap", reports::admin_recap);
+
+    // ---------- v0.2.0 ----------
+    // Chat ejabberd: token JWT + kontak/grup divisi.
+    route.get("/api/chat/token", v020::chat_token);
+    route.get("/api/chat/contacts", v020::chat_contacts);
+    // Divisi + atasan per divisi.
+    route.get("/api/divisions", v020::divisions_list);
+    route.post("/api/divisions", v020::divisions_create);
+    route.post("/api/divisions/{id}", v020::divisions_update);
+    route.post("/api/divisions/{id}/delete", v020::divisions_delete);
+    route.post(
+        "/api/admin/employees/{id}/division",
+        v020::assign_employee_division,
+    );
+    // WFH.
+    route.post("/api/wfh", v020::wfh_create);
+    route.get("/api/wfh", v020::wfh_list);
+    route.get("/api/wfh/approvals", v020::wfh_approvals);
+    route.post("/api/wfh/{id}/approve", v020::wfh_approve);
+    route.post("/api/wfh/{id}/reject", v020::wfh_reject);
+    // Tugas + laporan progress + penilaian.
+    route.post("/api/tasks", v020::tasks_create);
+    route.get("/api/tasks", v020::tasks_list);
+    route.get("/api/tasks/{id}", v020::tasks_get);
+    route.post("/api/tasks/{id}/status", v020::tasks_status);
+    route.post("/api/tasks/{id}/review", v020::tasks_review);
+    route.post("/api/tasks/{id}/progress", v020::tasks_progress_create);
+    route.get("/api/tasks/{id}/progress", v020::tasks_progress_list);
+    route.post("/api/task-progress/{id}/review", v020::task_progress_review);
+    // Pengumuman + dokumen karyawan terproteksi.
+    route.get("/api/announcements", v020::announcements_list);
+    route.post("/api/announcements", v020::announcements_create);
+    route.post("/api/announcements/{id}/delete", v020::announcements_delete);
+    route.get("/api/documents", v020::documents_list);
+    route.post("/api/documents", v020::documents_create);
+    route.get("/api/documents/{id}/download", v020::documents_download);
+    route.post("/api/documents/{id}/delete", v020::documents_delete);
+    route.get(
+        "/api/admin/employees/{id}/documents",
+        v020::documents_admin_list,
+    );
+    // Reimbursement.
+    route.post("/api/reimbursements", v020_hr::reimbursements_create);
+    route.get("/api/reimbursements", v020_hr::reimbursements_list);
+    route.get(
+        "/api/reimbursements/approvals",
+        v020_hr::reimbursements_approvals,
+    );
+    route.post(
+        "/api/reimbursements/{id}/approve",
+        v020_hr::reimbursements_approve,
+    );
+    route.post(
+        "/api/reimbursements/{id}/reject",
+        v020_hr::reimbursements_reject,
+    );
+    route.post("/api/reimbursements/{id}/pay", v020_hr::reimbursements_pay);
+    // Aset + peminjaman.
+    route.get("/api/assets", v020_hr::assets_list);
+    route.post("/api/assets", v020_hr::assets_create);
+    route.post("/api/assets/{id}/borrow", v020_hr::assets_borrow);
+    route.get("/api/asset-loans", v020_hr::asset_loans_list);
+    route.post("/api/asset-loans/{id}/return", v020_hr::asset_loans_return);
+    // Survei.
+    route.get("/api/surveys", v020_hr::surveys_list);
+    route.post("/api/surveys", v020_hr::surveys_create);
+    route.post("/api/surveys/{id}/status", v020_hr::surveys_status);
+    route.post("/api/surveys/{id}/respond", v020_hr::surveys_respond);
+    route.get("/api/surveys/{id}/responses", v020_hr::surveys_responses);
+    // Slip gaji: daftar metadata, unlock/download wajib PIN+wajah.
+    route.get("/api/payslips", v020_hr::payslips_list);
+    route.post("/api/payslips/{id}/unlock", v020_hr::payslips_unlock);
+    route.post("/api/payslips/{id}/download", v020_hr::payslips_download);
+    route.get("/api/payslips/{id}/pdf", v020_hr::payslips_pdf);
+    route.get("/api/admin/payslips", v020_hr::payslips_admin_list);
+    route.post("/api/admin/payslips", v020_hr::payslips_admin_create);
+    // Absen lembur terpisah.
+    route.post(
+        "/api/overtime-sessions/start",
+        v020_hr::overtime_session_start,
+    );
+    route.post(
+        "/api/overtime-sessions/finish",
+        v020_hr::overtime_session_finish,
+    );
+    route.get("/api/overtime-sessions", v020_hr::overtime_sessions_list);
+    route.get(
+        "/api/overtime-sessions/approvals",
+        v020_hr::overtime_sessions_approvals,
+    );
+    route.post(
+        "/api/overtime-sessions/{id}/approve",
+        v020_hr::overtime_session_approve,
+    );
+    route.post(
+        "/api/overtime-sessions/{id}/reject",
+        v020_hr::overtime_session_reject,
+    );
+    // Session manager.
+    route.post("/api/auth/logout", v020_ops::logout);
+    route.get("/api/sessions", v020_ops::sessions_list);
+    route.post("/api/sessions/rotate", v020_ops::sessions_rotate);
+    route.post("/api/sessions/revoke-all", v020_ops::sessions_revoke_all);
+    route.post(
+        "/api/sessions/{session_id}/revoke",
+        v020_ops::sessions_revoke,
+    );
+    // Audit, queue/scheduler, backup, status sistem.
+    route.get("/api/admin/audit-logs", v020_ops::audit_logs_list);
+    route.get("/api/admin/jobs", v020_ops::jobs_list);
+    route.post("/api/admin/jobs", v020_ops::jobs_enqueue);
+    route.post("/api/internal/scheduler/tick", v020_ops::scheduler_tick);
+    route.post("/api/admin/backup", v020_ops::backup_create);
+    route.get("/api/admin/backups", v020_ops::backups_list);
+    route.get("/api/admin/system/status", v020_ops::system_status);
+    // Alias kontrak Android v0.2.0: XMPP + HR generik.
+    route.get("/api/xmpp/token", v020::chat_token);
+    route.get("/api/xmpp/contacts", v020::chat_contacts);
+    route.get("/api/hr/{resource}", v020::hr_list);
+    route.post("/api/hr/{resource}", v020::hr_create);
+    route.post("/api/hr/{resource}/{id}/approve", v020::hr_decide);
+    route.post("/api/hr/{resource}/{id}/reject", v020::hr_decide);
+    route.post("/api/hr/{resource}/{id}", v020::hr_update);
+    route.post("/api/hr/{resource}/{id}/{action}", v020::hr_action);
 }

@@ -1,0 +1,221 @@
+package app.nezha.absensi.mobile.ui.hr
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.view.isVisible
+import androidx.core.widget.NestedScrollView
+import app.nezha.absensi.mobile.R
+import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.util.Format
+import app.nezha.absensi.mobile.data.model.HrItem
+import app.nezha.absensi.mobile.ui.common.AppSheet
+import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.ThreadsButtonVariant
+import app.nezha.absensi.mobile.ui.common.resolveServerUrl
+import app.nezha.absensi.mobile.ui.common.themeColor
+import app.nezha.absensi.mobile.ui.common.threadsButton
+
+/**
+ * Detail satu item HR: status, baris field, jejak persetujuan
+ * "Disetujui oleh Nama (Jabatan)", tombol Setujui/Tolak untuk
+ * atasan, isi survei, dan buka berkas dokumen.
+ */
+class HrDetailSheet : AppSheet() {
+    var feature: HrFeature = HrFeature.WFH
+    var item: HrItem? = null
+    /** (setujui, catatan, selesai) — pemanggil memanggil API. */
+    var onDecide: ((approve: Boolean, note: String?,
+                    done: (error: String?) -> Unit) -> Unit)? = null
+    var onRespondSurvey: ((HrItem) -> Unit)? = null
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
+                              state: Bundle?): View {
+        val ctx = requireContext()
+        val data = item ?: HrItem()
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_sheet)
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        content.addView(View(ctx).apply {
+            setBackgroundResource(R.drawable.bg_handle)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16)
+            }
+        })
+        content.addView(TextView(ctx).apply {
+            text = feature.title.uppercase()
+            setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+            setTextColor(themeColor(R.color.muted))
+        })
+        content.addView(TextView(ctx).apply {
+            text = data.title
+            setTextAppearance(R.style.Text_Absensi_Title)
+            setTextColor(themeColor(R.color.text))
+            layoutParams = topMargin(4)
+        })
+        if (!data.status.isNullOrBlank()) {
+            content.addView(TextView(ctx).apply {
+                text = Format.statusLabel(data.status)
+                setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+                setTextColor(themeColor(when (data.status.lowercase()) {
+                    "approved", "disetujui", "paid", "dibayar", "completed",
+                    "selesai", "active", "aktif" -> R.color.green
+                    "rejected", "ditolak" -> R.color.live
+                    "pending", "menunggu", "waiting", "pending_approval" ->
+                        R.color.amber
+                    else -> R.color.muted
+                }))
+                setBackgroundResource(R.drawable.bg_chip)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10)
+                }
+            })
+        }
+        // Jejak persetujuan atasan selalu tampil bila sudah diputuskan.
+        if (!data.approvalTrail.isNullOrBlank()) {
+            content.addView(TextView(ctx).apply {
+                text = data.approvalTrail
+                setTextAppearance(R.style.Text_Absensi_SecondaryStrong)
+                setTextColor(themeColor(
+                    if (data.status?.lowercase() in
+                        setOf("rejected", "ditolak")) R.color.live
+                    else R.color.green))
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = topMargin(14)
+            })
+        }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_card)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            layoutParams = topMargin(14)
+        }
+        val rows = data.fields.ifEmpty {
+            listOfNotNull(data.subtitle?.let { "Keterangan" to it })
+        }
+        rows.forEachIndexed { index, (label, value) ->
+            if (index > 0) card.addView(View(ctx).apply {
+                setBackgroundColor(themeColor(R.color.hairline))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1)
+            })
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(10))
+            }
+            row.addView(TextView(ctx).apply {
+                text = label
+                setTextAppearance(R.style.Text_Absensi_Secondary)
+                setTextColor(themeColor(R.color.muted))
+                layoutParams = LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(ctx).apply {
+                text = value
+                setTextAppearance(R.style.Text_Absensi_SecondaryStrong)
+                setTextColor(themeColor(R.color.text))
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply {
+                    marginStart = dp(12)
+                }
+            })
+            card.addView(row)
+        }
+        if (rows.isNotEmpty()) content.addView(card)
+
+        val fileUrl = resolveServerUrl(data.fileUrl)
+        if (fileUrl != null) {
+            content.addView(ctx.threadsButton(
+                data.fileName?.let { "Buka Berkas · $it" } ?: "Buka Berkas",
+                ThreadsButtonVariant.OUTLINE) {
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fileUrl)))
+                }.onFailure {
+                    AppToast.show(requireView(),
+                        "Tidak ada aplikasi untuk membuka berkas ini",
+                        success = false)
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                    topMargin = dp(16)
+                }
+            })
+        }
+        if (feature == HrFeature.SURVEYS) {
+            content.addView(ctx.threadsButton("Isi Survei") {
+                dismiss()
+                onRespondSurvey?.invoke(data)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                    topMargin = dp(16)
+                }
+            })
+        }
+        if (data.canApprove) {
+            val actions = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = topMargin(16)
+            }
+            actions.addView(ctx.threadsButton("Tolak",
+                ThreadsButtonVariant.DANGER) {
+                decide(approve = false)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, dp(52), 1f)
+            })
+            actions.addView(ctx.threadsButton("Setujui") {
+                decide(approve = true)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, dp(52), 1f).apply { marginStart = dp(10) }
+            })
+            content.addView(actions)
+        }
+        return NestedScrollView(ctx).apply { addView(content) }
+    }
+
+    private fun decide(approve: Boolean) {
+        val data = item ?: return
+        app.nezha.absensi.mobile.ui.common.ApprovalNoteSheet().apply {
+            sheetTitle = if (approve) "Setujui ${feature.title}"
+                else "Tolak ${feature.title}"
+            sheetMessage = data.title +
+                (data.employeeName?.let { " · $it" } ?: "")
+            confirmLabel = if (approve) "Setujui" else "Tolak"
+            onConfirm = { note ->
+                onDecide?.invoke(approve, note) { error ->
+                    if (!isAdded) return@invoke
+                    if (error == null) {
+                        dismiss()
+                        this@HrDetailSheet.dismiss()
+                    } else showError(error)
+                } ?: dismiss()
+            }
+        }.show(parentFragmentManager, "hr-approval-note")
+    }
+
+    private fun topMargin(dpValue: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(dpValue)
+        }
+
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density).toInt()
+}

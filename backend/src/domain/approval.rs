@@ -1,5 +1,8 @@
-//! Otorisasi approval: admin memutuskan semua pengajuan; atasan hanya
-//! bawahan langsungnya (users.supervisor_id); ganti wajah hanya admin.
+//! Otorisasi approval: owner/HR memutuskan semua pengajuan; atasan
+//! hanya bawahan langsungnya (users.supervisor_id); ganti wajah
+//! hanya owner/HR.
+
+use crate::domain::rbac::Role;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalKind {
@@ -53,7 +56,7 @@ pub fn can_review(
     owner_supervisor_id: Option<i64>,
     kind: ApprovalKind,
 ) -> bool {
-    if actor_role == "admin" {
+    if Role::parse(actor_role).can_approve_any() {
         return true;
     }
     if kind == ApprovalKind::FaceChange {
@@ -72,12 +75,24 @@ mod tests {
         assert!(can_review("atasan", 2, 3, Some(2), ApprovalKind::Leave));
         assert!(!can_review("atasan", 2, 4, Some(9), ApprovalKind::Leave));
         assert!(!can_review("atasan", 2, 2, Some(2), ApprovalKind::Leave));
-        assert!(!can_review("karyawan", 5, 3, Some(2), ApprovalKind::Overtime));
+        assert!(!can_review(
+            "karyawan",
+            5,
+            3,
+            Some(2),
+            ApprovalKind::Overtime
+        ));
     }
 
     #[test]
     fn ganti_wajah_admin_saja_admin_semua() {
-        assert!(!can_review("atasan", 2, 3, Some(2), ApprovalKind::FaceChange));
+        assert!(!can_review(
+            "atasan",
+            2,
+            3,
+            Some(2),
+            ApprovalKind::FaceChange
+        ));
         assert!(can_review("admin", 1, 3, Some(2), ApprovalKind::FaceChange));
         assert!(can_review("admin", 1, 4, None, ApprovalKind::ShiftSwap));
     }

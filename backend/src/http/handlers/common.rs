@@ -9,7 +9,28 @@ use crate::repositories::{offices, users};
 use crate::services::clock;
 
 pub(crate) fn resp(status: u16, body: Value) -> Response {
-    Response::new(Json(body)).with_status(status)
+    Response::new(Json(body))
+        .with_status(status)
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("referrer-policy", "no-referrer")
+        .with_header("x-frame-options", "DENY")
+}
+
+/// HSTS hanya bila request benar-benar datang lewat HTTPS
+/// (proxy meneruskan X-Forwarded-Proto: https). Tanpa itu header
+/// tidak dikirim agar HTTP lokal tidak terkunci browser.
+pub(crate) fn with_hsts(request: &Request, response: Response) -> Response {
+    let forwarded_https = request
+        .header("x-forwarded-proto")
+        .is_some_and(|v| v.split(',').next().map(str::trim) == Some("https"));
+    if forwarded_https {
+        response.with_header(
+            "strict-transport-security",
+            "max-age=31536000; includeSubDomains",
+        )
+    } else {
+        response
+    }
 }
 
 pub(crate) fn body_json(request: &Request) -> Value {
@@ -36,8 +57,17 @@ pub(crate) fn unauthorized() -> Response {
 /// Guard API admin (Bearer role admin): 401 belum masuk, 403 bukan admin.
 pub(crate) async fn admin_user(request: &Request) -> Result<Value, Response> {
     match auth(request).await {
-        Some(user) if user["role"].as_str() == Some("admin") => Ok(user),
-        Some(_) => Err(err_code(403, "admin_only", "Hanya admin yang boleh mengakses ini.")),
+        Some(user)
+            if crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default())
+                .is_admin_like() =>
+        {
+            Ok(user)
+        }
+        Some(_) => Err(err_code(
+            403,
+            "admin_only",
+            "Hanya admin yang boleh mengakses ini.",
+        )),
         None => Err(unauthorized()),
     }
 }
@@ -45,7 +75,10 @@ pub(crate) async fn admin_user(request: &Request) -> Result<Value, Response> {
 /// Error terstruktur: `code`/`reason` stabil untuk klien, `message`
 /// bahasa Indonesia untuk ditampilkan apa adanya.
 pub(crate) fn err_code(status: u16, code: &str, message: &str) -> Response {
-    resp(status, json!({"message": message, "code": code, "reason": code}))
+    resp(
+        status,
+        json!({"message": message, "code": code, "reason": code}),
+    )
 }
 
 /// Error API terstruktur untuk inti absensi bersama (online + offline
@@ -67,13 +100,17 @@ pub(crate) fn api_resp(status: u16, body: Value) -> ApiError {
 }
 
 pub(crate) fn api_err_code(status: u16, code: &str, message: &str) -> ApiError {
-    api_resp(status, json!({"message": message, "code": code, "reason": code}))
+    api_resp(
+        status,
+        json!({"message": message, "code": code, "reason": code}),
+    )
 }
 
 // ---------- Anti titip absen: ikatan perangkat ----------
 
 pub(crate) fn device_id_from(body: &Value) -> Option<String> {
-    body["device_id"].as_str()
+    body["device_id"]
+        .as_str()
         .map(str::trim)
         .filter(|v| v.len() >= 8 && v.len() <= 256)
         .map(str::to_string)
@@ -86,9 +123,7 @@ pub(crate) async fn bind_or_flag_device(user_id: i64, device: Option<&str>) {
     let Some(device) = device else { return };
     match users::bound_device(user_id).await {
         Some(None) => users::bind_device(user_id, device).await,
-        Some(Some(existing)) if existing != device => {
-            users::flag_device(user_id).await
-        }
+        Some(Some(existing)) if existing != device => users::flag_device(user_id).await,
         _ => {}
     }
 }
@@ -96,19 +131,22 @@ pub(crate) async fn bind_or_flag_device(user_id: i64, device: Option<&str>) {
 /// Gerbang perangkat untuk absensi. Wajib ada, wajib sama dengan yang
 /// terikat; belum terikat = ikat sekarang (setelah wajah terverifikasi
 /// pemanggil memanggil bind_or_flag_device).
-pub(crate) async fn check_device(
-    user_id: i64,
-    body: &Value,
-) -> Result<String, ApiError> {
+pub(crate) async fn check_device(user_id: i64, body: &Value) -> Result<String, ApiError> {
     let Some(device) = device_id_from(body) else {
-        return Err(api_err_code(422, "device_required",
-            "Identitas perangkat wajib dikirim untuk absensi."));
+        return Err(api_err_code(
+            422,
+            "device_required",
+            "Identitas perangkat wajib dikirim untuk absensi.",
+        ));
     };
     if let Some(Some(existing)) = users::bound_device(user_id).await {
         if existing != device {
             users::flag_device(user_id).await;
-            return Err(api_err_code(422, "device_mismatch",
-                "Akun ini terikat ke perangkat lain. Absensi hanya boleh dari perangkat terdaftar; hubungi admin bila ganti HP."));
+            return Err(api_err_code(
+                422,
+                "device_mismatch",
+                "Akun ini terikat ke perangkat lain. Absensi hanya boleh dari perangkat terdaftar; hubungi admin bila ganti HP.",
+            ));
         }
     }
     Ok(device)
@@ -118,10 +156,7 @@ pub(crate) async fn issue_token(user_id: i64) -> String {
     users::issue_token(user_id, None).await
 }
 
-pub(crate) async fn issue_token_device(
-    user_id: i64,
-    device: Option<&str>,
-) -> String {
+pub(crate) async fn issue_token_device(user_id: i64, device: Option<&str>) -> String {
     users::issue_token(user_id, device).await
 }
 

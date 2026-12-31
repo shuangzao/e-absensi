@@ -1,0 +1,8 @@
+[Unit]
+Description=Pemeriksaan kesehatan E-Absensi + ejabberd
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/e-absensi/e-absensi.env
+ExecStart=/opt/e-absensi/deploy/healthcheck.sh

@@ -235,6 +235,10 @@
                         <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_history" android:contentDescription="Riwayat"/>
                         <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Riwayat" android:textColor="@color/text"/>
                     </LinearLayout>
+                    <LinearLayout android:id="@+id/quickHr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center_horizontal" android:paddingTop="6dp" android:paddingBottom="6dp">
+                        <ImageView android:layout_width="52dp" android:layout_height="52dp" android:src="@drawable/ic3d_briefcase" android:contentDescription="Menu HR"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Menu HR" android:textColor="@color/text"/>
+                    </LinearLayout>
                     <View android:id="@+id/quickSpacerEnd" android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="0.5"/>
                 </LinearLayout>
 

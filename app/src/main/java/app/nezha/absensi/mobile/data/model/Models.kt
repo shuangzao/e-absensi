@@ -13,7 +13,36 @@ data class User(
 ) {
     /** Boleh membuka layar Persetujuan (atasan/admin/HR). */
     val canApprove: Boolean get() = isSupervisor || subordinateCount > 0 ||
-        role?.lowercase() in setOf("admin", "atasan", "supervisor", "hr", "manager", "superadmin")
+        role?.lowercase() in setOf("admin", "atasan", "supervisor", "hr",
+            "manager", "superadmin", "owner")
+
+    /**
+     * Role ternormalisasi v0.2.0: owner/hr/manager/supervisor/employee.
+     * Alias lama dipetakan (superadmin->owner, admin/hrd->hr,
+     * atasan->supervisor); atasan struktural (punya bawahan) minimal
+     * supervisor walau role server masih employee.
+     */
+    val normalizedRole: String get() = when (role?.lowercase()?.trim()) {
+        "owner", "superadmin", "super_admin" -> "owner"
+        "hr", "hrd", "admin", "administrator" -> "hr"
+        "manager", "manajer" -> "manager"
+        "supervisor", "atasan", "lead", "team_lead" -> "supervisor"
+        else -> if (isSupervisor || subordinateCount > 0) "supervisor"
+            else "employee"
+    }
+    /** Label role Bahasa Indonesia untuk chip Menu HR. */
+    val roleLabel: String get() = when (normalizedRole) {
+        "owner" -> "Owner"
+        "hr" -> "HR"
+        "manager" -> "Manajer"
+        "supervisor" -> "Supervisor"
+        else -> "Karyawan"
+    }
+    val isHrAdmin: Boolean get() = normalizedRole in setOf("owner", "hr")
+    val isManagerUp: Boolean get() =
+        normalizedRole in setOf("owner", "hr", "manager")
+    val isSupervisorUp: Boolean get() =
+        normalizedRole in setOf("owner", "hr", "manager", "supervisor")
 }
 data class Office(
     val id: Long = 0, val name: String = "", val address: String? = null,
@@ -129,3 +158,64 @@ data class Attachment(
     val name: String, val mime: String, val base64: String, val sizeBytes: Long = 0
 )
 
+
+/**
+ * Satu item daftar HR generik (WFH/tugas/progress/pengumuman/dokumen/
+ * reimbursement/aset/survei/absen lembur) dari GET api/hr/{resource}.
+ * Field ditoleransi alias-nya di JsonParse.hrItem; [fields] baris
+ * label-nilai siap tampil di sheet detail, [approvalTrail] jejak
+ * "Disetujui oleh Nama (Jabatan)" / "Ditolak oleh ..." bila ada.
+ */
+data class HrItem(
+    val id: Long = 0,
+    val title: String = "",
+    val subtitle: String? = null,
+    val status: String? = null,
+    val employeeId: Long? = null,
+    val employeeName: String? = null,
+    val approverName: String? = null,
+    val approverPosition: String? = null,
+    val approvalTrail: String? = null,
+    val createdAt: String? = null,
+    val fileUrl: String? = null,
+    val fileName: String? = null,
+    val canApprove: Boolean = false,
+    val fields: List<Pair<String, String>> = emptyList()
+)
+
+/** Slip gaji terkunci dari GET api/payslips; nominal hanya tampil
+ *  setelah unlock wajah+PIN (POST api/payslips/{id}/unlock). */
+data class Payslip(
+    val id: Long = 0,
+    val period: String? = null,
+    val status: String? = null,
+    val payDate: String? = null,
+    val total: Double? = null,
+    val locked: Boolean = true,
+    val pdfUrl: String? = null,
+    val components: List<Pair<String, Double>> = emptyList()
+)
+
+/** Hasil unlock slip: slip terbuka + URL/token PDF bila server beri. */
+data class PayslipUnlock(
+    val payslip: Payslip?,
+    val pdfUrl: String? = null,
+    val unlockToken: String? = null
+)
+
+/** Token XMPP dari GET api/xmpp/token. */
+data class XmppToken(
+    val token: String,
+    val jid: String,
+    val websocketUrl: String,
+    val domain: String
+)
+
+data class XmppContact(
+    val id: Long = 0, val name: String = "",
+    val position: String? = null, val jid: String = ""
+)
+
+data class XmppRoom(
+    val id: Long = 0, val name: String = "", val jid: String = ""
+)

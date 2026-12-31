@@ -331,10 +331,16 @@ import javax.inject.Singleton
      */
     suspend fun faceEnroll(template: JsonArray, detail: JsonObject?,
                            selfieBase64: String?,
-                           pin: String? = null): FaceEnrollResult {
+                           pin: String? = null,
+                           formal: Boolean = true): FaceEnrollResult {
         val body = JsonObject().apply {
             add("template", template)
             add("face_template", template)
+            // Foto pendaftaran formal (lurus, mata terbuka, senyum
+            // wajar, mulut tertutup) divalidasi klien; flag ini agar
+            // server tahu standar yang dipakai dan bisa menolak ulang.
+            addProperty("formal", formal)
+            addProperty("formal_face", formal)
             if (detail != null) add("detail", detail)
             if (!selfieBase64.isNullOrBlank())
                 addProperty("selfie_base64", selfieBase64)
@@ -526,4 +532,96 @@ import javax.inject.Singleton
     }
     fun cachedRecap(month: String): Recap? =
         cache.load("recap_$month")?.let { JsonParse.recap(it) }
+
+    // ---- HR generik v0.2.0 ----
+    /** GET api/hr/{resource}; cache per resource untuk tampil instan. */
+    suspend fun hrItems(resource: String): List<HrItem> {
+        val root = api.hrList(resource)
+        rejectIfFailed(root)
+        cache.save("hr_$resource", root)
+        return parseHrItems(root)
+    }
+    fun cachedHrItems(resource: String): List<HrItem> =
+        cache.load("hr_$resource")?.let { parseHrItems(it) } ?: emptyList()
+    private fun parseHrItems(root: JsonElement): List<HrItem> {
+        val me = cachedMe()
+        return JsonParse.array(root, "items", "data", "records", "list")
+            .map { JsonParse.hrItem(it, me?.id ?: 0, me?.isSupervisorUp == true) }
+    }
+    suspend fun createHr(resource: String, body: JsonObject) {
+        rejectIfFailed(api.hrCreate(resource, body))
+    }
+    suspend fun approveHr(resource: String, id: Long, note: String?) {
+        rejectIfFailed(api.hrApprove(resource, id, JsonObject().apply {
+            if (!note.isNullOrBlank()) addProperty("note", note)
+        }))
+    }
+    suspend fun rejectHr(resource: String, id: Long, note: String?) {
+        rejectIfFailed(api.hrReject(resource, id, JsonObject().apply {
+            if (!note.isNullOrBlank()) {
+                addProperty("note", note)
+                addProperty("reason", note)
+            }
+        }))
+    }
+
+    // ---- slip gaji terkunci ----
+    /** Daftar slip (metadata; nominal bisa kosong sampai unlock).
+     *  Sengaja tidak di-cache: data gaji sensitif. */
+    suspend fun payslips(): List<Payslip> {
+        val root = api.payslips()
+        rejectIfFailed(root)
+        return JsonParse.array(root, "payslips", "data", "items")
+            .mapNotNull { JsonParse.payslip(it) }
+    }
+    /**
+     * Buka slip sesudah verifikasi wajah (liveness kedip) + PIN.
+     * [faceTemplate] ikut dikirim agar server bisa mencocokkan wajah,
+     * bukan sekadar percaya flag face_verified dari klien.
+     */
+    suspend fun unlockPayslip(id: Long, pin: String, faceVerified: Boolean,
+                              faceTemplate: JsonArray? = null): PayslipUnlock {
+        val body = JsonObject().apply {
+            addProperty("pin", pin)
+            addProperty("face_verified", faceVerified)
+            addProperty("liveness", "blink")
+            addProperty("device_id", deviceId)
+            if (faceTemplate != null) add("face_template", faceTemplate)
+        }
+        val root = api.payslipUnlock(id, body)
+        rejectIfFailed(root)
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        val slipObj = JsonParse.run { data?.child("payslip", "slip") } ?: data
+        return PayslipUnlock(
+            payslip = JsonParse.payslip(slipObj),
+            pdfUrl = JsonParse.run {
+                data?.str("pdf_url", "download_url", "file_url")
+            } ?: JsonParse.payslip(slipObj)?.pdfUrl,
+            unlockToken = JsonParse.run {
+                data?.str("unlock_token", "pdf_token", "token")
+            }
+        )
+    }
+    /** Unduh PDF slip dari api/payslips/{id}/pdf (streaming). */
+    suspend fun downloadPayslipPdf(id: Long, unlockToken: String?): ByteArray =
+        api.payslipPdf(id, unlockToken).use { it.bytes() }
+
+    // ---- chat XMPP ----
+    suspend fun xmppToken(): XmppToken {
+        val root = api.xmppToken()
+        rejectIfFailed(root)
+        return JsonParse.xmppToken(root)
+            ?: error("Token chat tidak diterima dari server")
+    }
+    suspend fun xmppContacts(): Pair<List<XmppContact>, List<XmppRoom>> {
+        val root = api.xmppContacts()
+        rejectIfFailed(root)
+        cache.save("xmpp_contacts", root)
+        return JsonParse.xmppContacts(root) to JsonParse.xmppRooms(root)
+    }
+    fun cachedXmppContacts(): Pair<List<XmppContact>, List<XmppRoom>> {
+        val root = cache.load("xmpp_contacts")
+        return JsonParse.xmppContacts(root) to JsonParse.xmppRooms(root)
+    }
 }

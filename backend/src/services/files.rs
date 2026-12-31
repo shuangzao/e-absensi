@@ -53,6 +53,44 @@ pub fn mime_for_ext(ext: &str) -> &'static str {
     }
 }
 
+/// Berkas privat (dokumen karyawan): di bawah `private/{kind}`,
+/// TIDAK termasuk valid_kind rute publik /files, jadi hanya bisa
+/// disajikan handler yang memeriksa token + kepemilikan.
+pub fn save_private_upload(kind: &str, prefix: &str, bytes: &[u8], ext: &str) -> Option<String> {
+    if kind.is_empty()
+        || !kind
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return None;
+    }
+    let dir = upload_dir().join("private").join(kind);
+    std::fs::create_dir_all(&dir).ok()?;
+    let hash = authsvc::sha256_hex_bytes(bytes);
+    let random = authsvc::random_token();
+    let safe_prefix: String = prefix
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+        .take(40)
+        .collect();
+    let filename = format!("{safe_prefix}_{}_{}.{ext}", &hash[..16], &random[..12]);
+    std::fs::write(dir.join(&filename), bytes).ok()?;
+    Some(filename)
+}
+
+pub fn read_private_upload(kind: &str, filename: &str) -> Option<Vec<u8>> {
+    if !safe_filename(filename) {
+        return None;
+    }
+    std::fs::read(upload_dir().join("private").join(kind).join(filename)).ok()
+}
+
+pub fn delete_private_upload(kind: &str, filename: &str) {
+    if safe_filename(filename) {
+        let _ = std::fs::remove_file(upload_dir().join("private").join(kind).join(filename));
+    }
+}
+
 pub fn read_upload(kind: &str, filename: &str) -> Option<Vec<u8>> {
     if !valid_kind(kind) || !safe_filename(filename) {
         return None;
@@ -82,11 +120,7 @@ pub fn save_upload(kind: &str, prefix: &str, bytes: &[u8], ext: &str) -> Option<
         .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
         .take(40)
         .collect();
-    let filename = format!(
-        "{safe_prefix}_{}_{}.{ext}",
-        &hash[..16],
-        &random[..12]
-    );
+    let filename = format!("{safe_prefix}_{}_{}.{ext}", &hash[..16], &random[..12]);
     std::fs::write(dir.join(&filename), bytes).ok()?;
     Some(filename)
 }
@@ -187,7 +221,8 @@ pub fn decode_upload(
             max_bytes / (1024 * 1024)
         ));
     }
-    let bytes = base64_decode(raw).ok_or_else(|| "Berkas tidak valid (base64 rusak).".to_string())?;
+    let bytes =
+        base64_decode(raw).ok_or_else(|| "Berkas tidak valid (base64 rusak).".to_string())?;
     if bytes.len() > max_bytes {
         return Err(format!(
             "Berkas terlalu besar (maks {} MB).",
@@ -198,10 +233,7 @@ pub fn decode_upload(
         .filter(|(ext, _)| allowed_exts.contains(ext))
         // DOCX sungguhan berisi word/document.xml; ZIP biasa yang
         // diganti namanya tidak lolos.
-        .filter(|(ext, _)| {
-            *ext != "docx"
-                || bytes.windows(17).any(|w| w == b"word/document.xml")
-        })
+        .filter(|(ext, _)| *ext != "docx" || bytes.windows(17).any(|w| w == b"word/document.xml"))
         .ok_or_else(|| {
             format!(
                 "Jenis berkas tidak didukung. Yang diterima: {}.",
@@ -209,9 +241,18 @@ pub fn decode_upload(
             )
         })?;
     if let Some(claimed) = claimed_mime.map(str::trim).filter(|v| !v.is_empty()) {
-        let claimed = claimed.split(';').next().unwrap_or_default().trim().to_lowercase();
+        let claimed = claimed
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
         // image/jpg adalah alias lama yang masih dikirim sebagian klien.
-        let claimed = if claimed == "image/jpg" { "image/jpeg".to_string() } else { claimed };
+        let claimed = if claimed == "image/jpg" {
+            "image/jpeg".to_string()
+        } else {
+            claimed
+        };
         if claimed != mime && claimed != "application/octet-stream" {
             return Err("Mime berkas tidak cocok dengan isi berkas.".to_string());
         }
@@ -222,7 +263,10 @@ pub fn decode_upload(
 /// Nama lampiran aman untuk ditampilkan: basename saja, ekstensi
 /// harus cocok dengan isi (atau ditambahkan bila belum ada).
 pub fn sanitize_attachment_name(name: Option<&str>, ext: &str) -> Result<String, String> {
-    let raw = name.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("lampiran");
+    let raw = name
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("lampiran");
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("lampiran").trim();
     let base: String = base
         .chars()
@@ -263,9 +307,18 @@ mod tests {
 
     #[test]
     fn nama_lampiran_aman() {
-        assert_eq!(sanitize_attachment_name(Some("../../surat.pdf"), "pdf").unwrap(), "surat.pdf");
-        assert_eq!(sanitize_attachment_name(Some("surat"), "pdf").unwrap(), "surat.pdf");
-        assert_eq!(sanitize_attachment_name(None, "jpg").unwrap(), "lampiran.jpg");
+        assert_eq!(
+            sanitize_attachment_name(Some("../../surat.pdf"), "pdf").unwrap(),
+            "surat.pdf"
+        );
+        assert_eq!(
+            sanitize_attachment_name(Some("surat"), "pdf").unwrap(),
+            "surat.pdf"
+        );
+        assert_eq!(
+            sanitize_attachment_name(None, "jpg").unwrap(),
+            "lampiran.jpg"
+        );
         assert!(sanitize_attachment_name(Some("surat.pdf"), "png").is_err());
     }
 

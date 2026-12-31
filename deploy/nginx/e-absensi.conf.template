@@ -1,0 +1,45 @@
+# E-Absensi satu pintu: /api /admin /files -> backend, /xmpp-websocket -> ejabberd.
+# Dirender installer (envsubst DOMAIN/BACKEND_PORT). HTTPS ditambah certbot-https.sh.
+upstream eabsensi_backend { server 127.0.0.1:${BACKEND_PORT}; keepalive 16; }
+upstream eabsensi_xmpp_ws { server 127.0.0.1:5280; keepalive 16; }
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN} ${CHAT_DOMAIN};
+    client_max_body_size 25m;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    location /xmpp-websocket {
+        proxy_pass http://eabsensi_xmpp_ws/websocket;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # Penemuan XMPP (host-meta) untuk klien chat.
+    location /.well-known/host-meta {
+        default_type application/xrd+xml;
+        return 200 '<?xml version="1.0" encoding="UTF-8"?><XRD xmlns="http://docs.oasis-open.org/ns/xri/xrd-1.0"><Link rel="urn:xmpp:alt-connections:websocket" href="wss://${DOMAIN}/xmpp-websocket"/></XRD>';
+    }
+
+    location / {
+        proxy_pass http://eabsensi_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
+    }
+}
