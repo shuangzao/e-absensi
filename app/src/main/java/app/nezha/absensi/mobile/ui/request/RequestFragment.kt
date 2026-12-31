@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
         _binding = FragmentRequestBinding.inflate(inflater, container, false); return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this)) Anim.enter(binding.root)
+        app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this, binding.root)
         binding.list.layoutManager = LinearLayoutManager(requireContext())
         binding.list.adapter = adapter
         binding.swipe.setColorSchemeResources(R.color.accent)
