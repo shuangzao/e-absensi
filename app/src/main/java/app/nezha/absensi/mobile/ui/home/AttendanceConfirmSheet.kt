@@ -74,7 +74,7 @@ class AttendanceConfirmSheet : AppSheet() {
         binding.submit.text = if (checkIn) "Kirim Absen Masuk" else "Kirim Absen Pulang"
         selfieFile?.takeIf { it.exists() }?.let { file ->
             // Decode foto di background agar sheet mulus di Infinix.
-            androidx.lifecycle.lifecycleScope.launch {
+            viewLifecycleOwner.lifecycleScope.launch {
                 val bmp = kotlinx.coroutines.withContext(
                     kotlinx.coroutines.Dispatchers.IO) {
                     val bounds = BitmapFactory.Options()
