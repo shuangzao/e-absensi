@@ -17,6 +17,13 @@
              latar terang. -->
         <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
         <item name="bottomSheetDialogTheme">@style/Theme.Absensi.BottomSheet</item>
+        <!-- Tanpa indikator scrollbar di semua halaman (perintah Dadan). -->
+        <item name="android:scrollViewStyle">@style/Widget.Absensi.ScrollView</item>
+        <item name="android:horizontalScrollViewStyle">@style/Widget.Absensi.ScrollView</item>
+    </style>
+    <style name="Widget.Absensi.ScrollView" parent="android:Widget.ScrollView">
+        <item name="android:scrollbars">none</item>
+        <item name="android:fadingEdge">none</item>
     </style>
     <!-- Tema dialog bottom sheet: tanpa ini tema dialog Material3
          menimpa materialButtonStyle jadi tombol teks transparan,
@@ -27,6 +34,8 @@
         <item name="colorSurface">@color/surface</item>
         <item name="colorOnSurface">@color/text</item>
         <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
+        <item name="android:scrollViewStyle">@style/Widget.Absensi.ScrollView</item>
+        <item name="android:horizontalScrollViewStyle">@style/Widget.Absensi.ScrollView</item>
     </style>
     <!-- Tombol utama: hitam, teks putih; nonaktif abu terang teks abu. -->
     <style name="Widget.Absensi.Button" parent="Widget.Material3.Button">

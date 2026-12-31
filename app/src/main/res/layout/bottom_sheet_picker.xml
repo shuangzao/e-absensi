@@ -10,7 +10,7 @@
     <TextView style="@style/Text.Absensi.Title" android:id="@+id/title" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:text="Pilih"
         android:textColor="@color/text"/>
-    <androidx.core.widget.NestedScrollView android:layout_width="match_parent" android:layout_height="wrap_content">
+    <androidx.core.widget.NestedScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
         <LinearLayout android:id="@+id/rows" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="8dp"
             android:orientation="vertical"/>
