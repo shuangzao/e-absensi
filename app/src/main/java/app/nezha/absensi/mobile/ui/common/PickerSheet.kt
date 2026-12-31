@@ -15,6 +15,8 @@ class PickerSheet : AppSheet() {
     var icons: List<Int> = emptyList()
     /** Indeks terpilih: ditandai radio Threads teranimasi; -1 = tanpa tanda. */
     var selectedIndex: Int = -1
+    /** Sheet ringkas: ikon kecil, padding rapat (mis. Mode Tampilan). */
+    var compact: Boolean = false
     private var _binding: BottomSheetPickerBinding? = null
     private val binding get() = _binding!!
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -31,8 +33,16 @@ class PickerSheet : AppSheet() {
         }
         items.forEachIndexed { index, (title, subtitle) ->
             ActionRows.add(binding.rows, icons.getOrElse(index) { R.drawable.ic3d_person }, title, subtitle,
-                onClick = { dismiss(); onPick?.invoke(index) },
-                selected = if (selectedIndex >= 0) index == selectedIndex else null)
+                onClick = {
+                    // Tutup tuntas dulu sebelum onPick: ganti theme me-recreate
+                    // activity, sheet yang belum ter-dismiss akan ter-restore
+                    // dan muncul lagi sesudah theme berubah.
+                    dismiss()
+                    parentFragmentManager.executePendingTransactions()
+                    onPick?.invoke(index)
+                },
+                selected = if (selectedIndex >= 0) index == selectedIndex else null,
+                compact = compact)
         }
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }
