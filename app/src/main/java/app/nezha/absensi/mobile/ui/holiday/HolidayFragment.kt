@@ -315,14 +315,14 @@ import kotlinx.coroutines.launch
         }
         binding.rows.removeAllViews()
         list.forEach { holiday ->
+            // Kartu daftar pendek dan jelas: nama + tanggal + badge
+            // jenis saja. Keterangan panjang dan surat edaran hanya
+            // tampil di halaman detail saat kartu diketuk.
             ActionRows.add(
                 binding.rows, R.drawable.ic3d_holiday,
                 holiday.name,
-                listOf(Format.dateLong(holiday.date),
-                    holiday.description,
-                    holiday.letterName?.let { "Surat: $it" })
-                    .filter { !it.isNullOrBlank() }.joinToString(" · "),
-                status = holidayLabel(holiday),
+                Format.dateLong(holiday.date),
+                status = holidayBadge(holiday),
                 onClick = { /* diganti di bawah dengan view sumber */ })
             val row = binding.rows.getChildAt(binding.rows.childCount - 1)
             val transition = "detail_holiday_row_${holiday.id}_${holiday.date}"
@@ -369,6 +369,16 @@ import kotlinx.coroutines.launch
     }
 
     private fun renderMonth() { binding.monthLabel.text = viewModel.monthLabel() }
+    /** Badge kartu daftar: pendek supaya kolom teks tidak sempit.
+     *  Label lengkap tetap dipakai di halaman detail. */
+    private fun holidayBadge(holiday: Holiday): String =
+        if (holiday.isWorkday()) "Hari kerja"
+        else when (holiday.type?.lowercase()) {
+            "national", "nasional" -> "Libur nasional"
+            "collective", "cuti_bersama", "bersama" -> "Cuti bersama"
+            else -> "Libur perusahaan"
+        }
+
     private fun holidayLabel(holiday: Holiday): String? =
         if (holiday.isWorkday()) "Hari kerja perusahaan"
         else holidayTypeLabel(holiday.type) ?: "Hari libur perusahaan"
@@ -385,5 +395,6 @@ import kotlinx.coroutines.launch
         shimmer?.cancel(); super.onDestroyView(); _binding = null
     }
 }
+
 
 
