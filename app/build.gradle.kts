@@ -4,7 +4,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "app.nezha.absensi.mobile"
-        minSdk = 26; targetSdk = 35; versionCode = 12; versionName = "0.1.11"
+        minSdk = 26; targetSdk = 35; versionCode = 13; versionName = "0.1.12"
         // APK universal: satu file untuk HP 32-bit (armeabi-v7a) dan 64-bit.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         buildConfigField("String", "API_BASE", "\"http://109.123.235.168:8082/\"")
@@ -14,6 +14,13 @@ android {
         // GOOGLE_WEB_CLIENT_ID. Kosong = tombol Google menampilkan pesan jujur.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID",
             "\"${System.getenv("GOOGLE_WEB_CLIENT_ID") ?: project.findProperty("GOOGLE_WEB_CLIENT_ID") ?: ""}\"")
+        // Firebase FCM dari secret CI; kosong = push mati jujur,
+        // aplikasi tetap jalan (lihat PushNotifications).
+        listOf("FIREBASE_API_KEY", "FIREBASE_APP_ID",
+            "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID").forEach { name ->
+            buildConfigField("String", name,
+                "\"${System.getenv(name) ?: project.findProperty(name) ?: ""}\"")
+        }
     }
     signingConfigs {
         create("release") {
@@ -54,5 +61,7 @@ dependencies {
     implementation(libs.mlkit.face.detection)
     implementation(libs.osmdroid.android); implementation(libs.coil)
     implementation(libs.work.runtime.ktx)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     testImplementation(libs.junit)
 }

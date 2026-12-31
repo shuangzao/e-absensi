@@ -57,4 +57,10 @@ interface Api {
     @GET("api/notifications") suspend fun notifications(): JsonElement
     @POST("api/notifications/read") suspend fun markNotificationsRead(
         @Body body: JsonObject = JsonObject()): JsonElement
+    /** Daftarkan token FCM perangkat ini: {token,platform,device_id}. */
+    @POST("api/push-token") suspend fun registerPushToken(
+        @Body body: JsonObject): JsonElement
+    /** Lepas token FCM saat keluar: {token}. */
+    @POST("api/push-token/unregister") suspend fun unregisterPushToken(
+        @Body body: JsonObject): JsonElement
 }

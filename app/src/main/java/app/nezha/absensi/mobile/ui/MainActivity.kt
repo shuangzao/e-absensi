@@ -23,6 +23,7 @@ import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.push.PushNotifications
 import app.nezha.absensi.mobile.core.update.Updater
 import app.nezha.absensi.mobile.data.AppPrefs
 import app.nezha.absensi.mobile.data.Repository
@@ -64,6 +65,8 @@ import retrofit2.HttpException
     /** Aksi dari widget: "attendance" / "break", dikonsumsi Home. */
     var pendingWidgetAction: String? = null
         private set
+    /** Tujuan klik push FCM, dikonsumsi setelah auth gate lolos. */
+    private var pendingPushType: String? = null
     private var authenticated = false
     @Volatile private var gateChecking = true
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -91,6 +94,7 @@ import retrofit2.HttpException
         Updater.cleanupInstalled(this)
         registerNetworkSync()
         handleWidgetIntent(intent)
+        handlePushIntent(intent)
         setupBackNavigation()
         checkAuth()
     }
@@ -98,6 +102,8 @@ import retrofit2.HttpException
         super.onNewIntent(intent)
         setIntent(intent)
         handleWidgetIntent(intent)
+        handlePushIntent(intent)
+        if (authenticated && pendingPushType != null) openPendingPush()
         if (authenticated && pendingWidgetAction != null) {
             // Widget diketuk saat app terbuka: ke Home lalu jalankan aksi
             // yang benar (bukan absen diam-diam; Home membuka alurnya).
@@ -110,6 +116,20 @@ import retrofit2.HttpException
     private fun handleWidgetIntent(intent: Intent?) {
         val action = intent?.getStringExtra(EXTRA_WIDGET_ACTION)
         if (!action.isNullOrBlank()) pendingWidgetAction = action
+    }
+    private fun handlePushIntent(intent: Intent?) {
+        val type = intent?.getStringExtra(PushNotifications.EXTRA_PUSH_TYPE)
+        if (!type.isNullOrBlank()) pendingPushType = type
+    }
+    /** Klik push membuka halaman yang relevan, bukan sekadar Home. */
+    private fun openPendingPush() {
+        val type = pendingPushType ?: return
+        pendingPushType = null
+        when (type) {
+            "shift_swap" -> openShiftSwaps()
+            "approval", "leave", "overtime", "face" -> openApprovals()
+            else -> openNotifications()
+        }
     }
     fun consumeWidgetAction(): String? {
         val action = pendingWidgetAction
@@ -256,7 +276,12 @@ import retrofit2.HttpException
         selectTab(0, force = true)
         Updater.check(this, lifecycleScope, supportFragmentManager)
         maybeRequestNotificationPermission()
+        // Daftarkan token FCM perangkat ini ke akun yang sedang masuk.
+        PushNotifications.fetchToken(this) { token ->
+            lifecycleScope.launch { repo.registerPushToken(token) }
+        }
         syncOfflineQueue()
+        if (pendingPushType != null) openPendingPush()
     }
     private fun showAuth() {
         authenticated = false

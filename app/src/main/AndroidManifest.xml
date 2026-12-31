@@ -37,6 +37,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- FCM: push persetujuan/tukar shift/absensi dari backend. -->
+        <service android:name=".core.push.AbsensiMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="absensi_push" />
         <service android:name=".core.update.UpdateDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

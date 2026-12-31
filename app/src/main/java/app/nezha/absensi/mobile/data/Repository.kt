@@ -75,7 +75,30 @@ import javax.inject.Singleton
         val data = JsonParse.run { o.child("data") } ?: o
         return JsonParse.user(JsonParse.run { data?.child("user", "me", "employee") } ?: data)
     }
-    suspend fun logout() { session.clear(); cache.clear(); offlineQueue.clear() }
+    /** Daftarkan token FCM ke backend (idempoten, upsert per token). */
+    suspend fun registerPushToken(token: String) {
+        if (token.isBlank() || session.cachedToken.isNullOrBlank()) return
+        runCatching {
+            api.registerPushToken(JsonObject().apply {
+                addProperty("token", token)
+                addProperty("platform", "android")
+                addProperty("device_id", deviceId)
+            })
+        }
+    }
+    suspend fun logout() {
+        // Lepas token push dulu selagi sesi masih sah, agar HP ini
+        // tidak menerima notifikasi akun berikutnya.
+        app.nezha.absensi.mobile.core.push.PushNotifications.savedToken(context)
+            ?.let { token ->
+                runCatching {
+                    api.unregisterPushToken(JsonObject().apply {
+                        addProperty("token", token)
+                    })
+                }
+            }
+        session.clear(); cache.clear(); offlineQueue.clear()
+    }
 
     /** PATCH api/me {name,phone,address}; balikan user terbaru (atau me()). */
     suspend fun updateProfile(name: String, phone: String, address: String): User {
