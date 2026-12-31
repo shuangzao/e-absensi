@@ -109,9 +109,9 @@ abstract class AppSheet : BottomSheetDialogFragment() {
  *   boleh hilang saat process death, bukan data penting).
  * Mengembalikan true bila sheet benar-benar ditampilkan.
  */
-fun DialogFragment.showSafe(manager: FragmentManager, tag: String): Boolean {
-    if (isAdded || manager.findFragmentByTag(tag) != null) return false
-    return runCatching {
+fun DialogFragment.showSafe(manager: FragmentManager, tag: String) {
+    if (isAdded || manager.findFragmentByTag(tag) != null) return
+    runCatching {
         if (manager.isStateSaved) {
             val tx = manager.beginTransaction()
             tx.add(this, tag)
@@ -119,8 +119,7 @@ fun DialogFragment.showSafe(manager: FragmentManager, tag: String): Boolean {
         } else {
             show(manager, tag)
         }
-        true
-    }.getOrDefault(false)
+    }
 }
 
 /** Guard ketuk ganda untuk aksi navigasi: abaikan ketukan kedua
