@@ -162,8 +162,7 @@ import kotlinx.coroutines.launch
                                     binding.content.isVisible = true
                                     // Kembali dari halaman shared element:
                                     // kartu menyusut pulang, isi diam.
-                                    if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this@HomeFragment))
-                                        Anim.enter(binding.content)
+                                    app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this@HomeFragment, binding.content)
                                 }
                                 render(ui.data)
                             }
@@ -380,7 +379,13 @@ binding.breakSlide.setSlideLoading(true)
         val granted = ContextCompat.checkSelfPermission(
             requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) refreshLocation()
+        // Kembali/back ke Home tidak meminta fix GPS baru bila fix
+        // terakhir masih segar (<90 detik): permintaan GPS tiap
+        // onViewCreated membuat back terasa lag parah.
+        val fix = lastFix
+        if (granted && (fix == null ||
+                System.currentTimeMillis() - fix.timeMs > 90_000)) refreshLocation()
+        else if (granted) updateGeofenceLine()
         else locationPermission.launch(arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION))
