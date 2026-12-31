@@ -36,13 +36,13 @@ import kotlinx.coroutines.launch
     }
     private suspend fun refreshNow() {
 
-            runCatching { repo.approvals() }
-                .onSuccess { _state.value = UiState.Success(it) }
-                .onFailure { e ->
-                    if (_state.value !is UiState.Success)
-                        _state.value = UiState.Error(e.userMessage())
-                    else _message.value = e.userMessage() to false
-                }
+        runCatching { repo.approvals() }
+            .onSuccess { _state.value = UiState.Success(it) }
+            .onFailure { e ->
+                if (_state.value !is UiState.Success)
+                    _state.value = UiState.Error(e.userMessage())
+                else _message.value = e.userMessage() to false
+            }
     }
     fun act(item: ApprovalItem, approve: Boolean, note: String?) {
         if (_busy.value) return
