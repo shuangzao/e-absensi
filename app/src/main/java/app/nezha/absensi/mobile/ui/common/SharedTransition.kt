@@ -31,8 +31,32 @@ import com.google.android.material.transition.MaterialContainerTransform
 object SharedTransition {
     const val ARG_NAME = "shared_name"
 
-    /** Durasi tunggal masuk = kembali, tidak ada arah yang lebih cepat. */
-    const val DURATION = 360L
+    /**
+     * Durasi tunggal masuk = kembali, tidak ada arah yang lebih cepat.
+     * 280ms: transform container satu layar penuh di HP 32-bit kelas
+     * bawah terasa lag parah pada 360ms (snapshot bitmap besar
+     * diskalakan tiap frame); 280 tetap terbaca mengalir.
+     */
+    const val DURATION = 280L
+
+    /** Fade isi non-shared: lebih singkat dari transform, bukan 360ms
+     *  alpha satu layar penuh yang menumpuk beban komposit. */
+    private const val FADE_DURATION = 160L
+
+    /** Halaman tab yang sudah pernah tampil proses ini: kembali/back
+     *  tidak mengulang Anim.enter satu layar (penyebab lag saat back). */
+    private val enteredPages = mutableSetOf<String>()
+
+    /**
+     * Anim.enter hanya pada penampilan pertama halaman ini dan tidak
+     * saat dituju kembali shared element. Back/tab berikutnya isi
+     * langsung diam di tempat (granular: hanya yang berubah bergerak).
+     */
+    fun enterIfFirst(fragment: Fragment, root: View) {
+        val key = fragment.javaClass.name
+        if (isReturningTo(fragment)) { enteredPages.add(key); return }
+        if (enteredPages.add(key)) Anim.enter(root)
+    }
 
     private data class Spec(
         val name: String,
@@ -73,11 +97,11 @@ object SharedTransition {
             // Arah ditentukan posisi awal/akhir, bukan ditebak:
             // masuk membesar, kembali menyusut ke kartu asal.
             transitionDirection = MaterialContainerTransform.TRANSITION_DIRECTION_AUTO
-            isHoldAtEndEnabled = true
+            isHoldAtEndEnabled = false
         }
 
     private fun fade(): Fade = Fade().apply {
-        duration = DURATION
+        duration = FADE_DURATION
         interpolator = Anim.EASE_OUT
     }
 
