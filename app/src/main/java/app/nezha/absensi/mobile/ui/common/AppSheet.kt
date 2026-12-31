@@ -9,6 +9,10 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 /** Sheet modal dasar Threads: sudut atas membulat, geser untuk tutup,
  *  langsung terbuka penuh tanpa setengah. */
 abstract class AppSheet : BottomSheetDialogFragment() {
+    /** Sheet picker (tanggal/jam) mematikan ini: swipe tidak sengaja
+     *  saat menggeser kalender/roda tidak boleh menutup sheet; tutup
+     *  hanya lewat Batal, konfirmasi, tap luar, atau tombol back. */
+    open val swipeToDismiss: Boolean = true
     override fun getTheme(): Int = app.nezha.absensi.mobile.R.style.Theme_Absensi_BottomSheet
     private var toastHost: ViewGroup? = null
     override fun onStart() {
@@ -29,6 +33,14 @@ abstract class AppSheet : BottomSheetDialogFragment() {
         BottomSheetBehavior.from(sheet).apply {
             skipCollapsed = true
             state = BottomSheetBehavior.STATE_EXPANDED
+            if (!swipeToDismiss) {
+                // Kunci sheet: tidak bisa didrag turun sama sekali,
+                // jadi swipe vertikal/diagonal tidak sengaja di area
+                // kalender, roda jam, judul, atau tombol tidak
+                // menutup picker di tengah memilih.
+                isDraggable = false
+                isHideable = false
+            }
         }
         // Isi sheet yang bisa di-scroll harus NestedScrollView (nested
         // scrolling child) supaya tarikan ke bawah men-scroll isi dulu;

@@ -480,6 +480,7 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
 
 /** Date picker custom: satu tanggal, chip Hari ini/Besok. */
 class DatePickerSheet : AppSheet() {
+    override val swipeToDismiss: Boolean = false
     var sheetTitle: String = "Pilih Tanggal"
     var initial: Calendar? = null
     var minDate: Calendar? = null
@@ -527,6 +528,7 @@ class DatePickerSheet : AppSheet() {
  * teranimasi, ringkasan jumlah hari, chip rentang cepat.
  */
 class DateRangePickerSheet : AppSheet() {
+    override val swipeToDismiss: Boolean = false
     var sheetTitle: String = "Pilih Rentang Tanggal"
     var initialStart: Calendar? = null
     var initialEnd: Calendar? = null
@@ -722,6 +724,7 @@ private class WheelView(context: Context, private val count: Int,
  * yang ikut berubah, chip jam populer.
  */
 class TimePickerSheet : AppSheet() {
+    override val swipeToDismiss: Boolean = false
     var sheetTitle: String = "Pilih Jam"
     var initialHour: Int = 17
     var initialMinute: Int = 0
