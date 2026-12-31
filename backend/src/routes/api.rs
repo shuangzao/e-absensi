@@ -53,6 +53,8 @@ pub fn routes(route: &mut Router) {
     route.get("/api/admin/dashboard", admin::api_dashboard);
     route.get("/api/admin/employees", admin::api_employees);
     route.post("/api/admin/employees/{id}", admin::api_update_employee);
+    route.post("/api/admin/employees/{id}/approve-registration", admin::api_approve_registration);
+    route.post("/api/admin/employees/{id}/reject-registration", admin::api_reject_registration);
     route.post("/api/admin/employees/{id}/reset-device", admin::api_reset_device);
     route.post("/api/admin/employees/{id}/reset-face", admin::api_reset_face);
     route.get("/api/admin/attendance", admin::api_attendance);

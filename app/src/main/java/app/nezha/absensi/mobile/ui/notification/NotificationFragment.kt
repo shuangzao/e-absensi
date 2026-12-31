@@ -28,7 +28,10 @@ import kotlinx.coroutines.launch
     private val adapter = NotificationAdapter { item ->
         // Klik notifikasi tukar shift -> halaman tukar shift (tombol
         // Terima/Tolak rekan ada di daftar + detailnya).
-        if (item.type?.contains("swap") == true ||
+        if (item.type == "registration_approved")
+            (activity as? app.nezha.absensi.mobile.ui.MainActivity)
+                ?.selectTabPublic(4)
+        else if (item.type?.contains("swap") == true ||
             item.title.contains("tukar shift", ignoreCase = true))
             (activity as? app.nezha.absensi.mobile.ui.MainActivity)
                 ?.openShiftSwaps()

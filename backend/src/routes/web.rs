@@ -44,6 +44,8 @@ pub fn routes(route: &mut Router) {
     route.post("/admin/shifts/{id}/delete", admin::delete_shift);
 
     route.post("/admin/employees/{id}", admin::update_employee_page);
+    route.post("/admin/employees/{id}/approve-registration", admin::approve_registration);
+    route.post("/admin/employees/{id}/reject-registration", admin::reject_registration);
     route.post("/admin/employees/{id}/reset-device", admin::reset_device);
     route.post("/admin/employees/{id}/reset-face", admin::reset_face);
 

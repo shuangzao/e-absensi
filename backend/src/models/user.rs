@@ -30,6 +30,11 @@ pub struct User {
     pub device_bound_at: Option<Timestamp>,
     #[default]
     pub device_flagged: bool,
+    #[default]
+    pub account_status: String,
+    pub registration_reviewed_by: Option<i64>,
+    pub registration_reviewed_at: Option<Timestamp>,
+    pub registration_review_note: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[has_many]

@@ -168,6 +168,8 @@ fn user_select() -> Select {
             col("sup.id"), col("sup.name"), col("sup.username"),
             col("sup.position"), col("sup.role"), col("sup.employee_number"),
             col("sup.avatar_path"), col("o.name"), col("s.name"),
+            col("u.account_status"), col("u.registration_reviewed_at"),
+            col("u.registration_review_note"),
         ])
         .join("LEFT JOIN face_templates ft ON ft.user_id=u.id")
         .join("LEFT JOIN (SELECT supervisor_id,COUNT(*) AS cnt FROM users \
@@ -220,7 +222,10 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "supervisor_name":supervisor["name"].clone(),
         "supervisor":supervisor,
         "office_name":r.get::<_,Option<String>>(28)?,
-        "shift_name":r.get::<_,Option<String>>(29)?
+        "shift_name":r.get::<_,Option<String>>(29)?,
+        "account_status":r.get::<_,String>(30)?,
+        "registration_reviewed_at":r.get::<_,Option<String>>(31)?,
+        "registration_review_note":r.get::<_,Option<String>>(32)?
     }))
 }
 
@@ -233,6 +238,7 @@ pub(crate) fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
         .first(c, user_from_row)
         .unwrap_or_else(|_| json!(null));
     if user["id"].as_i64().is_some()
+        && user["account_status"].as_str() == Some("approved")
         && user["employee_number"].as_str().is_none_or(|v| v.trim().is_empty())
     {
         user["employee_number"] = json!(db::ensure_employee_number(c, id));

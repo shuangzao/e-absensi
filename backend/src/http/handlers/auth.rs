@@ -7,7 +7,7 @@ use super::common::*;
 use crate::application::{recap, shift_swaps};
 use crate::domain::calendar;
 use crate::repositories::{Insert, Select, Update, col, now, query};
-use crate::services::{auth as authsvc, clock, db};
+use crate::services::{auth as authsvc, clock, db, push};
 
 pub async fn health() -> Response {
     resp(
@@ -50,7 +50,7 @@ pub async fn register(request: Request) -> Response {
     match Insert::into("users")
         .value("name", name)
         .value("username", username.as_str())
-        .value("email", email)
+        .value("email", email.clone())
         .value("password_hash", hash)
         .value("role", "karyawan")
         .value("position", position)
@@ -60,18 +60,18 @@ pub async fn register(request: Request) -> Response {
         .value("office_id", office_id)
         .value("shift_id", shift_id)
         .value("base_salary", db::default_base_salary())
+        .value("account_status", "pending")
         .expr("created_at", now())
         .expr("updated_at", now())
         .execute(&c)
     {
         Ok(_) => {
             let id = c.last_insert_rowid();
-            db::ensure_employee_number(&c, id);
             let device = device_id_from(&body);
             bind_or_flag_device(&c, id, device.as_deref());
-            db::notify(&c, id, "Selamat datang di E-Absensi",
-                "Akun kamu sudah aktif. Daftarkan wajah dulu, lalu absen masuk saat tiba di kantor.", "system");
-            resp(201, json!({"token":issue_token_device(&c, id, device.as_deref()),"user":user_json(&c, id)}))
+            save_registration_push_token(&c, id, &body, device.as_deref());
+            notify_admins_registration(&c, name, email.as_deref().unwrap_or(username.as_str()));
+            resp(202, pending_registration_json(id, name, email.as_deref(), username.as_str()))
         }
         Err(_) => resp(409, json!({"message":"Username atau email sudah dipakai."})),
     }
@@ -95,6 +95,9 @@ pub async fn login(request: Request) -> Response {
     };
     match row {
         Ok((id, _)) if verified => {
+            if let Some(response) = registration_gate(&c, id) {
+                return response;
+            }
             let device = device_id_from(&body);
             bind_or_flag_device(&c, id, device.as_deref());
             resp(200, json!({"token":issue_token_device(&c, id, device.as_deref()),"user":user_json(&c, id)}))
@@ -160,6 +163,7 @@ pub async fn google_login(request: Request) -> Response {
     let c = db::conn();
     let existing: Option<i64> = user_id_by(&c, "google_sub", &sub)
         .or_else(|| user_id_by(&c, "email", &email));
+    let mut newly_registered = false;
     let user_id = match existing {
         Some(id) => {
             let _ = Update::table("users")
@@ -200,16 +204,14 @@ pub async fn google_login(request: Request) -> Response {
                 .value("office_id", resolve_default_id(&c, "offices", None))
                 .value("shift_id", resolve_default_id(&c, "shifts", None))
                 .value("base_salary", db::default_base_salary())
+                .value("account_status", "pending")
                 .expr("created_at", now())
                 .expr("updated_at", now())
                 .execute(&c)
             {
                 Ok(_) => {
-                    let id = c.last_insert_rowid();
-                    db::ensure_employee_number(&c, id);
-                    db::notify(&c, id, "Selamat datang di E-Absensi",
-                        "Akun Google kamu sudah terhubung.", "system");
-                    id
+                    newly_registered = true;
+                    c.last_insert_rowid()
                 }
                 Err(_) => return resp(409, json!({"message":"Akun Google gagal dibuat."})),
             }
@@ -217,6 +219,14 @@ pub async fn google_login(request: Request) -> Response {
     };
     let device = device_id_from(&body);
     bind_or_flag_device(&c, user_id, device.as_deref());
+    if newly_registered {
+        save_registration_push_token(&c, user_id, &body, device.as_deref());
+        notify_admins_registration(&c, name, &email);
+        return resp(202, pending_registration_json(user_id, name, Some(&email), ""));
+    }
+    if let Some(response) = registration_gate(&c, user_id) {
+        return response;
+    }
     resp(200, json!({"token":issue_token_device(&c, user_id, device.as_deref()),"user":user_json(&c, user_id)}))
 }
 
@@ -257,6 +267,69 @@ pub async fn shifts(request: Request) -> Response {
     }
     let c = db::conn();
     resp(200, json!({"shifts": shifts_json(&c)}))
+}
+
+fn pending_registration_json(id: i64, name: &str, email: Option<&str>, username: &str) -> Value {
+    json!({
+        "status": "pending",
+        "account_status": "pending",
+        "message": "Pendaftaran diterima dan menunggu persetujuan admin perusahaan. Kamu akan menerima notifikasi setelah diterima, lalu klik notifikasi untuk masuk, daftar wajah, lengkapi profil, dan absen.",
+        "user": {"id": id, "name": name, "email": email, "username": username,
+                 "account_status": "pending"}
+    })
+}
+
+fn registration_gate(c: &rusqlite::Connection, user_id: i64) -> Option<Response> {
+    let status: String = Select::table("users")
+        .columns(vec![col("account_status")])
+        .where_eq("id", user_id)
+        .first(c, |r| r.get(0))
+        .unwrap_or_else(|_| "pending".to_string());
+    match status.as_str() {
+        "approved" => None,
+        "rejected" => Some(err_code(
+            403,
+            "registration_rejected",
+            "Pendaftaran kamu ditolak admin perusahaan. Hubungi admin bila ini keliru.",
+        )),
+        _ => Some(err_code(
+            403,
+            "registration_pending",
+            "Pendaftaran kamu masih menunggu persetujuan admin perusahaan. Kamu akan menerima notifikasi setelah diterima.",
+        )),
+    }
+}
+
+fn save_registration_push_token(
+    c: &rusqlite::Connection,
+    user_id: i64,
+    body: &Value,
+    device: Option<&str>,
+) {
+    // Token FCM disimpan sebelum akun aktif supaya notifikasi
+    // diterima/ditolak benar-benar sampai ke HP pendaftar.
+    if let Some(token) = body["push_token"].as_str().map(str::trim)
+        .filter(|token| push::valid_token(token))
+    {
+        let _ = push::upsert_token(c, user_id, token, "android", device);
+    }
+}
+
+fn notify_admins_registration(c: &rusqlite::Connection, name: &str, identity: &str) {
+    let admin_ids: Vec<i64> = Select::table("users")
+        .columns(vec![col("id")])
+        .where_eq("role", "admin")
+        .where_eq("account_status", "approved")
+        .get(c, |r| r.get::<_, i64>(0));
+    for admin_id in admin_ids {
+        db::notify(
+            c,
+            admin_id,
+            "Pendaftaran karyawan baru",
+            &format!("{name} ({identity}) mendaftar dan menunggu persetujuan admin."),
+            "registration",
+        );
+    }
 }
 
 // ---------- Repository lokal ----------

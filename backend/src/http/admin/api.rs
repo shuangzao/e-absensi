@@ -192,3 +192,34 @@ pub async fn api_approve_attendance(request: Request) -> Response {
 pub async fn api_reject_attendance(request: Request) -> Response {
     api_review(&request, "attendances", false)
 }
+
+fn api_review_registration(request: &Request, approve: bool) -> Response {
+    let admin = admin_api!(request);
+    let Some(id) = path_id(request, 3) else {
+        return err_code(404, "not_found", "Pendaftaran tidak ditemukan.");
+    };
+    let body = body_json(request);
+    let note = body["note"].as_str().unwrap_or_default().trim();
+    let c = db::conn();
+    match review_registration(
+        &c, id, approve, admin["id"].as_i64().unwrap_or_default(), note,
+    ) {
+        Ok(v) => resp(200, json!({
+            "message": if approve {
+                "Pendaftaran diterima. Notifikasi lanjut sudah dikirim ke karyawan."
+            } else {
+                "Pendaftaran ditolak. Notifikasi sudah dikirim ke pendaftar."
+            },
+            "id": id, "status": v["status"], "account_status": v["account_status"],
+            "user": v["user"],
+        })),
+        Err(r) => r,
+    }
+}
+
+pub async fn api_approve_registration(request: Request) -> Response {
+    api_review_registration(&request, true)
+}
+pub async fn api_reject_registration(request: Request) -> Response {
+    api_review_registration(&request, false)
+}

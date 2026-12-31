@@ -13,9 +13,9 @@ forward TCP 30044 -> 30044. Subpath lama
 | Method | Endpoint | Body / catatan |
 | --- | --- | --- |
 | GET | `api/health` | `{status, service, runtime, version}` |
-| POST | `api/auth/register` | `{name, email, username, password, device_id}` → `{token, user}`; `device_id` langsung diikat ke akun |
-| POST | `api/auth/login` | `{email, username, password, device_id}` → `{token, user}`; perangkat asing ditandai (`user.device_flagged`) |
-| POST | `api/auth/google` | `{id_token, device_id}` → `{token, user}`; 503 selama `GOOGLE_WEB_CLIENT_ID` di server kosong |
+| POST | `api/auth/register` | `{name, email, username, password, device_id, push_token}` → 202 `{status:"pending", message, user}`; akun menunggu persetujuan admin, belum ada token/belum bisa masuk. Admin menerima/menolak di panel Karyawan atau `api/admin/employees/{id}/approve-registration` / `reject-registration`; pendaftar menerima notifikasi `registration_approved`/`registration_rejected` |
+| POST | `api/auth/login` | `{email, username, password, device_id}` → `{token, user}`; akun pending 403 `registration_pending`, ditolak 403 `registration_rejected`; perangkat asing ditandai (`user.device_flagged`) |
+| POST | `api/auth/google` | `{id_token, device_id, push_token}` → `{token, user}` untuk akun approved; akun Google baru 202 pending menunggu admin; 503 selama `GOOGLE_WEB_CLIENT_ID` di server kosong |
 | GET | `api/me` | `{user, office, shift, face_enrolled, date, is_holiday, holiday, is_weekend}`; `shift` = shift efektif hari ini (assignment tukar shift bila ada); `user` memuat jabatan `position`, `role` (`admin`/`atasan`/`karyawan`), `supervisor_id`, `supervisor`, `subordinate_count`, `is_supervisor`, `device_bound`, `device_flagged`, `face_enrolled`, `face_pin_set`, `pending_face_change` |
 | GET | `api/dashboard` | `{user, today, shift, effective_shift_id, office, is_holiday, holiday, is_weekend, summary, unread_notifications, face_enrolled, on_break, break_status}`; `summary` juga memuat `pending_shift_swap`, `incoming_shift_swap`, `pending_face_change` |
 | GET | `api/offices` | `{offices: [{id, name, address, lat, lng, radius}]}` |

@@ -56,6 +56,7 @@ pub async fn colleagues(request: Request) -> Response {
         ])
         .join("LEFT JOIN shifts s ON s.id=u.shift_id")
         .where_op("u.id", "<>", user_id)
+        .where_eq("u.account_status", "approved")
         .order_by("u.name ASC")
         .limit(200)
         .get(&c, |r| {

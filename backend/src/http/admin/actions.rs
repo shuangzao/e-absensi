@@ -242,3 +242,32 @@ pub async fn approve_attendance(request: Request) -> Response {
 pub async fn reject_attendance(request: Request) -> Response {
     review_action(&request, "attendances", false)
 }
+
+fn registration_action(request: &Request, approve: bool) -> Response {
+    let admin = match require_admin(request) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let Some(id) = path_id(request, 2) else {
+        return redirect("/admin/employees");
+    };
+    let body = body_json(request);
+    let note = body["note"].as_str().unwrap_or_default().trim();
+    let c = db::conn();
+    match review_registration(
+        &c, id, approve, admin["id"].as_i64().unwrap_or_default(), note,
+    ) {
+        Ok(v) if v["status"].as_str() == Some("approved") =>
+            flash("Pendaftaran diterima. Notifikasi lanjut sudah dikirim ke karyawan."),
+        Ok(_) => flash("Pendaftaran ditolak. Notifikasi sudah dikirim ke pendaftar."),
+        Err(_) => flash("Pendaftaran gagal diputuskan (mungkin sudah diputuskan)."),
+    }
+    redirect("/admin/employees")
+}
+
+pub async fn approve_registration(request: Request) -> Response {
+    registration_action(&request, true)
+}
+pub async fn reject_registration(request: Request) -> Response {
+    registration_action(&request, false)
+}

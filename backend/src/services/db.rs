@@ -166,6 +166,10 @@ pub fn init() {
           device_id TEXT,
           device_bound_at TEXT,
           device_flagged INTEGER NOT NULL DEFAULT 0,
+          account_status TEXT NOT NULL DEFAULT 'approved',
+          registration_reviewed_by INTEGER,
+          registration_reviewed_at TEXT,
+          registration_review_note TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
         );
@@ -410,6 +414,12 @@ pub fn init() {
         ("attendances", "reviewed_by", "INTEGER"),
         ("attendances", "reviewed_at", "TEXT"),
         ("attendances", "review_note", "TEXT"),
+        // Pendaftaran baru menunggu persetujuan admin; akun lama
+        // bawaan 'approved' agar tidak terkunci setelah upgrade.
+        ("users", "account_status", "TEXT NOT NULL DEFAULT 'approved'"),
+        ("users", "registration_reviewed_by", "INTEGER"),
+        ("users", "registration_reviewed_at", "TEXT"),
+        ("users", "registration_review_note", "TEXT"),
     ] {
         add_column_if_missing(&c, table, column, ddl);
     }
@@ -424,6 +434,7 @@ pub fn init() {
           ON users(employee_number) WHERE employee_number IS NOT NULL;
         CREATE INDEX IF NOT EXISTS users_supervisor_idx ON users(supervisor_id);
         CREATE INDEX IF NOT EXISTS users_role_idx ON users(role);
+        CREATE INDEX IF NOT EXISTS users_account_status_idx ON users(account_status,id);
         CREATE INDEX IF NOT EXISTS users_office_idx ON users(office_id);
         CREATE INDEX IF NOT EXISTS users_shift_idx ON users(shift_id);
         CREATE INDEX IF NOT EXISTS holidays_date_idx ON holidays(date);
@@ -480,7 +491,7 @@ pub fn init() {
           ON attendances(date,check_in_at);
         -- Type notifikasi lama di luar kontrak dipetakan ke 'system'.
         UPDATE notifications SET type='system'
-          WHERE type NOT IN ('attendance','leave','overtime','shift_swap','face','approval','system');
+          WHERE type NOT IN ('attendance','leave','overtime','shift_swap','face','approval','system','registration','registration_approved','registration_rejected');
         INSERT OR IGNORE INTO app_settings(key,value,created_at,updated_at) VALUES
           ('overtime_divisor','173',datetime('now'),datetime('now')),
           ('overtime_first_multiplier','1.5',datetime('now'),datetime('now')),
@@ -565,6 +576,7 @@ pub fn backfill_employee_numbers(c: &Connection) {
     // Jalur cepat: tidak ada yang kosong -> satu query EXISTS,
     // bukan memindai daftar id di setiap pemanggilan daftar user.
     let missing = Select::table("users")
+        .where_eq("account_status", "approved")
         .where_expr("(employee_number IS NULL OR employee_number='')")
         .exists(c);
     if !missing {
@@ -572,6 +584,7 @@ pub fn backfill_employee_numbers(c: &Connection) {
     }
     let ids: Vec<i64> = Select::table("users")
         .columns(vec![col("id")])
+        .where_eq("account_status", "approved")
         .where_expr("(employee_number IS NULL OR employee_number='')")
         .order_by("id ASC")
         .get(c, |r| r.get::<_, i64>(0));
@@ -625,7 +638,7 @@ fn seed_admin(c: &Connection) {
         .expr("updated_at", now())
         .on_conflict(
             "ON CONFLICT(username) DO UPDATE SET \
-             password_hash=excluded.password_hash, role='admin', \
+             password_hash=excluded.password_hash, role='admin', account_status='approved', \
              updated_at=datetime('now')",
         )
         .execute(c);
@@ -647,9 +660,9 @@ pub fn user_by_token(token: &str) -> Option<serde_json::Value> {
         &c,
         "SELECT u.id,u.name,u.username,u.email,u.role,u.position,u.office_id,u.shift_id,u.base_salary,u.device_id,u.device_flagged,u.supervisor_id,
                 (SELECT COUNT(*) FROM users s WHERE s.supervisor_id=u.id),
-                u.employee_number,u.avatar_path,u.phone,u.address,u.division
+                u.employee_number,u.avatar_path,u.phone,u.address,u.division,u.account_status
          FROM tokens t JOIN users u ON u.id=t.user_id
-         WHERE t.token_hash=?1 AND (t.expires_at IS NULL OR t.expires_at > datetime('now'))",
+         WHERE t.token_hash=?1 AND u.account_status='approved' AND (t.expires_at IS NULL OR t.expires_at > datetime('now'))",
         &[&hash],
         |r| {
             let role = r.get::<_, String>(4)?;
@@ -670,7 +683,8 @@ pub fn user_by_token(token: &str) -> Option<serde_json::Value> {
                     "avatars", r.get::<_, Option<String>>(14)?.as_deref()),
                 "phone": r.get::<_, String>(15)?,
                 "address": r.get::<_, String>(16)?,
-                "division": r.get::<_, String>(17)?
+                "division": r.get::<_, String>(17)?,
+                "account_status": r.get::<_, String>(18)?
             }))
         },
     )
@@ -696,6 +710,9 @@ pub fn notification_type(kind: &str) -> &'static str {
         "shift_swap" => "shift_swap",
         "face" => "face",
         "approval" => "approval",
+        "registration" => "registration",
+        "registration_approved" => "registration_approved",
+        "registration_rejected" => "registration_rejected",
         _ => "system",
     }
 }

@@ -8,6 +8,7 @@ import app.nezha.absensi.mobile.data.remote.Api
 import com.google.gson.JsonElement
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import app.nezha.absensi.mobile.core.push.PushNotifications
 import app.nezha.absensi.mobile.core.reminder.ReminderScheduler
 import app.nezha.absensi.mobile.widget.AbsensiWidgetProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,21 +37,43 @@ import javax.inject.Singleton
         }
         return saveAuth(api.login(body))
     }
-    suspend fun register(name: String, email: String, password: String): User {
+    /** Daftar tidak langsung masuk: akun pending sampai admin
+     *  perusahaan menerima. Token FCM ikut dikirim agar notifikasi
+     *  diterima/ditolak sampai sebelum pengguna bisa login. */
+    suspend fun register(name: String, email: String, password: String): String {
         val body = JsonObject().apply {
             addProperty("name", name); addProperty("email", email)
             addProperty("username", email.substringBefore("@"))
             addProperty("password", password)
             addProperty("device_id", deviceId)
+            PushNotifications.savedToken(context)?.let {
+                addProperty("push_token", it)
+            }
         }
-        return saveAuth(api.register(body))
+        val root = api.register(body)
+        rejectIfFailed(root)
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        return JsonParse.run { data?.str("message") }
+            ?: "Pendaftaran diterima dan menunggu persetujuan admin perusahaan."
     }
     suspend fun googleLogin(idToken: String): User {
         val body = JsonObject().apply {
             addProperty("id_token", idToken)
             addProperty("device_id", deviceId)
+            PushNotifications.savedToken(context)?.let {
+                addProperty("push_token", it)
+            }
         }
-        return saveAuth(api.google(body))
+        val root = api.google(body)
+        val o = JsonParse.obj(root)
+        val data = JsonParse.run { o?.child("data") } ?: o
+        val status = JsonParse.run { data?.str("account_status", "status") }
+        if (status == "pending") {
+            error(JsonParse.run { data?.str("message") }
+                ?: "Pendaftaran menunggu persetujuan admin perusahaan.")
+        }
+        return saveAuth(root)
     }
     private suspend fun saveAuth(root: JsonElement): User {
         val o = JsonParse.obj(root)

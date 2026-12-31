@@ -110,6 +110,7 @@ import retrofit2.HttpException
         handleWidgetIntent(intent)
         handlePushIntent(intent)
         if (authenticated && pendingPushType != null) openPendingPush()
+        else if (pendingPushType == "registration_approved") showAuth()
         if (authenticated && pendingWidgetAction != null) {
             // Widget diketuk saat app terbuka: ke Home lalu jalankan aksi
             // yang benar (bukan absen diam-diam; Home membuka alurnya).
@@ -132,6 +133,15 @@ import retrofit2.HttpException
         val type = pendingPushType ?: return
         pendingPushType = null
         when (type) {
+            // Diterima admin: login sudah dilewati, wajah sudah
+            // digerbang sebelum enterApp; lanjut lengkapi profil,
+            // setelah itu absen dari Home.
+            "registration_approved" -> {
+                selectTab(4, force = true)
+                AppToast.show(binding.root,
+                    "Pendaftaran diterima. Lengkapi profil, lalu absen dari Home.")
+            }
+            "registration", "registration_rejected" -> openNotifications()
             "shift_swap" -> openShiftSwaps()
             "approval", "leave", "overtime", "face" -> openApprovals()
             else -> openNotifications()

@@ -186,6 +186,8 @@ pub(crate) fn dashboard_data(c: &rusqlite::Connection) -> Value {
         "present_month": stats.11,
         "pending_attendance": stats.12,
         "pending_attendance_today": stats.13,
+        "pending_registrations": Select::table("users")
+            .where_eq("account_status", "pending").count(c),
     })
 }
 
@@ -204,6 +206,56 @@ pub(crate) fn kind_of_table(table: &str) -> ApprovalKind {
         "face_change_requests" => ApprovalKind::FaceChange,
         _ => ApprovalKind::Leave,
     }
+}
+
+/// Putuskan pendaftaran akun. Hanya akun pending yang bisa
+/// diputuskan; diterima -> nomor pegawai + notifikasi klik-lanjut,
+/// ditolak -> semua token sesi dicabut + notifikasi penolakan.
+pub(crate) fn review_registration(
+    c: &rusqlite::Connection,
+    id: i64,
+    approve: bool,
+    admin_id: i64,
+    note: &str,
+) -> Result<Value, Response> {
+    let status = if approve { "approved" } else { "rejected" };
+    let updated = Update::table("users")
+        .set("account_status", status)
+        .set("registration_reviewed_by", admin_id)
+        .set_expr("registration_reviewed_at", now())
+        .set("registration_review_note", note)
+        .set_expr("updated_at", now())
+        .where_eq("id", id)
+        .where_eq("account_status", "pending")
+        .execute(c)
+        .unwrap_or(0);
+    if updated == 0 {
+        return Err(err_code(
+            409,
+            "registration_already_reviewed",
+            "Pendaftaran tidak ditemukan atau sudah diputuskan.",
+        ));
+    }
+    if approve {
+        db::ensure_employee_number(c, id);
+        db::notify(
+            c,
+            id,
+            "Pendaftaran diterima",
+            "Akun kamu sudah diterima admin perusahaan. Klik notifikasi ini untuk masuk, daftar wajah, lengkapi profil, lalu absen.",
+            "registration_approved",
+        );
+    } else {
+        let _ = Delete::from("tokens").where_eq("user_id", id).execute(c);
+        let body = if note.trim().is_empty() {
+            "Pendaftaran kamu ditolak admin perusahaan. Hubungi admin bila ini keliru.".to_string()
+        } else {
+            format!("Pendaftaran kamu ditolak admin perusahaan. Alasan: {}", note.trim())
+        };
+        db::notify(c, id, "Pendaftaran ditolak", &body, "registration_rejected");
+    }
+    Ok(json!({"id": id, "status": status, "account_status": status,
+              "user": user_json(c, id)}))
 }
 
 pub(crate) fn review(c: &rusqlite::Connection, table: &str, id: i64, approve: bool,

@@ -92,8 +92,36 @@ function EditEmployee({ employee, employees, offices, shifts, onDone }) {
 
 export default function Employees({ employees, offices, shifts }) {
     const [editing, setEditing] = useState(null);
+    const pending = employees.filter((e) => e.account_status === 'pending');
     return (
         <AdminLayout title="Karyawan" sub="Semua pengguna (admin dan atasan juga absen): jabatan, peran, atasan langsung, gaji, perangkat, dan wajah.">
+            {pending.length > 0 ? (
+                <div className="panel">
+                    <h2>Pendaftaran menunggu persetujuan ({pending.length})</h2>
+                    <p>Akun berikut belum bisa masuk atau absen. Terima hanya bila benar karyawan perusahaan; setelah diterima karyawan menerima notifikasi untuk masuk, daftar wajah, lengkapi profil, lalu absen.</p>
+                    <table>
+                        <thead><tr><th>Pendaftar</th><th>Kantor / Shift</th><th>Aksi</th></tr></thead>
+                        <tbody>
+                            {pending.map((employee) => (
+                                <tr key={employee.id}>
+                                    <td><strong>{employee.name}</strong><br />{employee.email || employee.username} · {employee.position}</td>
+                                    <td>{employee.office_name ?? '-'}<br />{employee.shift_name ?? '-'}</td>
+                                    <td><div className="row-actions">
+                                        <button type="button" className="btn small"
+                                            onClick={() => router.post(`/admin/employees/${employee.id}/approve-registration`)}>
+                                            Terima
+                                        </button>
+                                        <button type="button" className="btn danger small"
+                                            onClick={() => router.post(`/admin/employees/${employee.id}/reject-registration`)}>
+                                            Tolak
+                                        </button>
+                                    </div></td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ) : null}
             <div className="panel">
                 <table>
                     <thead>
@@ -112,6 +140,10 @@ export default function Employees({ employees, offices, shifts }) {
                                     {employee.division ? <><br />Divisi: {employee.division}</> : null}
                                     {employee.phone ? <><br />{employee.phone}</> : null}
                                     {employee.role === 'admin' ? ' · Admin' : ''}
+                                    {employee.account_status === 'pending'
+                                        ? <><br /><span className="badge warn">Menunggu persetujuan admin</span></> : null}
+                                    {employee.account_status === 'rejected'
+                                        ? <><br /><span className="badge bad">Pendaftaran ditolak</span></> : null}
                                     {employee.role === 'atasan' ? ' · Atasan' : ''}
                                     {employee.supervisor
                                         ? <><br />Atasan: {employee.supervisor.name}</>

@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.nezha.absensi.mobile.BuildConfig
 import app.nezha.absensi.mobile.core.animation.Anim
+import app.nezha.absensi.mobile.core.push.PushNotifications
 import app.nezha.absensi.mobile.databinding.FragmentAuthBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
@@ -40,6 +41,9 @@ import kotlinx.coroutines.launch
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         Anim.enter(binding.root)
+        // Ambil/simpan token FCM sebelum daftar agar backend bisa
+        // mengirim notifikasi diterima/ditolak ke HP ini.
+        PushNotifications.fetchToken(requireContext()) { }
         binding.toggleMode.setOnClickListener {
             registerMode = !registerMode
             binding.nameInput.isVisible = registerMode
@@ -84,6 +88,34 @@ import kotlinx.coroutines.launch
                         }
                         is UiState.Error -> showError(ui.message)
                         else -> binding.error.isVisible = false
+                    }
+                }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.registration.collect { ui ->
+                    val loading = ui is UiState.Loading
+                    if (registerMode) {
+                        binding.submit.setLoading(loading, "Mendaftar…")
+                        if (!loading) binding.submit.text = "Daftar"
+                        binding.toggleMode.isEnabled = !loading
+                        binding.googleButton.isEnabled = !loading
+                    }
+                    when (ui) {
+                        is UiState.Success -> {
+                            // Belum masuk: kembali ke mode login dan
+                            // jelaskan menunggu admin + notifikasi.
+                            registerMode = false
+                            binding.nameInput.isVisible = false
+                            binding.submit.text = "Masuk"
+                            binding.toggleMode.text = "Belum punya akun? Daftar"
+                            binding.error.isVisible = true
+                            binding.error.text = ui.data
+                            AppToast.show(binding.root, ui.data)
+                        }
+                        is UiState.Error -> if (registerMode) showError(ui.message)
+                        else -> Unit
                     }
                 }
             }

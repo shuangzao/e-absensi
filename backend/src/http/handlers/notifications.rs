@@ -16,7 +16,7 @@ pub async fn notifications(request: Request) -> Response {
     let items: Vec<Value> = Select::table("notifications")
         .columns(vec![
             col("id"), col("title"), col("body"),
-            raw("CASE WHEN type IN ('attendance','leave','overtime','shift_swap','face','approval','system') \
+            raw("CASE WHEN type IN ('attendance','leave','overtime','shift_swap','face','approval','system','registration','registration_approved','registration_rejected') \
                  THEN type ELSE 'system' END"),
             col("is_read"), col("created_at"),
         ])
@@ -144,6 +144,7 @@ pub async fn broadcast_notification(request: Request) -> Response {
     let c = db::conn();
     let ids: Vec<i64> = Select::table("users")
         .columns(vec![col("id")])
+        .where_eq("account_status", "approved")
         .order_by("id")
         .get(&c, |r| r.get::<_, i64>(0));
     for id in &ids { db::notify(&c, *id, title, text, "system"); }
