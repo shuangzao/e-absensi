@@ -13,7 +13,7 @@
             android:layout_weight="1" android:layout_marginStart="12dp"
             android:orientation="vertical">
             <TextView style="@style/Text.Absensi.Title" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Kalender Libur" android:textColor="@color/text"/>
+                android:text="Kalender Libur &amp; Kerja" android:textColor="@color/text"/>
         </LinearLayout>
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -62,11 +62,15 @@
                         <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:layout_marginStart="6dp" android:text="Libur"
                             android:textColor="@color/muted"/>
-                        <View android:layout_width="10dp" android:layout_height="10dp" android:layout_marginStart="16dp" android:background="@drawable/bg_dot_green"/>
+                        <View android:layout_width="10dp" android:layout_height="10dp" android:layout_marginStart="14dp" android:background="@drawable/bg_dot_green"/>
+                        <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp" android:text="Hari kerja"
+                            android:textColor="@color/muted"/>
+                        <View android:layout_width="10dp" android:layout_height="10dp" android:layout_marginStart="14dp" android:background="@drawable/bg_dot_green"/>
                         <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:layout_marginStart="6dp" android:text="Hari ini"
                             android:textColor="@color/muted"/>
-                        <View android:layout_width="10dp" android:layout_height="10dp" android:layout_marginStart="16dp" android:background="@drawable/bg_dot_gray"/>
+                        <View android:layout_width="10dp" android:layout_height="10dp" android:layout_marginStart="14dp" android:background="@drawable/bg_dot_gray"/>
                         <TextView style="@style/Text.Absensi.Micro" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:layout_marginStart="6dp" android:text="Dipilih"
                             android:textColor="@color/muted"/>
@@ -82,3 +86,4 @@
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
 </LinearLayout>
+

@@ -280,7 +280,8 @@ object JsonParse {
         id = o.long("id") ?: 0,
         date = o.str("date", "tanggal", "holiday_date"),
         name = o.str("name", "nama", "title") ?: "Hari libur",
-        type = o.str("type", "jenis", "kind"),
+        type = o.str("type", "jenis"),
+        kind = o.str("kind"),
         description = o.str("description", "deskripsi", "note", "keterangan"),
         letterName = o.str("letter_name", "surat_name", "document_name"),
         letterUrl = o.str("letter_url", "surat_url", "document_url", "attachment_url")
@@ -387,3 +388,4 @@ object JsonParse {
         )
     }
 }
+

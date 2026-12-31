@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Verifikasi wajah gaya bank: latar putih, kamera hanya di lingkaran,
+<!-- Verifikasi wajah gaya bank: latar mengikuti tema (bg/text/muted),
+     kamera hanya di lingkaran,
      border lingkaran berubah warna hijau/merah/kuning, sisanya bersih. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="#FFFFFF" android:orientation="vertical"
+    android:background="@color/bg" android:orientation="vertical"
     android:paddingStart="12dp" android:paddingEnd="12dp"
     android:paddingBottom="20dp">
     <LinearLayout android:layout_width="match_parent"
@@ -20,11 +21,11 @@
             <TextView style="@style/Text.Absensi.Title" android:id="@+id/title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:text="Daftar Wajah"
-                android:textColor="#000000" android:maxLines="1"
+                android:textColor="@color/text" android:maxLines="1"
                 android:ellipsize="end"/>
             <TextView style="@style/Text.Absensi.Caption" android:id="@+id/subtitle"
                 android:visibility="gone" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:textColor="#737373"/>
+                android:layout_height="wrap_content" android:textColor="@color/muted"/>
         </LinearLayout>
     </LinearLayout>
 
@@ -55,14 +56,14 @@
         <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/status"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginStart="8dp" android:text="Menyiapkan kamera…"
-            android:textColor="#000000" android:maxLines="1"
+            android:textColor="@color/text" android:maxLines="1"
             android:ellipsize="end"/>
     </LinearLayout>
     <TextView style="@style/Text.Absensi.Caption" android:id="@+id/hint"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="6dp" android:gravity="center"
         android:text="Posisikan wajah di dalam lingkaran"
-        android:textColor="#737373" android:maxLines="2"/>
+        android:textColor="@color/muted" android:maxLines="2"/>
 
     <View android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1"/>
@@ -76,15 +77,15 @@
             android:orientation="vertical">
             <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/pinLabel"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:textColor="#000000"
+                android:layout_height="wrap_content" android:textColor="@color/text"
                 android:maxLines="1" android:ellipsize="end"/>
             <TextView style="@style/Text.Absensi.Caption" android:id="@+id/pinHint"
                 android:visibility="gone" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:textColor="#737373"/>
+                android:layout_height="wrap_content" android:textColor="@color/muted"/>
             <TextView style="@style/Text.Absensi.Caption" android:id="@+id/pinAction"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                android:text="Atur PIN 6 digit" android:textColor="#737373"
+                android:text="Atur PIN 6 digit" android:textColor="@color/muted"
                 android:maxLines="1" android:ellipsize="end"/>
         </LinearLayout>
         <ImageView android:layout_width="20dp" android:layout_height="20dp"
@@ -92,7 +93,7 @@
             android:contentDescription="@null"/>
     </LinearLayout>
     <View android:id="@+id/pinDivider" android:layout_width="match_parent"
-        android:layout_height="1dp" android:background="#DBDBDB"
+        android:layout_height="1dp" android:background="@color/hairline"
         android:visibility="gone"/>
 
     <com.google.android.material.button.MaterialButton
@@ -100,16 +101,17 @@
         android:layout_width="match_parent" android:layout_height="54dp"
         android:layout_marginTop="14dp" android:text="Ambil Foto"
         android:textAllCaps="false" android:enabled="false"
-        app:backgroundTint="#000000" android:textColor="#FFFFFF"/>
+        app:backgroundTint="@color/accent" android:textColor="@color/on_accent"/>
 
     <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/retake"
         android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal" android:layout_marginTop="10dp"
         android:padding="8dp" android:text="Ambil ulang"
-        android:textColor="#000000" android:visibility="gone"/>
+        android:textColor="@color/text" android:visibility="gone"/>
     <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/logout"
         android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal" android:layout_marginTop="10dp"
         android:padding="8dp" android:text="Keluar dari akun"
-        android:textColor="#FF3040" android:visibility="gone"/>
+        android:textColor="@color/live" android:visibility="gone"/>
 </LinearLayout>
+

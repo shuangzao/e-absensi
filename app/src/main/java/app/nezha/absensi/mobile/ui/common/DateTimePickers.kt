@@ -351,15 +351,19 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
         val first = shown.clone() as Calendar
         // Senin = kolom 0. Calendar: Minggu=1 .. Sabtu=7.
         val lead = (first.get(Calendar.DAY_OF_WEEK) + 5) % 7
-        val daysInMonth = first.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val shownMonth = first.get(Calendar.MONTH)
+        val shownYear = first.get(Calendar.YEAR)
         val todayKey = Calendar.getInstance().dayKey()
         val minKey = minDate?.dayKey()
         val selKey = selected?.dayKey()
         val startKey = rangeStart?.dayKey()
         val endKey = rangeEnd?.dayKey()
-        var day = 1
-        var rowIndex = 0
-        while (day <= daysInMonth) {
+        // SELALU 6 baris (42 sel): tinggi kalender tidak berubah
+        // antarbulan (tidak gerak-gerak/naik-turun). Sel sebelum
+        // tanggal 1 diisi tanggal bulan sebelumnya dan sel sesudah
+        // akhir bulan diisi tanggal bulan berikutnya, warnanya
+        // redup (faint) supaya jelas bukan bulan yang ditampilkan.
+        for (rowIndex in 0 until 6) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -370,90 +374,105 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
                     layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
                 }
                 val cellIndex = rowIndex * 7 + col
-                if (cellIndex >= lead && day <= daysInMonth) {
-                    val date = (first.clone() as Calendar).apply {
-                        set(Calendar.DAY_OF_MONTH, day)
+                val date = (first.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_MONTH, cellIndex - lead)
+                }
+                val day = date.get(Calendar.DAY_OF_MONTH)
+                val otherMonth = date.get(Calendar.MONTH) != shownMonth ||
+                    date.get(Calendar.YEAR) != shownYear
+                val key = date.dayKey()
+                val disabled = minKey != null && key < minKey
+                val isStart = rangeMode && key == startKey
+                val isEnd = rangeMode && key == endKey
+                val inRange = rangeMode && startKey != null && endKey != null &&
+                    key in startKey..endKey
+                val isSelected = if (rangeMode) isStart || isEnd else key == selKey
+                // Pita rentang di belakang lingkaran ujung.
+                if (inRange && startKey != endKey) {
+                    cell.addView(View(context).apply {
+                        setBackgroundColor(
+                            (themeColor(R.color.accent) and 0x00FFFFFF) or 0x22000000)
+                        val left = if (isStart) dp(23) else 0
+                        val right = if (isEnd) dp(23) else 0
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(40),
+                            Gravity.CENTER_VERTICAL
+                        ).apply { marginStart = left; marginEnd = right }
+                    })
+                }
+                val bubble = FrameLayout(context).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        when {
+                            isSelected -> setColor(themeColor(R.color.accent))
+                            key == todayKey && !otherMonth -> {
+                                setColor(0)
+                                setStroke(dp(1), themeColor(R.color.hairline))
+                            }
+                            else -> setColor(0)
+                        }
                     }
-                    val key = date.dayKey()
-                    val disabled = minKey != null && key < minKey
-                    val isStart = rangeMode && key == startKey
-                    val isEnd = rangeMode && key == endKey
-                    val inRange = rangeMode && startKey != null && endKey != null &&
-                        key in startKey..endKey
-                    val isSelected = if (rangeMode) isStart || isEnd else key == selKey
-                    // Pita rentang di belakang lingkaran ujung.
-                    if (inRange && startKey != endKey) {
-                        cell.addView(View(context).apply {
-                            setBackgroundColor(
-                                (themeColor(R.color.accent) and 0x00FFFFFF) or 0x22000000)
-                            val left = if (isStart) dp(23) else 0
-                            val right = if (isEnd) dp(23) else 0
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, dp(40),
-                                Gravity.CENTER_VERTICAL
-                            ).apply { marginStart = left; marginEnd = right }
-                        })
-                    }
-                    val bubble = FrameLayout(context).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
+                }
+                bubble.addView(TextView(context).apply {
+                    text = day.toString(); textSize = 14.5f; gravity = Gravity.CENTER
+                    typeface = if (isSelected || key == todayKey)
+                        Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setTextColor(themeColor(when {
+                        isSelected -> R.color.on_accent
+                        // Bulan lain: redup, Minggu tetap kemerahan redup.
+                        otherMonth && col == 6 -> R.color.live
+                        otherMonth -> R.color.faint
+                        col == 6 -> R.color.live
+                        else -> R.color.text
+                    }))
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                })
+                if (key == todayKey && !isSelected && !otherMonth) {
+                    bubble.addView(View(context).apply {
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL
-                            when {
-                                isSelected -> setColor(themeColor(R.color.accent))
-                                key == todayKey -> {
-                                    setColor(0)
-                                    setStroke(dp(1), themeColor(R.color.hairline))
-                                }
-                                else -> setColor(0)
-                            }
+                            setColor(themeColor(R.color.green))
                         }
-                    }
-                    bubble.addView(TextView(context).apply {
-                        text = day.toString(); textSize = 14.5f; gravity = Gravity.CENTER
-                        typeface = if (isSelected || key == todayKey)
-                            Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        setTextColor(themeColor(when {
-                            isSelected -> R.color.on_accent
-                            col == 6 -> R.color.live
-                            else -> R.color.text
-                        }))
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                        layoutParams = FrameLayout.LayoutParams(dp(4), dp(4),
+                            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                        ).apply { bottomMargin = dp(4) }
                     })
-                    if (key == todayKey && !isSelected) {
-                        bubble.addView(View(context).apply {
-                            background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(themeColor(R.color.green))
-                            }
-                            layoutParams = FrameLayout.LayoutParams(dp(4), dp(4),
-                                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                            ).apply { bottomMargin = dp(4) }
-                        })
-                    }
-                    cell.addView(bubble)
-                    cell.alpha = if (disabled) 0.28f else 1f
-                    cell.contentDescription =
-                        SimpleDateFormat("EEEE, d MMMM yyyy", idLocale).format(date.time)
-                    if (!disabled) {
-                        cell.isClickable = true
-                        cell.setOnClickListener {
-                            it.performHapticFeedback(
-                                HapticFeedbackConstants.KEYBOARD_TAP)
-                            bubble.scaleX = 0.7f; bubble.scaleY = 0.7f
-                            bubble.animate().scaleX(1f).scaleY(1f)
-                                .setDuration(280)
-                                .setInterpolator(OvershootInterpolator(2.2f)).start()
-                            onDayTap?.invoke(date.atMidnight())
+                }
+                cell.addView(bubble)
+                cell.alpha = when {
+                    disabled -> 0.28f
+                    otherMonth && !isSelected -> 0.45f
+                    else -> 1f
+                }
+                cell.contentDescription =
+                    SimpleDateFormat("EEEE, d MMMM yyyy", idLocale).format(date.time) +
+                        if (otherMonth) ", bulan lain" else ""
+                if (!disabled) {
+                    cell.isClickable = true
+                    cell.setOnClickListener {
+                        it.performHapticFeedback(
+                            HapticFeedbackConstants.KEYBOARD_TAP)
+                        bubble.scaleX = 0.7f; bubble.scaleY = 0.7f
+                        bubble.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(280)
+                            .setInterpolator(OvershootInterpolator(2.2f)).start()
+                        if (otherMonth) {
+                            // Ketuk tanggal bulan lain: pindah ke bulan
+                            // itu sekalian memilih tanggalnya.
+                            val dir = if (date.timeInMillis > first.timeInMillis) 1 else -1
+                            shown = date.atMidnight()
+                                .apply { set(Calendar.DAY_OF_MONTH, 1) }
+                            render(dir)
                         }
+                        onDayTap?.invoke(date.atMidnight())
                     }
-                    day++
                 }
                 row.addView(cell)
             }
             container.addView(row)
-            rowIndex++
         }
         return container
     }
@@ -796,3 +815,4 @@ class TimePickerSheet : AppSheet() {
             onCancel = { dismiss() })
     }
 }
+

@@ -97,7 +97,7 @@ data class FaceStatus(
 data class FaceEnrollResult(val pendingApproval: Boolean, val message: String?)
 data class Holiday(
     val id: Long = 0, val date: String? = null,
-    val name: String = "", val type: String? = null,
+    val name: String = "", val type: String? = null, val kind: String? = null,
     val description: String? = null,
     val letterName: String? = null, val letterUrl: String? = null
 )
@@ -128,3 +128,4 @@ data class Recap(
 data class Attachment(
     val name: String, val mime: String, val base64: String, val sizeBytes: Long = 0
 )
+

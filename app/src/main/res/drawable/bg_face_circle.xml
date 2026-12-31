@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Lingkaran kamera wajah: surface tema (beda dari bg halaman
+     di light maupun dark), bukan putih hardcoded. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#F7F7F7"/>
+    <solid android:color="@color/surface"/>
 </shape>

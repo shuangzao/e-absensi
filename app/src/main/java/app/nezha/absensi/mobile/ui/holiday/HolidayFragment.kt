@@ -149,12 +149,17 @@ import kotlinx.coroutines.launch
         }
     }
 
-    private fun holidayOn(day: Int): Holiday? {
+    private fun holidayOn(date: Calendar): Holiday? {
         val key = "%04d-%02d-%02d".format(
-            viewModel.month.get(Calendar.YEAR),
-            viewModel.month.get(Calendar.MONTH) + 1, day)
+            date.get(Calendar.YEAR), date.get(Calendar.MONTH) + 1,
+            date.get(Calendar.DAY_OF_MONTH))
         return holidays.firstOrNull { it.date?.take(10) == key }
     }
+
+    /** Hari kerja pengganti yang ditetapkan perusahaan (kind=workday),
+     *  mis. Sabtu masuk mengganti libur; sisanya mengikuti akhir pekan. */
+    private fun Holiday.isWorkday(): Boolean =
+        kind?.lowercase() == "workday" || type?.lowercase() == "workday"
 
     private fun renderGrid() {
         if (_binding == null) return
@@ -164,58 +169,69 @@ import kotlinx.coroutines.launch
         }
         // Senin = kolom 0.
         val offset = (first.get(Calendar.DAY_OF_WEEK) + 5) % 7
-        val daysInMonth = first.getActualMaximum(Calendar.DAY_OF_MONTH)
         val today = Calendar.getInstance()
-        val isCurrentMonth = today.get(Calendar.YEAR) == month.get(Calendar.YEAR) &&
-            today.get(Calendar.MONTH) == month.get(Calendar.MONTH)
-        val todayDay = if (isCurrentMonth) today.get(Calendar.DAY_OF_MONTH) else -1
+        val todayKey = "%04d-%02d-%02d".format(
+            today.get(Calendar.YEAR), today.get(Calendar.MONTH) + 1,
+            today.get(Calendar.DAY_OF_MONTH))
         // Granular: bulan/pilihan/libur sama -> grid tidak dibangun ulang.
         if (Granular.unchanged(binding.calendarGrid,
                 "${month.get(Calendar.YEAR)}-${month.get(Calendar.MONTH)}" +
-                    "-$selectedDay-$todayDay-${holidays.hashCode()}")) return
+                    "-$selectedDay-$todayKey-${holidays.hashCode()}")) return
         binding.calendarGrid.removeAllViews()
-        var day = 1
-        var cellIndex = 0
-        while (day <= daysInMonth) {
+        // SELALU 6 baris (42 sel) supaya tinggi kalender tetap dan
+        // tidak gerak-gerak antarbulan; sel di luar bulan diisi
+        // tanggal bulan sebelum/sesudahnya dengan warna redup.
+        for (rowIndex in 0 until 6) {
             val row = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            repeat(7) {
-                val cellDay = if (cellIndex < offset || day > daysInMonth) null else day
-                row.addView(dayCell(cellDay, todayDay))
-                if (cellDay != null) day++
-                cellIndex++
+            for (col in 0..6) {
+                val date = (first.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_MONTH, rowIndex * 7 + col - offset)
+                }
+                row.addView(dayCell(date, todayKey))
             }
             binding.calendarGrid.addView(row)
         }
     }
 
-    private fun dayCell(day: Int?, todayDay: Int): View {
+    private fun dayCell(date: Calendar, todayKey: String): View {
+        val month = viewModel.month
+        val day = date.get(Calendar.DAY_OF_MONTH)
+        val otherMonth = date.get(Calendar.MONTH) != month.get(Calendar.MONTH) ||
+            date.get(Calendar.YEAR) != month.get(Calendar.YEAR)
+        val key = "%04d-%02d-%02d".format(
+            date.get(Calendar.YEAR), date.get(Calendar.MONTH) + 1, day)
+        val holiday = if (otherMonth) null else holidayOn(date)
+        val workday = holiday?.isWorkday() == true
+        val isToday = key == todayKey
+        val isSelected = !otherMonth && day == selectedDay
         val cell = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+            alpha = if (otherMonth) 0.4f else 1f
         }
-        if (day == null) return cell
-        val holiday = holidayOn(day)
-        val isToday = day == todayDay
-        val isSelected = day == selectedDay
         val circle = TextView(requireContext()).apply {
             text = day.toString(); gravity = Gravity.CENTER; setTextAppearance(R.style.Text_Absensi_Body)
             setTypeface(typeface, if (holiday != null || isToday)
                 Typeface.BOLD else Typeface.NORMAL)
-            // Compact ala Threads: libur = teks merah + titik di bawah,
-            // hari ini = lingkaran hijau penuh, dipilih = ring aksen.
-            // Tidak ada lingkaran merah besar yang bertabrakan makna.
+            // Compact ala Threads: libur = teks merah + titik merah,
+            // hari kerja perusahaan = teks hijau + titik hijau,
+            // hari ini = lingkaran hijau penuh, dipilih = ring aksen,
+            // tanggal bulan lain = redup.
             setTextColor(when {
-                isToday -> Color.WHITE
+                isToday && !otherMonth -> Color.WHITE
+                otherMonth -> themeColor(R.color.faint)
+                workday -> themeColor(R.color.green)
                 holiday != null -> themeColor(R.color.live)
                 else -> themeColor(R.color.text)
             })
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 when {
-                    isToday -> setColor(requireContext().themeColor(R.color.green))
+                    isToday && !otherMonth ->
+                        setColor(requireContext().themeColor(R.color.green))
                     isSelected -> {
                         setColor(Color.TRANSPARENT)
                         setStroke(dp(2), requireContext().themeColor(R.color.accent))
@@ -226,23 +242,29 @@ import kotlinx.coroutines.launch
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
         }
         cell.addView(circle)
-        // Titik penanda libur di bawah angka.
+        // Titik penanda: merah libur, hijau hari kerja perusahaan.
         cell.addView(View(requireContext()).apply {
             layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply {
                 topMargin = dp(2)
             }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (holiday != null) themeColor(R.color.live)
-                    else Color.TRANSPARENT)
+                setColor(when {
+                    workday -> themeColor(R.color.green)
+                    holiday != null -> themeColor(R.color.live)
+                    else -> Color.TRANSPARENT
+                })
             }
         })
         cell.isClickable = true
         cell.isFocusable = true
         cell.contentDescription = buildString {
-            append("Tanggal $day ${viewModel.monthLabel()}")
+            append("Tanggal $day")
+            if (otherMonth) append(" bulan lain")
             if (isToday) append(", hari ini")
-            if (holiday != null) append(", libur: ${holiday.name}")
+            if (holiday != null) append(
+                if (workday) ", hari kerja: ${holiday.name}"
+                else ", libur: ${holiday.name}")
         }
         if (holiday != null) {
             // Nama deterministik sel kalender (beda dari baris daftar
@@ -252,6 +274,16 @@ import kotlinx.coroutines.launch
             cell.tag = transition
         }
         cell.setOnClickListener { view ->
+            if (otherMonth) {
+                // Ketuk tanggal bulan lain: pindah bulan itu.
+                Anim.press(view)
+                moveMonth(if (date.timeInMillis >
+                    (month.clone() as Calendar).apply {
+                        set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis) 1 else -1)
+                selectedDay = day
+                renderGrid()
+                return@setOnClickListener
+            }
             selectedDay = day
             if (holiday != null) {
                 // JANGAN renderGrid() dulu: itu membangun ulang grid dan
@@ -263,11 +295,8 @@ import kotlinx.coroutines.launch
             } else {
                 Anim.press(view)
                 renderGrid()
-                val cal = (viewModel.month.clone() as Calendar).apply {
-                    set(Calendar.DAY_OF_MONTH, day)
-                }
                 binding.selectedInfo.text =
-                    "${Format.dateLong(Format.dateIso(cal))} · " +
+                    "${Format.dateLong(Format.dateIso(date))} · " +
                         "tidak ada hari libur pada tanggal ini."
             }
         }
@@ -278,8 +307,8 @@ import kotlinx.coroutines.launch
         binding.rows.isVisible = true
         if (Granular.unchanged(binding.rows, list.toString())) {
             if (list.isEmpty()) binding.empty.showEmptyState(
-                "Tidak ada hari libur bulan ini",
-                "Hari libur dan cuti bersama akan tampil di sini.")
+                "Tidak ada libur / hari kerja khusus bulan ini",
+                "Libur nasional, cuti bersama, libur perusahaan, dan hari kerja pengganti akan tampil di sini.")
             else binding.empty.hideEmptyState()
             return
         }
@@ -292,7 +321,7 @@ import kotlinx.coroutines.launch
                     holiday.description,
                     holiday.letterName?.let { "Surat: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
-                status = holidayTypeLabel(holiday.type),
+                status = holidayLabel(holiday),
                 onClick = { /* diganti di bawah dengan view sumber */ })
             val row = binding.rows.getChildAt(binding.rows.childCount - 1)
             val transition = "detail_holiday_row_${holiday.id}_${holiday.date}"
@@ -303,8 +332,8 @@ import kotlinx.coroutines.launch
             }
         }
         if (list.isEmpty()) binding.empty.showEmptyState(
-            "Tidak ada hari libur bulan ini",
-            "Hari libur dan cuti bersama akan tampil di sini.")
+            "Tidak ada libur / hari kerja khusus bulan ini",
+            "Libur nasional, cuti bersama, libur perusahaan, dan hari kerja pengganti akan tampil di sini.")
         else binding.empty.hideEmptyState()
     }
 
@@ -315,16 +344,16 @@ import kotlinx.coroutines.launch
             ?: "detail_holiday_row_${holiday.id}_${holiday.date}"
         val detail = DetailFragment.newInstance(
             transitionName = transition,
-            kind = "DETAIL LIBUR",
+            kind = if (holiday.isWorkday()) "DETAIL HARI KERJA" else "DETAIL LIBUR",
             icon = R.drawable.ic3d_holiday,
             title = holiday.name,
             subtitle = Format.dateLong(holiday.date),
-            badge = holidayTypeLabel(holiday.type),
+            badge = holidayLabel(holiday),
             explain = holiday.description,
             // Tanggal sudah di subtitle dan keterangan sudah jadi
             // penjelasan — tidak diulang lagi di rincian.
             rows = listOf(
-                "Jenis" to holidayTypeLabel(holiday.type),
+                "Jenis" to holidayLabel(holiday),
                 "Surat edaran" to (holiday.letterName
                     ?: if (!holiday.letterUrl.isNullOrBlank())
                         "Tersedia" else "Tidak ada surat edaran")
@@ -339,6 +368,10 @@ import kotlinx.coroutines.launch
     }
 
     private fun renderMonth() { binding.monthLabel.text = viewModel.monthLabel() }
+    private fun holidayLabel(holiday: Holiday): String? =
+        if (holiday.isWorkday()) "Hari kerja perusahaan"
+        else holidayTypeLabel(holiday.type) ?: "Hari libur perusahaan"
+
     private fun holidayTypeLabel(type: String?): String? = when (type?.lowercase()) {
         "national", "nasional" -> "Libur nasional"
         "collective", "cuti_bersama", "bersama" -> "Cuti bersama"
@@ -351,3 +384,4 @@ import kotlinx.coroutines.launch
         shimmer?.cancel(); super.onDestroyView(); _binding = null
     }
 }
+
