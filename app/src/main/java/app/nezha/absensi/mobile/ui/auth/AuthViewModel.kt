@@ -23,12 +23,12 @@ import kotlinx.coroutines.launch
             _registration.value = UiState.Loading
             _registration.value = runCatching {
                 UiState.Success(repo.register(name, email, password))
-            }.getOrElse { UiState.Error(it.userMessage()) }
+            }.getOrElse { UiState.Error(it.userMessage(context = "login")) }
         }
     }
     private fun run(block: suspend () -> User) { viewModelScope.launch {
         _state.value = UiState.Loading
         _state.value = runCatching { UiState.Success(block()) }
-            .getOrElse { UiState.Error(it.userMessage()) }
+            .getOrElse { UiState.Error(it.userMessage(context = "login")) }
     } }
 }

@@ -3,4 +3,6 @@
     <item name="loading_original_text" type="id" />
     <item name="loading_animator" type="id" />
     <item name="chip_bg_color" type="id" />
+    <item name="granular_key" type="id" />
+    <item name="granular_signature" type="id" />
 </resources>

@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.request
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -60,7 +61,7 @@ class OvertimeFormSheet : AppSheet() {
                     date = picked
                     binding.dateValue.text = Format.dateShort(Format.dateIso(picked))
                 }
-            }.show(parentFragmentManager, "overtime-date-picker")
+            }.showSafe(parentFragmentManager, "overtime-date-picker")
         }
         binding.startTime.setOnClickListener {
             Anim.press(it); pickTime("Jam Mulai Lembur", startTime, 17) { value ->
@@ -90,6 +91,8 @@ class OvertimeFormSheet : AppSheet() {
                         "Tunggu bukti selesai disiapkan dulu ya", success = false)
                 else -> {
                     binding.errorLine.isVisible = false
+                    if (onSubmit == null) { callbackLost(); return@setOnClickListener }
+                    if (onSubmit == null) { callbackLost(); return@setOnClickListener }
                     setSubmitting(true)
                     onSubmit?.invoke(Format.dateIso(date!!), startTime!!,
                         endTime!!, reason, attachmentField.attachment)
@@ -110,7 +113,7 @@ class OvertimeFormSheet : AppSheet() {
             initialHour = current?.substring(0, 2)?.toIntOrNull() ?: defaultHour
             initialMinute = current?.substring(3, 5)?.toIntOrNull() ?: 0
             onPick = onPicked
-        }.show(parentFragmentManager, "overtime-time-picker")
+        }.showSafe(parentFragmentManager, "overtime-time-picker")
     }
     fun setSubmitting(submitting: Boolean) {
         isCancelable = !submitting

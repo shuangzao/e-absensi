@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.home
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -122,7 +123,7 @@ import kotlinx.coroutines.launch
                     viewModel.clearRejectedQueue()
                     queueSheet?.setSubmitting(false)
                 }
-            }.show(parentFragmentManager, "offline-queue")
+            }.showSafe(parentFragmentManager, "offline-queue")
         }
         shimmer = Anim.shimmer(binding.skeleton.root)
         dotPulse = Anim.pulse(binding.liveDot)
@@ -224,6 +225,8 @@ binding.breakSlide.setSlideLoading(false)
         dashboard = dash
         val user = dash.user
         binding.greeting.setTextIfChanged("Halo, ${user?.name?.substringBefore(" ") ?: "kamu"}")
+        binding.quickHrLabel.setTextIfChanged(
+            app.nezha.absensi.mobile.ui.hr.HrFeature.hubTitle(user))
         bindAvatar(binding.avatarImage, binding.avatar, user?.name, user?.avatarUrl)
         binding.bellBadge.setVisibleIfChanged(dash.unreadNotifications > 0, animateIn = false)
         val today = dash.today
@@ -523,16 +526,25 @@ binding.breakSlide.setSlideLoading(true)
             selfieFile = this@HomeFragment.selfieFile
             onRetake = { captureSelfie() }
             onSubmit = { note, outsideReason ->
-                val selfie = selfieFile?.let { SelfieCapture.encodeBase64(it) }
-                viewModel.submitAttendance(
-                    pendingCheckIn, fix, selfie, note, faceTemplate,
-                    outsideReason) {
-                    selfieFile?.delete()
-                    attendanceSheet?.dismiss(); attendanceSheet = null
+                // Encode selfie (decode+JPEG+base64) di background:
+                // main thread Infinix tidak macet saat kirim absen.
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val selfie = selfieFile?.let { file ->
+                        kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO) {
+                            SelfieCapture.encodeBase64(file)
+                        }
+                    }
+                    viewModel.submitAttendance(
+                        pendingCheckIn, fix, selfie, note, faceTemplate,
+                        outsideReason) {
+                        selfieFile?.delete()
+                        attendanceSheet?.dismiss(); attendanceSheet = null
+                    }
                 }
             }
         }
-        sheet.show(parentFragmentManager, "attendance")
+        sheet.showSafe(parentFragmentManager, "attendance")
     }
     override fun onResume() {
         super.onResume()

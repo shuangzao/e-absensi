@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.request
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -29,10 +30,20 @@ import kotlinx.coroutines.launch
     private val binding get() = _binding!!
     private val viewModel: RequestViewModel by viewModels()
     private val adapter = RequestAdapter()
-    var initialLeave = true
+    var initialLeave: Boolean
+        get() = arguments?.getBoolean("initial_leave", true) ?: true
+        set(v) {
+            arguments = (arguments ?: Bundle()).apply {
+                putBoolean("initial_leave", v)
+            }
+        }
     private var leaveMode = true
     private var shimmer: android.animation.ObjectAnimator? = null
     private var formSheet: AppSheet? = null
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("leave_mode", leaveMode)
+    }
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _binding = FragmentRequestBinding.inflate(inflater, container, false); return binding.root
     }
@@ -54,17 +65,17 @@ import kotlinx.coroutines.launch
                     formSheet = this
                     onSubmit = { type, start, end, reason, attachment ->
                         viewModel.submitLeave(type, start, end, reason, attachment) }
-                }.show(parentFragmentManager, "leave-form")
+                }.showSafe(parentFragmentManager, "leave-form")
             } else {
                 OvertimeFormSheet().apply {
                     formSheet = this
                     onSubmit = { date, start, end, reason, attachment ->
                         viewModel.submitOvertime(date, start, end, reason, attachment) }
-                }.show(parentFragmentManager, "overtime-form")
+                }.showSafe(parentFragmentManager, "overtime-form")
             }
         }
         shimmer = Anim.shimmer(binding.skeleton.root)
-        leaveMode = initialLeave
+        leaveMode = state?.getBoolean("leave_mode") ?: initialLeave
         renderSegment()
         observe()
     }

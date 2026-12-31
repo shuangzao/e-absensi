@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.hr
+import app.nezha.absensi.mobile.ui.common.showSafe
 
 import android.graphics.Typeface
 import android.os.Bundle
@@ -22,13 +23,25 @@ import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.Granular
 import app.nezha.absensi.mobile.ui.common.applyThreadsButton
 import app.nezha.absensi.mobile.ui.common.hideEmptyState
+import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.setTextIfChanged
 import app.nezha.absensi.mobile.ui.common.showEmptyState
 import app.nezha.absensi.mobile.ui.common.themeColor
 import app.nezha.absensi.mobile.ui.common.userMessage
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import app.nezha.absensi.mobile.core.camera.SelfieCapture
+import app.nezha.absensi.mobile.core.location.Fix
+import app.nezha.absensi.mobile.core.location.LocationHelper
+import app.nezha.absensi.mobile.ui.MainActivity
+import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Daftar HR generik untuk semua resource api/hr/{resource}:
@@ -45,6 +58,17 @@ import kotlinx.coroutines.launch
             ?: HrFeature.WFH
     private var items: List<HrItem> = emptyList()
     private var loadedOnce = false
+    /** Sesi lembur aktif saya (null = belum mulai). */
+    private var activeOvertime: HrItem? = null
+    private var overtimeBusy = false
+    private val locationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.any { it }) pendingOvertimeAction?.invoke()
+        else if (_binding != null) AppToast.show(binding.root,
+            "Izin lokasi diperlukan untuk absen lembur", success = false)
+        pendingOvertimeAction = null
+    }
+    private var pendingOvertimeAction: (() -> Unit)? = null
     private var shimmer: android.animation.ObjectAnimator? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -68,7 +92,12 @@ import kotlinx.coroutines.launch
         binding.addButton.applyThreadsButton()
         binding.addButton.text = feature.addLabel ?: "Tambah"
         binding.addButton.setOnClickListener {
-            Anim.press(it); openForm()
+            Anim.press(it)
+            if (feature == HrFeature.OVERTIME_ATTENDANCE &&
+                activeOvertime != null) {
+                // Selesai lembur: langsung GPS + selfie wajah.
+                startOvertimeCapture(finish = true, reason = null)
+            } else openForm()
         }
         updateAddButton()
         shimmer = Anim.shimmer(binding.skeleton.root)
@@ -84,13 +113,29 @@ import kotlinx.coroutines.launch
     private fun updateAddButton() {
         val canCreate = feature.canCreate(repo.cachedMe())
         binding.addButton.isVisible = canCreate && feature.addLabel != null
+        if (feature == HrFeature.OVERTIME_ATTENDANCE) {
+            binding.addButton.text =
+                if (activeOvertime != null) "Selesai Lembur"
+                else "Mulai Lembur"
+        }
         if (binding.addButton.isVisible) Anim.pop(binding.addButton)
     }
 
     private fun refresh() {
         val resource = feature.resource ?: return
         viewLifecycleOwner.lifecycleScope.launch {
-            runCatching { repo.hrItems(resource) }
+            runCatching {
+                if (feature == HrFeature.OVERTIME_ATTENDANCE) {
+                    // Kontrak sama dengan sesi backend: data baru
+                    // langsung tampil; pending bawahan (atasan)
+                    // digabung dari daftar generik, dedupe per id.
+                    val (mine, active) = repo.overtimeSessions()
+                    activeOvertime = active
+                    val others = runCatching { repo.hrItems(resource) }
+                        .getOrDefault(emptyList())
+                    (mine + others).distinctBy { it.id }
+                } else repo.hrItems(resource)
+            }
                 .onSuccess { fresh ->
                     if (_binding == null) return@onSuccess
                     binding.swipe.isRefreshing = false
@@ -122,17 +167,14 @@ import kotlinx.coroutines.launch
             return
         }
         binding.empty.hideEmptyState()
-        val signature = items.joinToString("|") {
-            "${it.id}:${it.title}:${it.status}:${it.approvalTrail}"
-        }
-        if (Granular.unchanged(binding.list, signature)) return
-        binding.list.removeAllViews()
-        items.forEachIndexed { index, item ->
-            val row = itemRow(item)
-            binding.list.addView(row)
-            Granular.enterIfNew(binding.list,
-                "${feature.key}-${item.id}", row, delay = index * 30L)
-        }
+        // Granular: hanya baris berubah yang dibangun ulang.
+        Granular.reconcile(binding.list, items.map { item ->
+            Triple("${feature.key}-${item.id}",
+                "${item.title}:${item.status}:${item.approvalTrail}:" +
+                    "${item.employeeName}:${item.subtitle}") {
+                itemRow(item)
+            }
+        })
     }
 
     private fun itemRow(item: HrItem): View {
@@ -231,7 +273,13 @@ import kotlinx.coroutines.launch
             surveyId = survey?.id
             surveyTitle = survey?.title
             onSubmit = { resource, body, done ->
-                viewLifecycleOwner.lifecycleScope.launch {
+                if (feature == HrFeature.OVERTIME_ATTENDANCE) {
+                    // Form hanya alasan; pengiriman sesudah GPS +
+                    // selfie wajah liveness (sesi backend).
+                    val reason = body.get("reason")?.asString.orEmpty()
+                    done(null)
+                    startOvertimeCapture(finish = false, reason = reason)
+                } else viewLifecycleOwner.lifecycleScope.launch {
                     runCatching { repo.createHr(resource, body) }
                         .onSuccess {
                             if (_binding != null) AppToast.show(binding.root,
@@ -243,7 +291,98 @@ import kotlinx.coroutines.launch
                         .onFailure { e -> done(e.userMessage()) }
                 }
             }
-        }.show(parentFragmentManager, "hr-form")
+        }.showSafe(parentFragmentManager, "hr-form")
+    }
+
+    /**
+     * Mulai/selesai sesi lembur: izin lokasi -> fix GPS segar
+     * (mock ditolak di klien dan server) -> selfie wajah terkunci
+     * liveness kedip -> kirim sesi. Daftar disegarkan granular
+     * sesudahnya sehingga sesi baru langsung tampil.
+     */
+    private fun startOvertimeCapture(finish: Boolean, reason: String?) {
+        if (overtimeBusy) return
+        val granted = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                requireContext(), Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            pendingOvertimeAction = { startOvertimeCapture(finish, reason) }
+            locationPermission.launch(arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION))
+            return
+        }
+        overtimeBusy = true
+        binding.addButton.setLoading(true, "Mencari lokasi…")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val fix = LocationHelper.currentFix(requireContext())
+            if (_binding == null) { overtimeBusy = false; return@launch }
+            binding.addButton.setLoading(false)
+            updateAddButton()
+            when {
+                fix == null -> {
+                    overtimeBusy = false
+                    AppToast.show(binding.root,
+                        "GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi.",
+                        success = false)
+                }
+                fix.isMock -> {
+                    overtimeBusy = false
+                    AppToast.show(binding.root,
+                        "Lokasi palsu terdeteksi. Matikan fake GPS dulu ya.",
+                        success = false)
+                }
+                else -> captureOvertimeFace(finish, reason, fix)
+            }
+        }
+    }
+
+    private fun captureOvertimeFace(finish: Boolean, reason: String?,
+                                    fix: Fix) {
+        val fragment = FaceCameraFragment().apply {
+            mode = FaceCameraFragment.Mode.CAPTURE
+            captureTitle = if (finish) "Selesai Lembur" else "Mulai Lembur"
+            onCaptured = { file, template, _ ->
+                parentFragmentManager.popBackStack()
+                submitOvertimeSession(finish, reason, fix, file, template)
+            }
+        }
+        (activity as? MainActivity)?.openFaceCapture(fragment)
+            ?: run { overtimeBusy = false }
+    }
+
+    private fun submitOvertimeSession(
+        finish: Boolean, reason: String?, fix: Fix,
+        selfieFile: java.io.File, template: com.google.gson.JsonArray
+    ) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                // Encode selfie di background, bukan main thread.
+                val selfie = withContext(Dispatchers.IO) {
+                    SelfieCapture.encodeBase64(selfieFile)
+                }
+                if (finish) repo.finishOvertimeSession(fix, selfie, template)
+                else repo.startOvertimeSession(
+                    reason.orEmpty(), fix, selfie, template)
+            }.onSuccess {
+                selfieFile.delete()
+                overtimeBusy = false
+                if (_binding != null) {
+                    AppToast.show(binding.root,
+                        if (finish) "Absen lembur selesai, menunggu persetujuan"
+                        else "Absen lembur dimulai")
+                    refresh()
+                }
+            }.onFailure { e ->
+                selfieFile.delete()
+                overtimeBusy = false
+                if (_binding != null) AppToast.show(binding.root,
+                    e.userMessage(), success = false)
+            }
+        }
     }
 
     private fun openDetail(item: HrItem) {
@@ -266,7 +405,7 @@ import kotlinx.coroutines.launch
                     }.onFailure { e -> done(e.userMessage()) }
                 }
             }
-        }.show(parentFragmentManager, "hr-detail")
+        }.showSafe(parentFragmentManager, "hr-detail")
     }
 
     private fun dp(v: Int): Int =

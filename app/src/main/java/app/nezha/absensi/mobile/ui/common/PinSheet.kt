@@ -20,12 +20,21 @@ import app.nezha.absensi.mobile.R
  * titik dikosongkan, sheet tetap terbuka. Menggantikan PIN inline.
  */
 class PinSheet : AppSheet() {
-    /** true = buat PIN baru lalu ulangi; false = masukkan PIN lama. */
-    var createMode: Boolean = true
-    var sheetTitle: String = "PIN Wajah"
-    var sheetSubtitle: String = ""
+    /** true = buat PIN baru lalu ulangi; false = masukkan PIN lama.
+     *  Di arguments: recreate tidak mengubah mode PIN. */
+    var createMode: Boolean
+        get() = args().getBoolean("create", true)
+        set(v) { args().putBoolean("create", v) }
+    var sheetTitle: String
+        get() = args().getString("title") ?: "PIN Wajah"
+        set(v) { args().putString("title", v) }
+    var sheetSubtitle: String
+        get() = args().getString("subtitle") ?: ""
+        set(v) { args().putString("subtitle", v) }
     /** Error awal (mis. PIN ditolak server): tampil + shake saat dibuka. */
-    var initialError: String? = null
+    var initialError: String?
+        get() = args().getString("error")
+        set(v) { args().putString("error", v) }
     var onPinConfirmed: ((String) -> Unit)? = null
     var onCancelled: (() -> Unit)? = null
 
@@ -182,8 +191,10 @@ class PinSheet : AppSheet() {
 
     private fun finish(pin: String) {
         done = true
+        val callback = onPinConfirmed
+        if (callback == null) { callbackLost(); return }
         dismiss()
-        onPinConfirmed?.invoke(pin)
+        callback.invoke(pin)
     }
 
     /** Panggil dari luar bila PIN ditolak server: sheet baru bisa dibuka

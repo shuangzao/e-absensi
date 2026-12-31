@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.swap
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -20,7 +21,14 @@ import java.util.Calendar
 
 /** Form ajukan tukar shift: pilih rekan, tanggal, alasan. */
 class ShiftSwapFormSheet : AppSheet() {
-    var colleagues: List<Colleague> = emptyList()
+    var colleagues: List<Colleague>
+        get() = runCatching {
+            com.google.gson.Gson().fromJson(
+                args().getString("colleagues") ?: "[]",
+                Array<Colleague>::class.java).toList()
+        }.getOrDefault(emptyList())
+        set(v) { args().putString("colleagues",
+            com.google.gson.Gson().toJson(v)) }
     var onSubmit: ((colleagueId: Long, date: String, reason: String) -> Unit)? = null
     private var _binding: BottomSheetShiftSwapBinding? = null
     private val binding get() = _binding!!
@@ -47,7 +55,7 @@ class ShiftSwapFormSheet : AppSheet() {
                     selected = colleagues.getOrNull(index)
                     binding.colleagueValue.text = selected?.name ?: "Pilih"
                 }
-            }.show(parentFragmentManager, "colleague-picker")
+            }.showSafe(parentFragmentManager, "colleague-picker")
         }
         binding.date.setOnClickListener {
             Anim.press(it)
@@ -60,7 +68,7 @@ class ShiftSwapFormSheet : AppSheet() {
                     date = picked
                     binding.dateValue.text = Format.dateShort(Format.dateIso(picked))
                 }
-            }.show(parentFragmentManager, "swap-date-picker")
+            }.showSafe(parentFragmentManager, "swap-date-picker")
         }
         binding.submit.setOnClickListener {
             Anim.press(it)
@@ -78,6 +86,8 @@ class ShiftSwapFormSheet : AppSheet() {
                 !binding.reason.check(
                     Validate.reason(reason, "Alasan tukar shift")) -> Unit
                 else -> {
+                    if (onSubmit == null) { callbackLost(); return@setOnClickListener }
+                    if (onSubmit == null) { callbackLost(); return@setOnClickListener }
                     setSubmitting(true)
                     onSubmit?.invoke(selected!!.id, Format.dateIso(date!!), reason)
                 }

@@ -82,21 +82,28 @@ import javax.inject.Singleton
             ?: error("Token tidak diterima dari server")
         session.save(token)
         cache.clear()
-        return JsonParse.user(JsonParse.run { data?.child("user", "me", "employee") })
-            ?: User()
+        val user = JsonParse.user(
+            JsonParse.run { data?.child("user", "me", "employee") }) ?: User()
+        cache.setUserScope(user.id, user.normalizedRole)
+        return user
     }
     suspend fun me(): User {
         val root = api.me()
-        cache.save("me", root)
         val o = JsonParse.obj(root)
         val data = JsonParse.run { o?.child("data") } ?: o
-        return JsonParse.user(JsonParse.run { data?.child("user", "me", "employee") } ?: data)
+        val user = JsonParse.user(
+            JsonParse.run { data?.child("user", "me", "employee") } ?: data)
             ?: error("Data pengguna kosong")
+        cache.setUserScope(user.id, user.normalizedRole)
+        cache.save("me", root)
+        return user
     }
     fun cachedMe(): User? {
         val o = JsonParse.obj(cache.load("me")) ?: return null
         val data = JsonParse.run { o.child("data") } ?: o
-        return JsonParse.user(JsonParse.run { data?.child("user", "me", "employee") } ?: data)
+        return JsonParse.user(
+            JsonParse.run { data?.child("user", "me", "employee") } ?: data)
+            ?.also { cache.setUserScope(it.id, it.normalizedRole) }
     }
     /** Daftarkan token FCM ke backend (idempoten, upsert per token). */
     suspend fun registerPushToken(token: String) {
@@ -415,11 +422,41 @@ import javax.inject.Singleton
     }
 
     // ---- payroll / laporan / notifikasi ----
+    /**
+     * Metadata payroll untuk Laporan: nominal gaji TIDAK dikembalikan
+     * ke UI dan TIDAK masuk cache. Angka hanya tampil di Slip Gaji
+     * sesudah unlock wajah+PIN (audit v0.2.0 kritis #6).
+     */
     suspend fun payroll(): Payroll? {
-        val root = api.payroll(); cache.save("payroll", root)
-        return parsePayroll(root)
+        val root = api.payroll()
+        val locked = stripPayAmounts(root)
+        cache.save("payroll", locked)
+        return parsePayroll(locked)?.lockedCopy()
     }
-    fun cachedPayroll(): Payroll? = cache.load("payroll")?.let { parsePayroll(it) }
+    fun cachedPayroll(): Payroll? =
+        cache.load("payroll")?.let { parsePayroll(stripPayAmounts(it))?.lockedCopy() }
+
+    private fun Payroll.lockedCopy() = copy(
+        basicSalary = null, allowance = null, overtimePay = null,
+        deduction = null, total = null, components = emptyList())
+
+    /** Hapus rekursif semua field nominal gaji dari JSON sebelum
+     *  cache/tampil. Berlaku juga untuk cache lama bila terbaca. */
+    private fun stripPayAmounts(element: JsonElement): JsonElement {
+        val copy = element.deepCopy()
+        fun walk(node: JsonElement) {
+            when {
+                node.isJsonObject -> {
+                    val obj = node.asJsonObject
+                    PAY_AMOUNT_KEYS.forEach { obj.remove(it) }
+                    obj.entrySet().forEach { walk(it.value) }
+                }
+                node.isJsonArray -> node.asJsonArray.forEach { walk(it) }
+            }
+        }
+        walk(copy)
+        return copy
+    }
     private fun parsePayroll(root: JsonElement): Payroll? {
         val list = JsonParse.array(root, "payrolls", "payroll", "data")
         if (list.isNotEmpty()) return JsonParse.payroll(list.first())
@@ -534,12 +571,38 @@ import javax.inject.Singleton
         cache.load("recap_$month")?.let { JsonParse.recap(it) }
 
     // ---- HR generik v0.2.0 ----
-    /** GET api/hr/{resource}; cache per resource untuk tampil instan. */
+    /**
+     * GET api/hr/{resource} dengan pagination nyata: halaman diambil
+     * sampai meta.total_pages habis (item 51+ tidak hilang lagi).
+     * Parsing + gabung halaman di background thread. Cache per
+     * resource (terenkripsi, TTL pendek); nominal slip dipotong.
+     */
     suspend fun hrItems(resource: String): List<HrItem> {
-        val root = api.hrList(resource)
-        rejectIfFailed(root)
-        cache.save("hr_$resource", root)
-        return parseHrItems(root)
+        val pages = mutableListOf<JsonElement>()
+        var page = 1
+        var totalPages = 1
+        while (page <= totalPages && page <= MAX_HR_PAGES) {
+            val root = api.hrList(resource, page = page, perPage = HR_PER_PAGE)
+            rejectIfFailed(root)
+            pages += root
+            totalPages = JsonParse.run {
+                JsonParse.obj(root)?.child("meta")?.long("total_pages")
+            }?.toInt() ?: 1
+            page++
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val merged = JsonObject()
+            val items = JsonArray()
+            pages.forEach { root ->
+                JsonParse.array(root, "items", "data", "records", "list")
+                    .forEach { items.add(it) }
+            }
+            merged.add("items", items)
+            val cacheable = if (resource == "payslips")
+                stripPayAmounts(merged) else merged
+            cache.save("hr_$resource", cacheable)
+            parseHrItems(merged)
+        }
     }
     fun cachedHrItems(resource: String): List<HrItem> =
         cache.load("hr_$resource")?.let { parseHrItems(it) } ?: emptyList()
@@ -605,7 +668,7 @@ import javax.inject.Singleton
     }
     /** Unduh PDF slip dari api/payslips/{id}/pdf (streaming). */
     suspend fun downloadPayslipPdf(id: Long, unlockToken: String?): ByteArray =
-        api.payslipPdf(id, unlockToken).use { it.bytes() }
+        api.payslipPdf(id, unlockToken, unlockToken).use { it.bytes() }
 
     // ---- chat XMPP ----
     suspend fun xmppToken(): XmppToken {
@@ -618,10 +681,84 @@ import javax.inject.Singleton
         val root = api.xmppContacts()
         rejectIfFailed(root)
         cache.save("xmpp_contacts", root)
-        return JsonParse.xmppContacts(root) to JsonParse.xmppRooms(root)
+        return withoutSelf(JsonParse.xmppContacts(root)) to
+            JsonParse.xmppRooms(root)
     }
     fun cachedXmppContacts(): Pair<List<XmppContact>, List<XmppRoom>> {
         val root = cache.load("xmpp_contacts")
-        return JsonParse.xmppContacts(root) to JsonParse.xmppRooms(root)
+        return withoutSelf(JsonParse.xmppContacts(root)) to
+            JsonParse.xmppRooms(root)
+    }
+    /** Kontak chat tidak memuat diri sendiri (id user aktif). */
+    private fun withoutSelf(contacts: List<XmppContact>): List<XmppContact> {
+        val myId = cachedMe()?.id ?: 0
+        return contacts.filter { it.id == 0L || it.id != myId }
+            .distinctBy { it.jid.ifBlank { it.id.toString() } }
+    }
+
+    // ---- absen lembur sesi (selfie wajah liveness + GPS) ----
+    /**
+     * Mulai sesi lembur: alasan + GPS (mock ditolak server) + selfie
+     * wajah terkunci liveness kedip + template. Kontrak sama dengan
+     * daftar sesi backend, jadi data baru langsung muncul.
+     */
+    suspend fun startOvertimeSession(reason: String, fix: Fix,
+                                     selfieBase64: String?,
+                                     faceTemplate: JsonArray?) {
+        val body = overtimeSessionBody(fix, selfieBase64, faceTemplate)
+        body.addProperty("reason", reason)
+        rejectIfFailed(api.overtimeSessionStart(body))
+    }
+    suspend fun finishOvertimeSession(fix: Fix, selfieBase64: String?,
+                                      faceTemplate: JsonArray?) {
+        rejectIfFailed(api.overtimeSessionFinish(
+            overtimeSessionBody(fix, selfieBase64, faceTemplate)))
+    }
+    private fun overtimeSessionBody(fix: Fix, selfieBase64: String?,
+                                    faceTemplate: JsonArray?) =
+        JsonObject().apply {
+            addProperty("lat", fix.lat)
+            addProperty("lng", fix.lng)
+            addProperty("accuracy", fix.accuracy)
+            addProperty("is_mock", fix.isMock)
+            addProperty("location_timestamp_ms", fix.timeMs)
+            addProperty("location_provider", fix.provider ?: "unknown")
+            addProperty("liveness", "blink")
+            addProperty("face_locked", true)
+            addProperty("timestamp", Format.isoNow())
+            addProperty("device_id", deviceId)
+            if (!selfieBase64.isNullOrBlank())
+                addProperty("selfie_base64", selfieBase64)
+            if (faceTemplate != null) {
+                add("face_template", faceTemplate)
+                add("template", faceTemplate)
+            }
+        }
+    /** Sesi lembur saya + sesi aktif (null bila tidak ada). */
+    suspend fun overtimeSessions(): Pair<List<HrItem>, HrItem?> {
+        val root = api.overtimeSessions()
+        rejectIfFailed(root)
+        val me = cachedMe()
+        val items = JsonParse.array(root, "overtime_sessions", "items", "data")
+            .map { JsonParse.hrItem(it, me?.id ?: 0, me?.isSupervisorUp == true) }
+        val activeObj = JsonParse.run {
+            JsonParse.obj(root)?.child("active")
+        }
+        val active = activeObj?.let {
+            JsonParse.hrItem(it, me?.id ?: 0, me?.isSupervisorUp == true)
+        }
+        return items to active
+    }
+
+    private companion object {
+        const val HR_PER_PAGE = 100
+        const val MAX_HR_PAGES = 20
+        val PAY_AMOUNT_KEYS = listOf(
+            "components", "details", "gross_amount", "deduction_amount",
+            "net_amount", "basic_salary", "gaji_pokok", "base_salary",
+            "allowance", "tunjangan", "total_allowance", "overtime_pay",
+            "upah_lembur", "deduction", "potongan", "total_deduction",
+            "total", "take_home_pay", "net_salary", "gaji_bersih",
+            "amount", "file_path")
     }
 }

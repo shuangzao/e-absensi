@@ -456,8 +456,15 @@ import retrofit2.HttpException
      * Animasi slide tidak pernah dipasang bersama shared element,
      * karena itulah yang membuat arah kembali terasa berbeda.
      */
+    private var lastSecondaryAt = 0L
+    private var lastSecondaryName: String? = null
     fun openSecondary(fragment: Fragment, shared: View? = null, name: String? = null) {
         if (!authenticated) { showAuth(); return }
+        // Ketuk ganda tidak menumpuk fragment yang sama.
+        val now = android.os.SystemClock.uptimeMillis()
+        val key = name ?: fragment.javaClass.simpleName
+        if (key == lastSecondaryName && now - lastSecondaryAt < 600) return
+        lastSecondaryName = key; lastSecondaryAt = now
         binding.bottomNav.isVisible = false
         val tx = supportFragmentManager.beginTransaction()
         if (shared != null && name != null) {
@@ -479,7 +486,9 @@ import retrofit2.HttpException
             tx.setCustomAnimations(R.anim.slide_in_right, R.anim.fade_out,
                 R.anim.fade_in, R.anim.slide_out_right)
         }
-        tx.replace(R.id.container, fragment).addToBackStack("secondary").commit()
+        tx.replace(R.id.container, fragment).addToBackStack("secondary")
+        if (supportFragmentManager.isStateSaved) tx.commitAllowingStateLoss()
+        else tx.commit()
     }
     fun checkUpdateManually() {
         AppToast.show(binding.root, "Memeriksa pembaruan…")
@@ -570,6 +579,8 @@ import retrofit2.HttpException
     private fun replace(fragment: Fragment, animate: Boolean) {
         val tx = supportFragmentManager.beginTransaction()
         if (animate) tx.setCustomAnimations(R.anim.fade_slide_in, R.anim.fade_out)
-        tx.replace(R.id.container, fragment).commit()
+        tx.replace(R.id.container, fragment)
+        if (supportFragmentManager.isStateSaved) tx.commitAllowingStateLoss()
+        else tx.commit()
     }
 }

@@ -4,7 +4,12 @@ sealed interface UiState<out T> {
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
 }
-fun Throwable.userMessage(): String {
+/**
+ * Pesan error sesuai konteks: 401 saat login = email/sandi salah,
+ * 401 di layar lain = sesi berakhir (bukan menyalahkan kata sandi).
+ * Pemanggil login meneruskan context="login".
+ */
+fun Throwable.userMessage(context: String? = null): String {
     if (this is retrofit2.HttpException) {
         val body = runCatching { response()?.errorBody()?.string() }.getOrNull()
         val serverMessage = body?.let {
@@ -20,7 +25,9 @@ fun Throwable.userMessage(): String {
         }
         if (!serverMessage.isNullOrBlank()) return serverMessage
         return when (code()) {
-            401 -> "Email atau kata sandi salah."
+            401 -> if (context == "login")
+                "Email atau kata sandi salah."
+            else "Sesi berakhir. Masuk lagi ya."
             403 -> "Akses ditolak server."
             404 -> "Data tidak ditemukan di server."
             409 -> "Data sudah ada."

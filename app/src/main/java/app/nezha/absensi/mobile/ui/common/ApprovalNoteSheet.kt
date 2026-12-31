@@ -9,9 +9,15 @@ import app.nezha.absensi.mobile.databinding.BottomSheetApprovalNoteBinding
 
 /** Sheet konfirmasi persetujuan/penolakan dengan catatan opsional. */
 class ApprovalNoteSheet : AppSheet() {
-    var sheetTitle: String = ""
-    var sheetMessage: String = ""
-    var confirmLabel: String = "Setujui"
+    var sheetTitle: String
+        get() = args().getString("title") ?: ""
+        set(v) { args().putString("title", v) }
+    var sheetMessage: String
+        get() = args().getString("message") ?: ""
+        set(v) { args().putString("message", v) }
+    var confirmLabel: String
+        get() = args().getString("confirm") ?: "Setujui"
+        set(v) { args().putString("confirm", v) }
     var onConfirm: ((note: String?) -> Unit)? = null
     private var _binding: BottomSheetApprovalNoteBinding? = null
     private val binding get() = _binding!!
@@ -35,6 +41,7 @@ class ApprovalNoteSheet : AppSheet() {
                 binding.note.check(Validate.reason(raw, "Alasan penolakan"))
             else binding.note.check(Validate.note(raw))
             if (!valid) return@setOnClickListener
+            if (onConfirm == null) { callbackLost(); return@setOnClickListener }
             setSubmitting(true); onConfirm?.invoke(raw.ifBlank { null })
         }
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }

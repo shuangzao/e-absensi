@@ -81,7 +81,7 @@ object JsonParse {
             name = o.str("name", "full_name") ?: "",
             email = o.str("email") ?: "",
             username = o.str("username") ?: "",
-            role = o.str("role"),
+            role = o.str("role_canonical", "role"),
             position = o.str("position", "jabatan", "job_title"),
             officeName = o.child("office")?.str("name") ?: o.str("office_name", "office"),
             shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift"),
@@ -234,16 +234,17 @@ object JsonParse {
         if (o == null) return null
         val components = array(o, "components", "details", "items").mapNotNull { c ->
             val name = c.str("name", "label", "title") ?: return@mapNotNull null
-            val amount = c.double("amount", "value", "nominal") ?: return@mapNotNull null
+            val raw = c.double("amount", "value", "nominal") ?: return@mapNotNull null
+            val amount = if (c.str("type", "kind") == "deduction") -kotlin.math.abs(raw) else raw
             name to amount
         }
         return Payroll(
             period = o.str("period", "periode", "month", "bulan"),
-            basicSalary = o.double("basic_salary", "gaji_pokok", "base_salary"),
+            basicSalary = o.double("basic_salary", "gaji_pokok", "base_salary", "gross_amount"),
             allowance = o.double("allowance", "tunjangan", "total_allowance"),
             overtimePay = o.double("overtime_pay", "upah_lembur", "overtime"),
-            deduction = o.double("deduction", "potongan", "total_deduction"),
-            total = o.double("total", "take_home_pay", "net_salary", "gaji_bersih", "amount"),
+            deduction = o.double("deduction", "potongan", "total_deduction", "deduction_amount"),
+            total = o.double("total", "take_home_pay", "net_salary", "gaji_bersih", "net_amount", "amount"),
             status = o.str("status"),
             payDate = o.str("pay_date", "paid_at", "tanggal_bayar"),
             components = components
@@ -399,26 +400,27 @@ object JsonParse {
         val employeeId = o.long("employee_id", "user_id", "requester_id", "owner_id")
             ?: o.child("employee", "user", "requester")?.long("id")
         val approver = o.child("approver", "approved_by_user", "decided_by_user")
-        val approverName = o.str("approver_name", "approved_by_name", "decided_by_name")
+        val approverName = o.str("approver_name", "approved_by_name", "decided_by_name", "reviewer_name")
             ?: approver?.str("name")
             ?: o.str("approved_by", "decided_by")?.takeIf { it.any { c -> c.isLetter() } }
         val approverPosition = o.str("approver_position", "approved_by_position",
-            "approver_jabatan") ?: approver?.str("position", "jabatan", "job_title")
-        val trail = approvalTrail(status, approverName, approverPosition,
-            o.str("approved_at", "decided_at", "approval_at"))
+            "approver_jabatan", "reviewer_position") ?: approver?.str("position", "jabatan", "job_title")
+        val trail = o.str("decision_label", "approved_by_label", "paid_by_label")
+            ?: approvalTrail(status, approverName, approverPosition,
+                o.str("approved_at", "decided_at", "approval_at", "reviewed_at"))
         val fields = mutableListOf<Pair<String, String>>()
         fun add(label: String, value: String?) {
             if (!value.isNullOrBlank()) fields += label to value
         }
         add("Karyawan", o.str("employee_name", "requester_name")
             ?: o.child("employee", "user", "requester")?.str("name"))
-        add("Tanggal", o.str("date", "tanggal", "work_date"))
+        add("Tanggal", o.str("date", "tanggal", "work_date", "expense_date"))
         val range = listOfNotNull(o.str("start_date", "from_date", "tanggal_mulai"),
             o.str("end_date", "to_date", "tanggal_selesai"))
             .distinct().joinToString(" – ").ifBlank { null }
         add("Rentang tanggal", range)
-        val timeRange = listOfNotNull(o.str("start_time", "jam_mulai"),
-            o.str("end_time", "jam_selesai"))
+        val timeRange = listOfNotNull(o.str("start_time", "jam_mulai", "started_at"),
+            o.str("end_time", "jam_selesai", "finished_at"))
             .joinToString("–").ifBlank { null }
         add("Jam", timeRange)
         add("Kategori", o.str("category", "kategori", "type", "jenis"))
@@ -436,10 +438,12 @@ object JsonParse {
         add("Lokasi", o.str("location", "lokasi", "place"))
         add("Kondisi", o.str("condition", "kondisi"))
         add("Kode aset", o.str("asset_code", "code", "kode"))
+        add("Nomor seri", o.str("serial_number"))
+        add("Catatan lokasi", o.str("location_note"))
         add("Keterangan", o.str("description", "deskripsi", "reason", "alasan",
-            "note", "catatan", "body", "isi", "content", "detail"))
+            "note", "notes", "catatan", "body", "isi", "content", "detail"))
         add("Catatan persetujuan", o.str("approval_note", "decision_note",
-            "reject_reason", "alasan_penolakan"))
+            "review_note", "reject_reason", "alasan_penolakan"))
         add("Diajukan", o.str("created_at"))
         val pending = status?.lowercase() in
             setOf("pending", "menunggu", "waiting", "pending_approval")
@@ -458,8 +462,9 @@ object JsonParse {
             approvalTrail = trail,
             createdAt = o.str("created_at"),
             fileUrl = o.str("file_url", "document_url", "attachment_url",
-                "url", "link", "path"),
-            fileName = o.str("file_name", "document_name", "attachment_name", "filename"),
+                "evidence_url", "url", "link", "path"),
+            fileName = o.str("file_name", "document_name", "attachment_name",
+                "evidence_name", "filename"),
             canApprove = serverCanApprove
                 ?: (pending && canApproveRole && employeeId != null && employeeId != myId),
             fields = fields

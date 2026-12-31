@@ -3,6 +3,7 @@ package app.nezha.absensi.mobile.ui.chat
 import app.nezha.absensi.mobile.core.xmpp.XmppClient
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.XmppToken
+import app.nezha.absensi.mobile.ui.common.userMessage
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,8 @@ data class ChatMessage(
     val messages: StateFlow<Map<String, List<ChatMessage>>> = _messages
 
     @Volatile private var token: XmppToken? = null
+    /** JID sendiri untuk menyaring kontak diri dari daftar. */
+    val myJid: String? get() = token?.jid?.substringBefore("/")
     @Volatile private var connecting = false
 
     init {
@@ -80,7 +83,7 @@ data class ChatMessage(
                     connecting = false
                     _state.value = XmppClient.State.FAILED
                     _statusMessage.value =
-                        "Chat belum tersedia: ${e.message ?: "server tidak merespons"}"
+                        "Chat belum tersedia: ${e.userMessage()}"
                 }
         }
     }

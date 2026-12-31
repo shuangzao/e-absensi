@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.hr
+import app.nezha.absensi.mobile.ui.common.showSafe
 
 import android.content.Intent
 import android.graphics.Typeface
@@ -59,8 +60,19 @@ import kotlinx.coroutines.withContext
     private var items: List<Payslip> = emptyList()
     private var loadedOnce = false
     private var shimmer: android.animation.ObjectAnimator? = null
-    /** Template wajah hasil liveness untuk unlock yang sedang berjalan. */
+    /** Slip yang sedang dibuka; id/periode/status di SavedState
+     *  agar recreate tidak menghilangkan konteks unlock. Template
+     *  wajah sengaja tidak disimpan: sesudah recreate verifikasi
+     *  wajah diulang, bukan dipercaya dari bundle. */
     private var pendingSlip: Payslip? = null
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingSlip?.let {
+            outState.putLong("pending_slip_id", it.id)
+            outState.putString("pending_slip_period", it.period)
+            outState.putString("pending_slip_status", it.status)
+        }
+    }
     private var faceTemplate: JsonArray? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -84,6 +96,11 @@ import kotlinx.coroutines.withContext
         binding.swipe.setOnRefreshListener { refresh() }
         shimmer = Anim.shimmer(binding.skeleton.root)
         binding.skeleton.root.isVisible = true
+        state?.getLong("pending_slip_id", -1)?.takeIf { it > 0 }?.let { id ->
+            pendingSlip = Payslip(id = id,
+                period = state.getString("pending_slip_period"),
+                status = state.getString("pending_slip_status"))
+        }
         refresh()
     }
 
@@ -121,17 +138,12 @@ import kotlinx.coroutines.withContext
             return
         }
         binding.empty.hideEmptyState()
-        val signature = items.joinToString("|") {
-            "${it.id}:${it.period}:${it.status}"
-        }
-        if (Granular.unchanged(binding.list, signature)) return
-        binding.list.removeAllViews()
-        items.forEachIndexed { index, slip ->
-            val row = slipRow(slip)
-            binding.list.addView(row)
-            Granular.enterIfNew(binding.list, "payslip-${slip.id}", row,
-                delay = index * 30L)
-        }
+        Granular.reconcile(binding.list, items.map { slip ->
+            Triple("payslip-${slip.id}",
+                "${slip.period}:${slip.status}:${slip.payDate}") {
+                slipRow(slip)
+            }
+        })
     }
 
     private fun slipRow(slip: Payslip): View {
@@ -221,7 +233,7 @@ import kotlinx.coroutines.withContext
             this.initialError = initialError
             onPinConfirmed = { pin -> unlock(slip, pin) }
             onCancelled = { faceTemplate = null }
-        }.show(parentFragmentManager, "payslip-pin")
+        }.showSafe(parentFragmentManager, "payslip-pin")
     }
 
     private fun unlock(slip: Payslip, pin: String) {
@@ -250,7 +262,7 @@ import kotlinx.coroutines.withContext
             this.slip = slip
             pdfUrl = result.pdfUrl ?: slip.pdfUrl
             onDownloadPdf = { button -> downloadPdf(slip, result, button) }
-        }.show(parentFragmentManager, "payslip-detail")
+        }.showSafe(parentFragmentManager, "payslip-detail")
     }
 
     private fun downloadPdf(slip: Payslip, result: PayslipUnlock,
@@ -306,8 +318,19 @@ import kotlinx.coroutines.withContext
 
 /** Rincian slip sesudah unlock + tombol unduh PDF. */
 class PayslipDetailSheet : AppSheet() {
-    var slip: Payslip? = null
-    var pdfUrl: String? = null
+    /** Slip terbuka di arguments agar rincian utuh sesudah recreate;
+     *  token unlock tidak disimpan (unduh PDF sesudah recreate
+     *  meminta unlock ulang secara jujur). */
+    var slip: Payslip?
+        get() = args().getString("slip")?.let {
+            runCatching {
+                com.google.gson.Gson().fromJson(it, Payslip::class.java)
+            }.getOrNull() }
+        set(v) { args().putString("slip",
+            v?.let { com.google.gson.Gson().toJson(it) }) }
+    var pdfUrl: String?
+        get() = args().getString("pdf_url")
+        set(v) { args().putString("pdf_url", v) }
     var onDownloadPdf: ((MaterialButton) -> Unit)? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -348,9 +371,7 @@ class PayslipDetailSheet : AppSheet() {
         data.components.forEach { (name, amount) ->
             rows += name to Format.rupiah(amount)
         }
-        if (rows.isEmpty()) {
-            data.total?.let { rows += "Total diterima" to Format.rupiah(it) }
-        }
+        data.total?.let { rows += "Total diterima" to Format.rupiah(it) }
         data.payDate?.let { rows += "Tanggal bayar" to Format.dateShort(it) }
         data.status?.let { rows += "Status" to Format.statusLabel(it) }
         if (rows.isNotEmpty()) {
@@ -411,7 +432,8 @@ class PayslipDetailSheet : AppSheet() {
         }
         lateinit var download: MaterialButton
         download = ctx.threadsButton("Unduh PDF") {
-            onDownloadPdf?.invoke(download)
+            if (onDownloadPdf == null) callbackLost()
+            else onDownloadPdf?.invoke(download)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
@@ -419,25 +441,6 @@ class PayslipDetailSheet : AppSheet() {
             }
         }
         content.addView(download)
-        val external = resolveServerUrl(pdfUrl)
-        if (external != null) {
-            content.addView(ctx.threadsButton("Buka PDF di Browser",
-                ThreadsButtonVariant.OUTLINE) {
-                runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW,
-                        android.net.Uri.parse(external)))
-                }.onFailure {
-                    AppToast.show(requireView(),
-                        "Tidak ada aplikasi untuk membuka PDF",
-                        success = false)
-                }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
-                    topMargin = dp(10)
-                }
-            })
-        }
         return androidx.core.widget.NestedScrollView(ctx).apply {
             addView(content)
         }

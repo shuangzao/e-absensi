@@ -23,7 +23,9 @@ class ConfirmSheet : AppSheet() {
         binding.message.text = args.getString("message")
         binding.confirm.text = args.getString("confirm") ?: "Ya"
         binding.confirm.setOnClickListener {
-            Anim.press(it); setSubmitting(true); onConfirm?.invoke()
+            Anim.press(it)
+            if (onConfirm == null) { callbackLost(); return@setOnClickListener }
+            setSubmitting(true); onConfirm?.invoke()
         }
         binding.cancel.setOnClickListener { Anim.press(it); dismiss() }
     }

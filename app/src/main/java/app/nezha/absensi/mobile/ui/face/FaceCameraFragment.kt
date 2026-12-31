@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.face
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -52,10 +53,32 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalGetImage::class)
 @AndroidEntryPoint class FaceCameraFragment : Fragment() {
     enum class Mode { ENROLL, CAPTURE }
-    var mode: Mode = Mode.ENROLL
-    var captureTitle: String = "Absen Masuk"
+    /** Mode di arguments: ganti tema/process-death tidak mengubah
+     *  CAPTURE menjadi Daftar Wajah (audit v0.2.0). */
+    var mode: Mode
+        get() = runCatching {
+            Mode.valueOf(arguments?.getString("face_mode") ?: "ENROLL")
+        }.getOrDefault(Mode.ENROLL)
+        set(v) {
+            arguments = (arguments ?: Bundle()).apply {
+                putString("face_mode", v.name)
+            }
+        }
+    var captureTitle: String
+        get() = arguments?.getString("face_title") ?: "Absen Masuk"
+        set(v) {
+            arguments = (arguments ?: Bundle()).apply {
+                putString("face_title", v)
+            }
+        }
     /** Tampilkan tombol keluar (layar daftar wajah dari auth gate). */
-    var showLogout: Boolean = false
+    var showLogout: Boolean
+        get() = arguments?.getBoolean("face_logout") ?: false
+        set(v) {
+            arguments = (arguments ?: Bundle()).apply {
+                putBoolean("face_logout", v)
+            }
+        }
     var onEnrolled: (() -> Unit)? = null
     var onLogout: (() -> Unit)? = null
     var onCaptured: ((selfie: File, template: JsonArray, detail: JsonObject?) -> Unit)? = null
@@ -67,6 +90,10 @@ import kotlinx.coroutines.launch
     private var detector: FaceDetector? = null
     private var imageCapture: ImageCapture? = null
     @Volatile private var latest: FaceTemplate.Assessment? = null
+    /** Throttle ML Kit: analisis maks ~8 frame/detik agar HP
+     *  32-bit tidak panas/lag; liveness kedip tetap terbaca. */
+    @Volatile private var lastAnalyzeAt = 0L
+    @Volatile private var analyzing = false
     @Volatile private var capturing = false
     private var enrollHandled = false
     /** true = wajah sudah terdaftar (ganti wajah wajib PIN lama). */
@@ -221,7 +248,7 @@ import kotlinx.coroutines.launch
                 renderPinUi()
                 if (thenCapture) capture()
             }
-        }.show(parentFragmentManager, "pin-sheet")
+        }.showSafe(parentFragmentManager, "pin-sheet")
     }
     private fun observeEnroll() {
         if (mode != Mode.ENROLL) return
@@ -315,8 +342,15 @@ import kotlinx.coroutines.launch
      *  di sini standar untuk ML Kit, jadi lint opt-in disuppress lokal. */
     @SuppressLint("UnsafeOptInUsageError")
     private fun analyze(proxy: ImageProxy) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (analyzing || capturing || lockedFile != null ||
+            now - lastAnalyzeAt < 120) {
+            proxy.close(); return
+        }
+        lastAnalyzeAt = now
         val media = proxy.image
         if (media == null) { proxy.close(); return }
+        analyzing = true
         val detector = detector ?: FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -350,7 +384,7 @@ import kotlinx.coroutines.launch
                         renderFaceState(latest!!)
                 }
             }
-            .addOnCompleteListener { proxy.close() }
+            .addOnCompleteListener { analyzing = false; proxy.close() }
     }
 
     private fun refreshCaptureButton() {
@@ -396,9 +430,15 @@ import kotlinx.coroutines.launch
                     lockedFile = file
                     lockedTemplate = template
                     lockedDetail = result.detail
-                    loadLockedBitmap(file)?.let {
-                        binding.lockedImage.setImageBitmap(it)
-                        binding.lockedImage.isVisible = true
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val bitmap = kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO) {
+                            loadLockedBitmap(file)
+                        }
+                        if (_binding != null && bitmap != null) {
+                            binding.lockedImage.setImageBitmap(bitmap)
+                            binding.lockedImage.isVisible = true
+                        }
                     }
                     binding.status.text = "Wajah terkunci"
                     binding.hint.text =
@@ -530,8 +570,14 @@ import kotlinx.coroutines.launch
                 refreshCaptureButton()
                 binding.capture.setLoading(true,
                     if (isChange) "Mengirim…" else "Mendaftarkan…")
-                viewModel.enroll(template, lockedDetail,
-                    SelfieCapture.encodeBase64(file), pin)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val selfie = kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.Dispatchers.IO) {
+                        SelfieCapture.encodeBase64(file)
+                    }
+                    if (_binding != null)
+                        viewModel.enroll(template, lockedDetail, selfie, pin)
+                }
             }
             Mode.CAPTURE -> onCaptured?.invoke(file, template, lockedDetail)
         }

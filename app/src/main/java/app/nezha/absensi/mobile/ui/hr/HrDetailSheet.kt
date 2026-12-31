@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.hr
+import app.nezha.absensi.mobile.ui.common.showSafe
 
 import android.content.Intent
 import android.net.Uri
@@ -28,8 +29,20 @@ import app.nezha.absensi.mobile.ui.common.threadsButton
  * atasan, isi survei, dan buka berkas dokumen.
  */
 class HrDetailSheet : AppSheet() {
-    var feature: HrFeature = HrFeature.WFH
-    var item: HrItem? = null
+    var feature: HrFeature
+        get() = HrFeature.byKey(args().getString("feature")) ?: HrFeature.WFH
+        set(v) { args().putString("feature", v.key) }
+    /** Item di arguments (JSON) agar detail utuh sesudah recreate. */
+    var item: HrItem?
+        get() = args().getString("item")?.let {
+            runCatching {
+                com.google.gson.Gson().fromJson(it, HrItem::class.java)
+            }.getOrNull()
+        }
+        set(v) {
+            args().putString("item",
+                v?.let { com.google.gson.Gson().toJson(it) })
+        }
     /** (setujui, catatan, selesai) — pemanggil memanggil API. */
     var onDecide: ((approve: Boolean, note: String?,
                     done: (error: String?) -> Unit) -> Unit)? = null
@@ -207,7 +220,7 @@ class HrDetailSheet : AppSheet() {
                     } else showError(error)
                 } ?: dismiss()
             }
-        }.show(parentFragmentManager, "hr-approval-note")
+        }.showSafe(parentFragmentManager, "hr-approval-note")
     }
 
     private fun topMargin(dpValue: Int): LinearLayout.LayoutParams =
