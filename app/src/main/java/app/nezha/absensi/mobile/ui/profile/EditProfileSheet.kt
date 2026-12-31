@@ -1,16 +1,13 @@
 package app.nezha.absensi.mobile.ui.profile
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
@@ -26,6 +23,8 @@ import app.nezha.absensi.mobile.ui.common.check
 import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.themeColor
+import app.nezha.absensi.mobile.ui.common.threadsInput
+import app.nezha.absensi.mobile.ui.common.threadsLabel
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -108,24 +107,16 @@ class EditProfileSheet : AppSheet() {
         binding.adminFields.removeAllViews()
         fields.forEach { (label, value) ->
             val ctx = requireContext()
-            binding.adminFields.addView(TextView(ctx).apply {
-                text = "$label · dikelola admin"
-                setTextAppearance(R.style.Text_Absensi_Caption); setTextColor(requireContext().themeColor(R.color.muted))
-                setTypeface(typeface, Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(12)
-                }
+            binding.adminFields.addView(ctx.threadsLabel(
+                "$label · dikelola admin").apply {
+                (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
             })
-            binding.adminFields.addView(EditText(ctx).apply {
+            binding.adminFields.addView(ctx.threadsInput().apply {
                 setText(value?.takeIf { it.isNotBlank() } ?: "–")
                 isEnabled = false
                 isFocusable = false
                 alpha = 0.55f
-                setBackgroundResource(R.drawable.bg_input)
                 setPadding(dp(18), 0, dp(18), 0)
-                setTextAppearance(R.style.Text_Absensi_Body)
                 setTextColor(requireContext().themeColor(R.color.muted))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
