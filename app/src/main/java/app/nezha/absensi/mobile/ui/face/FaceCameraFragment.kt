@@ -87,6 +87,7 @@ import kotlinx.coroutines.launch
         else {
             binding.status.text = "Izin kamera ditolak"
             binding.statusDot.setBackgroundResource(R.drawable.bg_dot_red)
+            binding.ring.setBackgroundResource(R.drawable.bg_face_ring_red)
             binding.hint.text = "Aktifkan izin kamera untuk verifikasi wajah"
             AppToast.show(binding.root,
                 "Izin kamera diperlukan untuk verifikasi wajah", success = false)
@@ -292,6 +293,7 @@ import kotlinx.coroutines.launch
                 if (_binding != null) {
                     binding.status.text = "Kamera tidak tersedia"
                     binding.statusDot.setBackgroundResource(R.drawable.bg_dot_red)
+            binding.ring.setBackgroundResource(R.drawable.bg_face_ring_red)
                 }
             }
         }, ContextCompat.getMainExecutor(requireContext()))
@@ -346,7 +348,7 @@ import kotlinx.coroutines.launch
     }
 
     /**
-     * Render status bank-style: kotak wajah hijau (pas) / kuning
+     * Render status bank-style: border lingkaran hijau (pas) / kuning
      * (menunggu kedip) / merah (belum pas), titik status mengikuti,
      * teks satu baris. Daftar/ganti wajah wajib liveness kedip.
      */
@@ -373,18 +375,21 @@ import kotlinx.coroutines.launch
             result.ok && mode == Mode.ENROLL -> "Wajah terverifikasi, siap didaftarkan"
             else -> result.message
         }
-        binding.statusDot.setBackgroundResource(when {
-            result.ok && !waitingBlink -> R.drawable.bg_dot_green
-            result.faceCount >= 1 -> R.drawable.bg_dot_red
-            else -> R.drawable.bg_dot_gray
+        // Border lingkaran yang berubah warna, bukan kotak bergerak:
+        // abu = belum ada wajah, kuning = menunggu kedip,
+        // hijau = wajah pas, merah = wajah ada tapi belum pas.
+        binding.ring.setBackgroundResource(when {
+            result.faceCount == 0 -> R.drawable.bg_face_ring
+            waitingBlink -> R.drawable.bg_face_ring_yellow
+            result.ok -> R.drawable.bg_face_ring_green
+            else -> R.drawable.bg_face_ring_red
         })
-        binding.faceBox.setFace(result.faceBox, result.frameWidth,
-            result.frameHeight, when {
-                result.faceCount == 0 -> FaceBoxOverlayView.State.NONE
-                waitingBlink -> FaceBoxOverlayView.State.WAITING
-                result.ok -> FaceBoxOverlayView.State.GOOD
-                else -> FaceBoxOverlayView.State.BAD
-            })
+        binding.statusDot.setBackgroundResource(when {
+            result.faceCount == 0 -> R.drawable.bg_dot_gray
+            waitingBlink -> R.drawable.bg_dot_yellow
+            result.ok -> R.drawable.bg_dot_green
+            else -> R.drawable.bg_dot_red
+        })
         if (result.ok && !waitingBlink) ringAnimator?.pause()
         else ringAnimator?.resume()
         refreshCaptureButton()

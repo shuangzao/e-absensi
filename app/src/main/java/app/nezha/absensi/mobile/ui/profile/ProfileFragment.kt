@@ -50,6 +50,9 @@ import kotlinx.coroutines.launch
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         Anim.enter(binding.root)
+        // Kartu profil overlap di atas hero: pastikan z-order paling depan
+        // (parent clipChildren=false di layout, kartu tidak ter-clip hero).
+        binding.profileCard.bringToFront()
         shimmer = Anim.shimmer(binding.skeleton.root)
         binding.menuVersionSub.text = BuildConfig.VERSION_NAME
         binding.menuFace.setOnClickListener {
