@@ -33,4 +33,7 @@
     <color name="glass_bottom">#E61E1E1E</color>
     <color name="glass_stroke">#2EFFFFFF</color>
     <color name="glass_shadow">#80000000</color>
+    <color name="toast_bg">#262626</color>
+    <color name="on_toast">#F5F5F5</color>
 </resources>
+

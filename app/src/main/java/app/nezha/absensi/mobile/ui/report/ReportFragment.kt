@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
     override fun onViewCreated(view: View, state: Bundle?) {
         app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this, binding.root)
         binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setProgressBackgroundColorSchemeResource(R.color.surface2)
         binding.swipe.setOnRefreshListener {
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
         }
@@ -182,3 +183,4 @@ import kotlinx.coroutines.launch
         shimmer?.cancel(); super.onDestroyView(); _binding = null
     }
 }
+

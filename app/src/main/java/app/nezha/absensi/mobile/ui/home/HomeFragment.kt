@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
     override fun onViewCreated(view: View, state: Bundle?) {
         binding.dateLine.setTextIfChanged(Format.todayLong())
         binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setProgressBackgroundColorSchemeResource(R.color.surface2)
         binding.swipe.setOnRefreshListener {
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
             refreshLocation()
@@ -581,4 +582,5 @@ binding.breakSlide.setSlideLoading(true)
         super.onDestroyView(); _binding = null
     }
 }
+
 

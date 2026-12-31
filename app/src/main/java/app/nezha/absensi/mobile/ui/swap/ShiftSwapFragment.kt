@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
             Anim.press(it); parentFragmentManager.popBackStack()
         }
         binding.swipe.setColorSchemeResources(R.color.accent)
+        binding.swipe.setProgressBackgroundColorSchemeResource(R.color.surface2)
         binding.swipe.setOnRefreshListener {
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
         }
@@ -230,3 +231,4 @@ import kotlinx.coroutines.launch
         shimmer?.cancel(); super.onDestroyView(); _binding = null
     }
 }
+
