@@ -1,5 +1,4 @@
 package app.nezha.absensi.mobile.ui.request
-import android.app.DatePickerDialog
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -16,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.data.model.Attachment
 import app.nezha.absensi.mobile.ui.common.AttachmentField
 import app.nezha.absensi.mobile.ui.common.Chips
+import app.nezha.absensi.mobile.ui.common.DateRangePickerSheet
 import app.nezha.absensi.mobile.ui.common.Validate
 import app.nezha.absensi.mobile.ui.common.check
 import app.nezha.absensi.mobile.ui.common.clearErrorOnType
@@ -53,19 +53,25 @@ class LeaveFormSheet : AppSheet() {
             setOnLongClickListener { clear(); true }
         }
         binding.attachmentBox.addView(attachmentField)
-        binding.startDate.setOnClickListener {
-            Anim.press(it); pickDate(start) { cal ->
-                start = cal; binding.startDateValue.text = Format.dateShort(Format.dateIso(cal))
-                if (end == null || end!!.before(cal)) {
-                    end = cal; binding.endDateValue.text = Format.dateShort(Format.dateIso(cal))
+        // Kedua kolom tanggal membuka date range picker custom yang
+        // sama: awal dan selesai dipilih dalam satu kalender.
+        val openRange = { view: View ->
+            Anim.press(view)
+            DateRangePickerSheet().apply {
+                sheetTitle = "Rentang Izin / Cuti"
+                initialStart = start
+                initialEnd = end
+                onPick = { pickedStart, pickedEnd ->
+                    start = pickedStart; end = pickedEnd
+                    binding.startDateValue.text =
+                        Format.dateShort(Format.dateIso(pickedStart))
+                    binding.endDateValue.text =
+                        Format.dateShort(Format.dateIso(pickedEnd))
                 }
-            }
+            }.show(parentFragmentManager, "leave-range-picker")
         }
-        binding.endDate.setOnClickListener {
-            Anim.press(it); pickDate(end) { cal ->
-                end = cal; binding.endDateValue.text = Format.dateShort(Format.dateIso(cal))
-            }
-        }
+        binding.startDate.setOnClickListener(openRange)
+        binding.endDate.setOnClickListener(openRange)
         binding.submit.setOnClickListener {
             Anim.press(it)
             val reason = binding.reason.text.toString().trim()
@@ -93,13 +99,6 @@ class LeaveFormSheet : AppSheet() {
                 }
             }
         }
-    }
-    private fun pickDate(current: Calendar?, onPicked: (Calendar) -> Unit) {
-        val cal = current ?: Calendar.getInstance()
-        DatePickerDialog(requireContext(), { _, year, month, day ->
-            onPicked(Calendar.getInstance().apply { set(year, month, day) })
-        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
-            cal.get(Calendar.DAY_OF_MONTH)).show()
     }
     fun setSubmitting(submitting: Boolean) {
         isCancelable = !submitting

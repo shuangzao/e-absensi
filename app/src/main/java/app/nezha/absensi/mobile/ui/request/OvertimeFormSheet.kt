@@ -1,6 +1,4 @@
 package app.nezha.absensi.mobile.ui.request
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -16,6 +14,8 @@ import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.data.model.Attachment
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.AttachmentField
+import app.nezha.absensi.mobile.ui.common.DatePickerSheet
+import app.nezha.absensi.mobile.ui.common.TimePickerSheet
 import app.nezha.absensi.mobile.ui.common.Validate
 import app.nezha.absensi.mobile.ui.common.check
 import app.nezha.absensi.mobile.ui.common.clearErrorOnType
@@ -53,19 +53,21 @@ class OvertimeFormSheet : AppSheet() {
         binding.attachmentBox.addView(attachmentField)
         binding.date.setOnClickListener {
             Anim.press(it)
-            val cal = date ?: Calendar.getInstance()
-            DatePickerDialog(requireContext(), { _, year, month, day ->
-                date = Calendar.getInstance().apply { set(year, month, day) }
-                binding.dateValue.text = Format.dateShort(Format.dateIso(date!!))
-            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
-                cal.get(Calendar.DAY_OF_MONTH)).show()
+            DatePickerSheet().apply {
+                sheetTitle = "Tanggal Lembur"
+                initial = date
+                onPick = { picked ->
+                    date = picked
+                    binding.dateValue.text = Format.dateShort(Format.dateIso(picked))
+                }
+            }.show(parentFragmentManager, "overtime-date-picker")
         }
         binding.startTime.setOnClickListener {
-            Anim.press(it); pickTime(17, 0) { value ->
+            Anim.press(it); pickTime("Jam Mulai Lembur", startTime, 17) { value ->
                 startTime = value; binding.startTimeValue.text = value }
         }
         binding.endTime.setOnClickListener {
-            Anim.press(it); pickTime(20, 0) { value ->
+            Anim.press(it); pickTime("Jam Selesai Lembur", endTime, 20) { value ->
                 endTime = value; binding.endTimeValue.text = value }
         }
         binding.submit.setOnClickListener {
@@ -101,10 +103,14 @@ class OvertimeFormSheet : AppSheet() {
         fun mins(v: String) = v.substring(0, 2).toInt() * 60 + v.substring(3).toInt()
         return mins(e) - mins(s)
     }
-    private fun pickTime(hour: Int, minute: Int, onPicked: (String) -> Unit) {
-        TimePickerDialog(requireContext(), { _, h, m ->
-            onPicked(String.format("%02d:%02d", h, m))
-        }, hour, minute, true).show()
+    private fun pickTime(title: String, current: String?, defaultHour: Int,
+                         onPicked: (String) -> Unit) {
+        TimePickerSheet().apply {
+            sheetTitle = title
+            initialHour = current?.substring(0, 2)?.toIntOrNull() ?: defaultHour
+            initialMinute = current?.substring(3, 5)?.toIntOrNull() ?: 0
+            onPick = onPicked
+        }.show(parentFragmentManager, "overtime-time-picker")
     }
     fun setSubmitting(submitting: Boolean) {
         isCancelable = !submitting

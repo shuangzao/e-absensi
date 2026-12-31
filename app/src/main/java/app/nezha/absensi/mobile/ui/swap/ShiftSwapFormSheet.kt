@@ -1,5 +1,4 @@
 package app.nezha.absensi.mobile.ui.swap
-import android.app.DatePickerDialog
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -12,6 +11,7 @@ import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.setLoading
 import app.nezha.absensi.mobile.ui.common.AppToast
 import androidx.core.view.isVisible
+import app.nezha.absensi.mobile.ui.common.DatePickerSheet
 import app.nezha.absensi.mobile.ui.common.PickerSheet
 import app.nezha.absensi.mobile.ui.common.Validate
 import app.nezha.absensi.mobile.ui.common.check
@@ -51,12 +51,16 @@ class ShiftSwapFormSheet : AppSheet() {
         }
         binding.date.setOnClickListener {
             Anim.press(it)
-            val cal = date ?: Calendar.getInstance()
-            DatePickerDialog(requireContext(), { _, year, month, day ->
-                date = Calendar.getInstance().apply { set(year, month, day) }
-                binding.dateValue.text = Format.dateShort(Format.dateIso(date!!))
-            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
-                cal.get(Calendar.DAY_OF_MONTH)).show()
+            DatePickerSheet().apply {
+                sheetTitle = "Tanggal Tukar Shift"
+                initial = date
+                // Tanggal lewat tidak bisa dipilih sama sekali.
+                minDate = Calendar.getInstance()
+                onPick = { picked ->
+                    date = picked
+                    binding.dateValue.text = Format.dateShort(Format.dateIso(picked))
+                }
+            }.show(parentFragmentManager, "swap-date-picker")
         }
         binding.submit.setOnClickListener {
             Anim.press(it)
