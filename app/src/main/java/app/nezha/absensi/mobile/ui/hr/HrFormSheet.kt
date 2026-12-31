@@ -525,7 +525,7 @@ import kotlinx.coroutines.launch
         key: String, hint: String, emptyMessage: String,
         provider: () -> List<HrOption>,
         currentLabel: () -> String?,
-        onPick: (HrOption) -> Unit
+        onPicked: (HrOption) -> Unit
     ): TextView {
         val row = TextView(requireContext()).apply {
             text = hint
@@ -560,7 +560,7 @@ import kotlinx.coroutines.launch
                     }
                     onPick = { index ->
                         items.getOrNull(index)?.let { picked ->
-                            onPick(picked)
+                            onPicked(picked)
                             refreshPickerRows()
                         }
                     }
