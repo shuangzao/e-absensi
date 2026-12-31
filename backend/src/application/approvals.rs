@@ -51,7 +51,7 @@ pub fn face_changes_json(
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
     let sql = format!("{FACE_CHANGE_SELECT} {where_order}");
-    match c.prepare(&sql) {
+    match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map(params, face_change_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())

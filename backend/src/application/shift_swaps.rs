@@ -99,7 +99,7 @@ pub fn shift_swaps_json(
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
     let sql = format!("{SHIFT_SWAP_SELECT} {where_order}");
-    match c.prepare(&sql) {
+    match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map(params, shift_swap_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())

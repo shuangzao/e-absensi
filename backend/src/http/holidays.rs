@@ -47,7 +47,7 @@ fn holidays_query(
     params: &[&dyn rusqlite::ToSql],
 ) -> Value {
     let sql = format!("{HOLIDAY_SELECT} {where_order}");
-    let items: Vec<Value> = match c.prepare(&sql) {
+    let items: Vec<Value> = match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map(params, holiday_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())

@@ -10,11 +10,20 @@ pub const KEY_DIVISOR: &str = "overtime_divisor";
 pub const KEY_FIRST: &str = "overtime_first_multiplier";
 pub const KEY_NEXT: &str = "overtime_next_multiplier";
 
+/// Cache tarif di memori: dibaca di jalur payroll/lembur,
+/// ditulis hanya lewat set_overtime_rates (proses yang sama),
+/// jadi cache diperbarui tepat saat admin mengubahnya.
+static RATES_CACHE: std::sync::RwLock<Option<OvertimeRates>> =
+    std::sync::RwLock::new(None);
+
 pub fn overtime_rates(c: &Connection) -> OvertimeRates {
+    if let Some(rates) = *RATES_CACHE.read().unwrap() {
+        return rates;
+    }
     let d = OvertimeRates::default();
     // Tiga kunci dalam satu query.
     let mut rates = d.clone();
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT key,value FROM app_settings WHERE key IN (?1,?2,?3)",
     ) {
         if let Ok(rows) = stmt.query_map(params![KEY_DIVISOR, KEY_FIRST, KEY_NEXT], |r| {
@@ -32,7 +41,9 @@ pub fn overtime_rates(c: &Connection) -> OvertimeRates {
             }
         }
     }
-    if rates.is_valid() { rates } else { d }
+    let rates = if rates.is_valid() { rates } else { d };
+    *RATES_CACHE.write().unwrap() = Some(rates);
+    rates
 }
 
 pub fn set_overtime_rates(c: &Connection, rates: OvertimeRates) {
@@ -48,6 +59,7 @@ pub fn set_overtime_rates(c: &Connection, rates: OvertimeRates) {
             params![key, value.to_string()],
         );
     }
+    *RATES_CACHE.write().unwrap() = Some(rates);
 }
 
 pub fn settings_json(c: &Connection) -> Value {

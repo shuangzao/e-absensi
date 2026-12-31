@@ -14,7 +14,7 @@ pub async fn notifications(request: Request) -> Response {
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
     let mut items: Vec<Value> = Vec::new();
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT id,title,body,
                 CASE WHEN type IN ('attendance','leave','overtime','shift_swap','face','approval','system')
                      THEN type ELSE 'system' END,

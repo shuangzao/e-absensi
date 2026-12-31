@@ -1,83 +1,122 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Peta full screen; info kantor sticky di bottom sheet (gaya Gojek):
+     sheet selalu nempel di bawah, bisa ditarik naik untuk daftar semua
+     kantor, peek menampilkan kantor terpilih. -->
+<androidx.coordinatorlayout.widget.CoordinatorLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@color/bg">
-    <LinearLayout android:layout_width="match_parent"
+    android:background="@color/bg">
+
+    <org.osmdroid.views.MapView android:id="@+id/mapView"
+        android:layout_width="match_parent" android:layout_height="match_parent"/>
+
+    <!-- Fallback full screen bila peta tidak bisa ditampilkan. -->
+    <LinearLayout android:id="@+id/mapFallback" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:orientation="vertical"
+        android:gravity="center" android:padding="28dp"
+        android:paddingBottom="220dp"
+        android:background="@color/surface" android:visibility="gone">
+        <ImageView android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@drawable/bg_circle" android:padding="12dp"
+            android:src="@drawable/ic_map_pin" android:contentDescription="@null"
+            app:tint="@color/faint"/>
+        <TextView android:id="@+id/mapFallbackTitle"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:gravity="center"
+            android:text="Peta belum bisa ditampilkan"
+            android:textColor="@color/text" android:textSize="16sp"
+            android:textStyle="bold"/>
+        <TextView android:id="@+id/mapFallbackSub"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:gravity="center"
+            android:textColor="@color/muted" android:textSize="14sp"/>
+        <com.google.android.material.button.MaterialButton
+            style="@style/Widget.Absensi.Button" android:id="@+id/mapRetry"
+            android:layout_width="wrap_content" android:layout_height="48dp"
+            android:layout_marginTop="16dp" android:paddingStart="28dp"
+            android:paddingEnd="28dp" android:text="Coba Lagi"
+            android:textStyle="bold" android:textAllCaps="false"/>
+    </LinearLayout>
+
+    <ProgressBar android:id="@+id/mapLoading" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:layout_gravity="center"
+        android:layout_marginBottom="200dp"/>
+
+    <!-- Atribusi OSM wajib; melayang di atas sheet. -->
+    <TextView android:id="@+id/mapAttribution" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:layout_gravity="bottom|start"
+        android:layout_marginStart="12dp" android:layout_marginBottom="212dp"
+        android:background="@drawable/bg_chip"
+        android:paddingStart="8dp" android:paddingEnd="8dp"
+        android:paddingTop="3dp" android:paddingBottom="3dp"
+        android:text="© OpenStreetMap contributors"
+        android:textColor="@color/muted" android:textSize="11sp"/>
+
+    <!-- Bar atas melayang di atas peta. -->
+    <LinearLayout android:id="@+id/mapTopBar" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:orientation="horizontal"
         android:gravity="center_vertical" android:paddingStart="12dp"
-        android:paddingEnd="12dp" android:paddingTop="16dp">
+        android:paddingEnd="12dp" android:paddingTop="12dp">
         <ImageView android:id="@+id/back" android:layout_width="42dp"
-            android:layout_height="42dp" android:background="@drawable/bg_circle"
-            android:padding="10dp" android:src="@drawable/ic_chevron_left"
+            android:layout_height="42dp" android:background="@drawable/bg_circle_white"
+            android:elevation="4dp" android:padding="10dp"
+            android:src="@drawable/ic_chevron_left"
             android:contentDescription="Kembali"/>
-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:layout_marginStart="12dp"
-            android:orientation="vertical">
-            <TextView android:layout_width="match_parent"
+        <LinearLayout android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="10dp"
+            android:orientation="vertical" android:background="@drawable/bg_pill_white"
+            android:elevation="4dp" android:paddingStart="14dp"
+            android:paddingEnd="14dp" android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+            <TextView android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:text="Lokasi Kantor"
-                android:textColor="@color/text" android:textSize="22sp"
-                android:textStyle="bold"/>
-            <TextView android:id="@+id/mapSubtitle" android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/muted" android:textSize="13sp"/>
-        </LinearLayout>
-        <ImageView android:id="@+id/recenter" android:layout_width="42dp"
-            android:layout_height="42dp" android:background="@drawable/bg_circle"
-            android:padding="10dp" android:src="@drawable/ic_locate"
-            android:contentDescription="Pusatkan peta"/>
-    </LinearLayout>
-    <FrameLayout android:id="@+id/mapBox" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1"
-        android:layout_marginStart="20dp" android:layout_marginEnd="20dp"
-        android:layout_marginTop="16dp" android:background="@drawable/bg_card">
-        <org.osmdroid.views.MapView android:id="@+id/mapView"
-            android:layout_width="match_parent" android:layout_height="match_parent"/>
-        <TextView android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:layout_gravity="bottom|end"
-            android:layout_margin="8dp" android:background="@drawable/bg_chip"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="3dp" android:paddingBottom="3dp"
-            android:text="© OpenStreetMap contributors"
-            android:textColor="@color/muted" android:textSize="11sp"/>
-        <LinearLayout android:id="@+id/mapFallback" android:layout_width="match_parent"
-            android:layout_height="match_parent" android:orientation="vertical"
-            android:gravity="center" android:padding="28dp"
-            android:background="@color/surface" android:visibility="gone">
-            <ImageView android:layout_width="48dp" android:layout_height="48dp"
-                android:background="@drawable/bg_circle" android:padding="12dp"
-                android:src="@drawable/ic_map_pin" android:contentDescription="@null"
-                app:tint="@color/faint"/>
-            <TextView android:id="@+id/mapFallbackTitle"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="14dp" android:gravity="center"
-                android:text="Peta belum bisa ditampilkan"
                 android:textColor="@color/text" android:textSize="16sp"
                 android:textStyle="bold"/>
-            <TextView android:id="@+id/mapFallbackSub"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" android:gravity="center"
-                android:textColor="@color/muted" android:textSize="14sp"/>
-            <com.google.android.material.button.MaterialButton
-                style="@style/Widget.Absensi.Button" android:id="@+id/mapRetry"
-                android:layout_width="wrap_content" android:layout_height="48dp"
-                android:layout_marginTop="16dp" android:paddingStart="28dp"
-                android:paddingEnd="28dp" android:text="Coba Lagi"
-                android:textStyle="bold" android:textAllCaps="false"/>
+            <TextView android:id="@+id/mapSubtitle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/muted" android:textSize="12sp"/>
         </LinearLayout>
-        <ProgressBar android:id="@+id/mapLoading" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:layout_gravity="center"/>
-    </FrameLayout>
-    <TextView android:id="@+id/mapNote" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:layout_marginStart="20dp"
-        android:layout_marginEnd="20dp" android:layout_marginTop="10dp"
-        android:textColor="@color/muted" android:textSize="12sp"
-        android:visibility="gone"/>
-    <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="6dp">
-        <LinearLayout android:id="@+id/officeRows" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:orientation="vertical"
-            android:paddingStart="12dp" android:paddingEnd="12dp"
-            android:paddingBottom="28dp"/>
-    </ScrollView>
-</LinearLayout>
+    </LinearLayout>
+
+    <!-- Tombol pusatkan: nempel di atas sheet, ikut bergerak saat sheet ditarik. -->
+    <ImageView android:id="@+id/recenter" android:layout_width="46dp"
+        android:layout_height="46dp" android:background="@drawable/bg_circle_white"
+        android:elevation="4dp" android:padding="11dp"
+        android:src="@drawable/ic_locate" android:contentDescription="Pusatkan peta"
+        android:layout_gravity="bottom|end"
+        app:layout_anchor="@id/officeSheet" app:layout_anchorGravity="top|end"
+        android:layout_marginEnd="12dp" android:layout_marginBottom="12dp"/>
+
+    <!-- Info kantor sticky: bottom sheet yang selalu terlihat (peek),
+         tarik naik untuk semua kantor. -->
+    <LinearLayout android:id="@+id/officeSheet" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:orientation="vertical"
+        android:background="@drawable/bg_sheet" android:elevation="8dp"
+        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior"
+        app:behavior_peekHeight="204dp" app:behavior_hideable="false"
+        app:behavior_fitToContents="false" app:behavior_halfExpandedRatio="0.55"
+        app:behavior_expandedOffset="110dp">
+        <View android:layout_width="40dp" android:layout_height="4dp"
+            android:layout_gravity="center_horizontal" android:layout_marginTop="10dp"
+            android:background="@drawable/bg_handle"/>
+        <TextView android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingStart="16dp"
+            android:paddingEnd="16dp" android:paddingTop="10dp"
+            android:text="Kantor" android:textColor="@color/text"
+            android:textSize="17sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/mapNote" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingStart="16dp"
+            android:paddingEnd="16dp" android:paddingTop="2dp"
+            android:textColor="@color/muted" android:textSize="12sp"
+            android:visibility="gone"/>
+        <androidx.core.widget.NestedScrollView
+            android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:fillViewport="true">
+            <LinearLayout android:id="@+id/officeRows" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical"
+                android:paddingStart="12dp" android:paddingEnd="12dp"
+                android:paddingBottom="28dp"/>
+        </androidx.core.widget.NestedScrollView>
+    </LinearLayout>
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

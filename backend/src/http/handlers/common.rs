@@ -199,13 +199,22 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(crate) fn user_json(c: &rusqlite::Connection, id: i64) -> Value {
-    db::ensure_employee_number(c, id);
-    c.query_row(
-        &format!("{USER_SELECT} WHERE u.id=?1"),
-        params![id],
-        user_from_row,
-    )
-    .unwrap_or_else(|_| json!(null))
+    // Query dulu: nomor pegawai hampir selalu sudah ada, jadi
+    // ensure_employee_number (query tambahan) hanya jalan bila
+    // memang kosong — bukan di setiap request.
+    let mut user = c
+        .query_row(
+            &format!("{USER_SELECT} WHERE u.id=?1"),
+            params![id],
+            user_from_row,
+        )
+        .unwrap_or_else(|_| json!(null));
+    if user["id"].as_i64().is_some()
+        && user["employee_number"].as_str().is_none_or(|v| v.trim().is_empty())
+    {
+        user["employee_number"] = json!(db::ensure_employee_number(c, id));
+    }
+    user
 }
 
 /// Semua pengguna dalam satu query. `order` hanya dari daftar putih
@@ -217,7 +226,7 @@ pub(crate) fn users_json(c: &rusqlite::Connection, order: &str) -> Vec<Value> {
         _ => "u.role DESC, u.name ASC",
     };
     let sql = format!("{USER_SELECT} ORDER BY {order}");
-    match c.prepare(&sql) {
+    match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map([], user_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())
@@ -245,7 +254,7 @@ pub(crate) fn office_json(c: &rusqlite::Connection, id: i64) -> Value {
 }
 
 pub(crate) fn offices_json(c: &rusqlite::Connection) -> Vec<Value> {
-    match c.prepare(
+    match c.prepare_cached(
         "SELECT id,name,address,latitude,longitude,radius_m FROM offices ORDER BY id",
     ) {
         Ok(mut stmt) => stmt
@@ -277,7 +286,7 @@ pub(crate) fn shift_json(c: &rusqlite::Connection, id: i64) -> Value {
 }
 
 pub(crate) fn shifts_json(c: &rusqlite::Connection) -> Vec<Value> {
-    match c.prepare(
+    match c.prepare_cached(
         "SELECT id,name,start_time,end_time,late_tolerance_minutes,break_start_time,break_end_time,break_duration_minutes FROM shifts ORDER BY id",
     ) {
         Ok(mut stmt) => stmt

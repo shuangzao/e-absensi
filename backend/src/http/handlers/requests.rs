@@ -111,7 +111,7 @@ pub(crate) fn leaves_json(
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
     let sql = format!("{LEAVE_SELECT} {where_order}");
-    match c.prepare(&sql) {
+    match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map(params, leave_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())
@@ -263,7 +263,7 @@ pub(crate) fn overtimes_json(
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
     let sql = format!("{OVERTIME_SELECT} {where_order}");
-    match c.prepare(&sql) {
+    match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map(params, overtime_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())

@@ -1,11 +1,19 @@
 package app.nezha.absensi.mobile.ui.map
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.preference.PreferenceManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import app.nezha.absensi.mobile.R
@@ -18,8 +26,10 @@ import app.nezha.absensi.mobile.databinding.FragmentOfficeMapBinding
 import app.nezha.absensi.mobile.ui.common.ActionRows
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.userMessage
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -29,16 +39,21 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 
 /**
- * Peta semua kantor (OpenStreetMap via osmdroid): marker tiap kantor,
- * lingkaran radius geofence, posisi user bila ada, atribusi OSM.
- * Koordinat kosong / gagal muat -> fallback rapi + daftar kantor tetap
- * tampil + tombol coba lagi.
+ * Peta semua kantor (OpenStreetMap via osmdroid) full screen dengan info
+ * kantor sticky di bottom sheet gaya Gojek: sheet selalu nempel di bawah
+ * (peek = kantor terpilih), tarik naik untuk daftar semua kantor.
+ * Marker kantor = pin hijau; posisi user = titik biru berhalo, jadi tidak
+ * lagi tampak dobel saat user dekat kantor. Kantor berkoordinat sama
+ * digabung jadi satu marker. Klik marker/baris memilih kantor (sheet
+ * turun ke peek, peta memusat ke kantor itu); tanpa bubble info bawaan.
+ * Koordinat kosong / gagal muat -> fallback rapi, sheet tetap tampil.
  */
 @AndroidEntryPoint class OfficeMapFragment : Fragment() {
     @Inject lateinit var repo: Repository
     private var _binding: FragmentOfficeMapBinding? = null
     private val binding get() = _binding!!
     private var offices: List<Office> = emptyList()
+    private var selectedId: Long? = null
     private var userLat: Double? = null
     private var userLng: Double? = null
 
@@ -63,12 +78,29 @@ import org.osmdroid.views.overlay.Polygon
         }
         binding.mapRetry.setOnClickListener { Anim.press(it); load() }
         binding.recenter.setOnClickListener { Anim.press(it); fitMap() }
+        applySafeInsets()
+        // Sheet sticky: mulai di peek, tidak bisa disembunyikan.
+        BottomSheetBehavior.from(binding.officeSheet).apply {
+            isHideable = false
+            state = BottomSheetBehavior.STATE_COLLAPSED
+        }
         setupMap()
         // Cache dulu supaya peta langsung tampil, lalu segarkan.
         val cached = repo.cachedOffices()
         if (cached.isNotEmpty()) render(cached)
         load()
         if (userLat == null) refreshUserLocation()
+    }
+
+    /** Bar atas di bawah status bar; isi sheet di atas gesture bar. */
+    private fun applySafeInsets() {
+        val topPad = binding.mapTopBar.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            binding.mapTopBar.updatePadding(top = topPad + bars.top)
+            binding.officeRows.updatePadding(bottom = dp(28) + bars.bottom)
+            insets
+        }
     }
 
     private fun setupMap() {
@@ -129,11 +161,18 @@ import org.osmdroid.views.overlay.Polygon
         }
     }
 
+    private fun located(list: List<Office>) = list.filter {
+        it.lat != null && it.lng != null && it.lat != 0.0 && it.lng != 0.0
+    }
+
     private fun render(list: List<Office>) {
         offices = list
         binding.mapLoading.isVisible = false
-        val located = list.filter { it.lat != null && it.lng != null &&
-            it.lat != 0.0 && it.lng != 0.0 }
+        val located = located(list)
+        // Kantor terpilih default: yang terdekat dari user, atau yang pertama.
+        if (located.none { it.id == selectedId }) {
+            selectedId = nearest(located)?.id ?: located.firstOrNull()?.id
+        }
         binding.mapSubtitle.text =
             "${list.size} kantor · ${located.size} punya titik peta"
         renderRows(list, located)
@@ -146,6 +185,8 @@ import org.osmdroid.views.overlay.Polygon
         }
         binding.mapFallback.isVisible = false
         binding.mapView.isVisible = true
+        binding.mapAttribution.isVisible = true
+        binding.recenter.isVisible = true
         binding.mapNote.isVisible = located.size < list.size
         if (located.size < list.size) binding.mapNote.text =
             "${list.size - located.size} kantor belum punya koordinat " +
@@ -154,61 +195,108 @@ import org.osmdroid.views.overlay.Polygon
         fitMap()
     }
 
+    private fun nearest(located: List<Office>): Office? {
+        val lat = userLat ?: return null
+        val lng = userLng ?: return null
+        return located.minByOrNull {
+            LocationHelper.distanceMeters(lat, lng, it.lat!!, it.lng!!)
+        }
+    }
+
     private fun drawOverlays(located: List<Office>) {
         val map = binding.mapView
         map.overlays.clear()
-        located.forEach { office ->
+        // Kantor di titik yang sama digabung satu marker (anti dobel).
+        val groups = located.groupBy {
+            "${(it.lat!! * 1e6).roundToInt()}:${(it.lng!! * 1e6).roundToInt()}"
+        }.values
+        groups.forEach { group ->
+            val office = group.first()
             val point = GeoPoint(office.lat!!, office.lng!!)
-            val radius = office.radius ?: 100.0
-            // Lingkaran radius geofence.
+            val radius = group.maxOf { it.radius ?: 100.0 }
+            // Lingkaran radius geofence; klik lingkaran tidak membuka bubble.
             map.overlays.add(Polygon(map).apply {
                 points = Polygon.pointsAsCircle(point, radius)
                 fillPaint.color = Color.argb(38, 31, 168, 85)
                 outlinePaint.color = Color.parseColor("#1FA855")
                 outlinePaint.strokeWidth = 3f
-                title = "${office.name} · radius ${radius.toInt()} m"
+                setOnClickListener { _, _, _ -> true }
             })
             map.overlays.add(Marker(map).apply {
                 position = point
+                icon = officePinIcon(selected = group.any { it.id == selectedId })
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                title = office.name
-                snippet = listOfNotNull(office.address,
-                    "Radius absen ${radius.toInt()} m")
-                    .joinToString("\n")
+                title = group.joinToString(", ") { it.name }
+                // Klik marker memilih kantor di sheet, bukan bubble bawaan.
+                setOnMarkerClickListener { _, _ ->
+                    selectOffice(office, center = false); true
+                }
             })
         }
         val lat = userLat; val lng = userLng
         if (lat != null && lng != null) {
             map.overlays.add(Marker(map).apply {
                 position = GeoPoint(lat, lng)
+                icon = userDotIcon()
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 title = "Posisimu"
-                snippet = "Lokasi GPS terakhir"
+                setOnMarkerClickListener { _, _ -> true }
             })
         }
         map.invalidate()
     }
 
+    /** Pilih kantor: baris terpilih naik ke atas sheet (terlihat di peek),
+     *  sheet turun ke peek, marker terpilih lebih besar. */
+    private fun selectOffice(office: Office, center: Boolean) {
+        selectedId = office.id
+        renderRows(offices, located(offices))
+        drawOverlays(located(offices))
+        collapseSheet()
+        if (center && office.lat != null && office.lng != null) {
+            val map = binding.mapView
+            map.controller.setZoom(17.0)
+            map.controller.animateTo(GeoPoint(office.lat, office.lng),
+                17.0, 450L, 0, -sheetPeekPx() / 2)
+        }
+    }
+
+    private fun collapseSheet() {
+        val behavior = BottomSheetBehavior.from(binding.officeSheet)
+        if (behavior.state != BottomSheetBehavior.STATE_COLLAPSED) {
+            behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+        }
+    }
+
+    private fun sheetPeekPx(): Int =
+        BottomSheetBehavior.from(binding.officeSheet).peekHeight
+            .takeIf { it > 0 } ?: dp(204)
+
     private fun fitMap() {
         if (_binding == null) return
-        val points = offices.filter { it.lat != null && it.lng != null }
+        val points = located(offices)
             .map { GeoPoint(it.lat!!, it.lng!!) }.toMutableList()
         val lat = userLat; val lng = userLng
         if (lat != null && lng != null) points.add(GeoPoint(lat, lng))
         if (points.isEmpty()) return
         val map = binding.mapView
+        // Pusat peta digeser ke atas supaya titik tidak tertutup sheet.
+        val yOffset = -sheetPeekPx() / 2
         map.post {
             if (_binding == null) return@post
             if (points.size == 1) {
                 map.controller.setZoom(16.0)
-                map.controller.animateTo(points.first())
+                map.controller.animateTo(points.first(), 16.0, 450L, 0, yOffset)
             } else {
                 runCatching {
                     map.zoomToBoundingBox(
                         BoundingBox.fromGeoPoints(points), true, 90)
+                    val center = BoundingBox.fromGeoPoints(points).centerWithDateLine
+                    map.controller.animateTo(center, map.zoomLevelDouble,
+                        450L, 0, yOffset)
                 }.onFailure {
                     map.controller.setZoom(14.0)
-                    map.controller.animateTo(points.first())
+                    map.controller.animateTo(points.first(), 14.0, 450L, 0, yOffset)
                 }
             }
         }
@@ -216,7 +304,10 @@ import org.osmdroid.views.overlay.Polygon
 
     private fun renderRows(list: List<Office>, located: List<Office>) {
         binding.officeRows.removeAllViews()
-        list.forEach { office ->
+        // Kantor terpilih selalu baris pertama: itulah yang terlihat
+        // saat sheet di peek (sticky).
+        val ordered = list.sortedByDescending { it.id == selectedId }
+        ordered.forEach { office ->
             val hasPoint = office in located
             val distance = if (hasPoint && userLat != null && userLng != null)
                 LocationHelper.distanceMeters(userLat!!, userLng!!,
@@ -229,21 +320,75 @@ import org.osmdroid.views.overlay.Polygon
             ).joinToString(" · ")
             ActionRows.add(binding.officeRows, R.drawable.ic3d_building,
                 office.name, sub,
-                status = if (hasPoint) "Di peta" else "Tanpa titik",
-                onClick = if (hasPoint) ({
-                    binding.mapView.controller.animateTo(
-                        GeoPoint(office.lat!!, office.lng!!))
-                    binding.mapView.controller.setZoom(17.0)
-                }) else null)
+                status = when {
+                    office.id == selectedId && hasPoint -> "Terpilih"
+                    hasPoint -> "Di peta"
+                    else -> "Tanpa titik"
+                },
+                onClick = if (hasPoint) ({ selectOffice(office, center = true) })
+                    else null)
         }
     }
 
     private fun showFallback(title: String, sub: String) {
         binding.mapView.isVisible = false
+        binding.mapAttribution.isVisible = false
+        binding.recenter.isVisible = false
         binding.mapFallback.isVisible = true
         binding.mapFallbackTitle.text = title
         binding.mapFallbackSub.text = sub
     }
+
+    /** Pin kantor hijau; yang terpilih lebih besar dengan ring hitam. */
+    private fun officePinIcon(selected: Boolean): BitmapDrawable {
+        val w = dp(if (selected) 44 else 36)
+        val h = dp(if (selected) 56 else 46)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = w / 2f
+        val r = w * 0.42f
+        val cy = r + dp(2)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Ekor pin.
+        paint.color = Color.parseColor("#1FA855")
+        canvas.drawPath(Path().apply {
+            moveTo(cx - r * 0.62f, cy + r * 0.72f)
+            lineTo(cx + r * 0.62f, cy + r * 0.72f)
+            lineTo(cx, h - dp(2).toFloat())
+            close()
+        }, paint)
+        // Kepala pin + ring putih; terpilih ditambah ring hitam luar.
+        if (selected) {
+            paint.color = Color.BLACK
+            canvas.drawCircle(cx, cy, r + dp(2), paint)
+        }
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, r, paint)
+        paint.color = Color.parseColor("#1FA855")
+        canvas.drawCircle(cx, cy, r - dp(3), paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, r * 0.38f, paint)
+        return BitmapDrawable(resources, bmp)
+    }
+
+    /** Posisi user: titik biru bering putih + halo, beda total dari pin. */
+    private fun userDotIcon(): BitmapDrawable {
+        val size = dp(40)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val c = size / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = Color.argb(51, 26, 115, 232)
+        canvas.drawCircle(c, c, dp(19).toFloat(), paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(c, c, dp(10).toFloat(), paint)
+        paint.color = Color.parseColor("#1A73E8")
+        canvas.drawCircle(c, c, dp(7).toFloat(), paint)
+        return BitmapDrawable(resources, bmp)
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).roundToInt()
 
     override fun onResume() { super.onResume(); _binding?.mapView?.onResume() }
     override fun onPause() { _binding?.mapView?.onPause(); super.onPause() }

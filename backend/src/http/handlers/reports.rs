@@ -60,7 +60,7 @@ pub(crate) fn month_stats(c: &rusqlite::Connection, user_id: i64, month: &str) -
         .unwrap_or(0);
     let (mut overtime_hours_approved, mut overtime_amount_approved) = (0.0f64, 0i64);
     let (mut overtime_hours_pending, mut overtime_amount_pending) = (0.0f64, 0i64);
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT o.status,COALESCE(SUM(o.hours),0),COALESCE(SUM(o.amount),0)
          FROM overtimes o
          LEFT JOIN attendances a ON a.id=o.attendance_id

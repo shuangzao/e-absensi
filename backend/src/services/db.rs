@@ -14,7 +14,56 @@ pub fn selfie_dir() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("data/selfies"))
 }
 
-pub fn conn() -> Connection {
+/// Pool koneksi SQLite persisten.
+///
+/// Sebelumnya tiap request membuka koneksi baru dan menjalankan
+/// batch PRAGMA (termasuk `journal_mode=WAL` yang butuh kunci),
+/// lalu menutupnya — penutupan koneksi terakhir WAL memicu
+/// checkpoint + fsync. Terukur lokal: dashboard 2,9 ms sendiri,
+/// tetapi 20 klien bersamaan rata-rata 79 ms (231 req/s) karena
+/// buka/tutup koneksi saling mengunci. Sekarang koneksi dipakai
+/// ulang dari pool; PRAGMA hanya dijalankan saat koneksi dibuat.
+///
+/// `PooledConn` Deref ke `Connection`, jadi pemanggil lama
+/// (`let c = db::conn(); c.query_row(..); f(&c)`) tidak berubah.
+/// Pool penuh -> koneksi overflow sementara (tidak diblokir),
+/// agar checkout bersarang tidak pernah deadlock.
+pub struct PooledConn {
+    conn: Option<Connection>,
+    pooled: bool,
+}
+
+impl std::ops::Deref for PooledConn {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn.as_ref().expect("koneksi pool")
+    }
+}
+
+impl Drop for PooledConn {
+    fn drop(&mut self) {
+        if !self.pooled {
+            return;
+        }
+        if let Some(c) = self.conn.take() {
+            // Transaksi yang tertinggal terbuka tidak boleh bocor
+            // ke pemakai berikutnya.
+            if !c.is_autocommit() {
+                let _ = c.execute_batch("ROLLBACK");
+            }
+            let mut pool = POOL.lock().unwrap();
+            if pool.0 == db_path() && pool.1.len() < POOL_MAX {
+                pool.1.push(c);
+            }
+        }
+    }
+}
+
+const POOL_MAX: usize = 8;
+static POOL: Mutex<(PathBuf, Vec<Connection>)> =
+    Mutex::new((PathBuf::new(), Vec::new()));
+
+fn open_conn() -> Connection {
     let path = db_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -34,7 +83,25 @@ pub fn conn() -> Connection {
          PRAGMA mmap_size=67108864;
          PRAGMA wal_autocheckpoint=1000;",
     );
+    c.set_prepared_statement_cache_capacity(64);
     c
+}
+
+pub fn conn() -> PooledConn {
+    {
+        let mut pool = POOL.lock().unwrap();
+        if pool.0 != db_path() {
+            // Path database berganti (mis. tes): buang pool lama.
+            pool.0 = db_path();
+            pool.1.clear();
+        }
+        if let Some(c) = pool.1.pop() {
+            return PooledConn { conn: Some(c), pooled: true };
+        }
+    }
+    // Pool kosong: buat baru. Tetap ditandai pooled; batas jumlah
+    // yang disimpan ditegakkan saat Drop.
+    PooledConn { conn: Some(open_conn()), pooled: true }
 }
 
 static INIT: Mutex<bool> = Mutex::new(false);
@@ -374,6 +441,20 @@ pub fn init() {
         CREATE INDEX IF NOT EXISTS notifications_user_read_idx
           ON notifications(user_id,is_read,id);
         CREATE INDEX IF NOT EXISTS tokens_user_idx ON tokens(user_id);
+        -- Daftar per pengguna urut id DESC (riwayat pengajuan,
+        -- notifikasi, tukar shift) + absensi admin per tanggal.
+        CREATE INDEX IF NOT EXISTS leave_user_id_idx
+          ON leave_requests(user_id,id);
+        CREATE INDEX IF NOT EXISTS overtimes_user_id_idx
+          ON overtimes(user_id,id);
+        CREATE INDEX IF NOT EXISTS notifications_user_id_idx
+          ON notifications(user_id,id);
+        CREATE INDEX IF NOT EXISTS shift_swaps_requester_id_idx
+          ON shift_swaps(requester_id,id);
+        CREATE INDEX IF NOT EXISTS shift_swaps_target_id_idx
+          ON shift_swaps(target_user_id,id);
+        CREATE INDEX IF NOT EXISTS attendances_date_checkin_idx
+          ON attendances(date,check_in_at);
         -- Type notifikasi lama di luar kontrak dipetakan ke 'system'.
         UPDATE notifications SET type='system'
           WHERE type NOT IN ('attendance','leave','overtime','shift_swap','face','approval','system');
@@ -459,8 +540,22 @@ pub fn ensure_employee_number(c: &Connection, user_id: i64) -> Option<String> {
 }
 
 pub fn backfill_employee_numbers(c: &Connection) {
+    // Jalur cepat: tidak ada yang kosong -> satu query EXISTS,
+    // bukan memindai daftar id di setiap pemanggilan daftar user.
+    let missing: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM users
+             WHERE employee_number IS NULL OR employee_number='')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|v| v == 1)
+        .unwrap_or(false);
+    if !missing {
+        return;
+    }
     let ids: Vec<i64> = c
-        .prepare(
+        .prepare_cached(
             "SELECT id FROM users
              WHERE employee_number IS NULL OR employee_number='' ORDER BY id ASC",
         )
@@ -476,7 +571,7 @@ pub fn backfill_employee_numbers(c: &Connection) {
 
 fn add_column_if_missing(c: &Connection, table: &str, column: &str, ddl: &str) {
     let exists: bool = c
-        .prepare(&format!("PRAGMA table_info({table})"))
+        .prepare_cached(&format!("PRAGMA table_info({table})"))
         .and_then(|mut stmt| {
             stmt.query_map([], |r| r.get::<_, String>(1))
                 .map(|rows| rows.filter_map(|r| r.ok()).any(|name| name == column))

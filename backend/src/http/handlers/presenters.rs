@@ -106,7 +106,7 @@ pub(crate) fn attendances_json(
     params: &[&dyn rusqlite::ToSql],
 ) -> Vec<Value> {
     let sql = format!("{ATTENDANCE_SELECT} {where_order}");
-    match c.prepare(&sql) {
+    match c.prepare_cached(&sql) {
         Ok(mut stmt) => stmt
             .query_map(params, attendance_from_row)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())

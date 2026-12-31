@@ -31,7 +31,7 @@ pub fn holiday_dates(c: &Connection, month: &str) -> Vec<(String, String)> {
     let (start, end) = clock::month_range(month);
     let mut out = Vec::new();
     if let Ok(mut stmt) =
-        c.prepare("SELECT date,name FROM holidays WHERE date>=?1 AND date<?2 ORDER BY date")
+        c.prepare_cached("SELECT date,name FROM holidays WHERE date>=?1 AND date<?2 ORDER BY date")
     {
         if let Ok(rows) = stmt.query_map(params![start, end], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -182,7 +182,7 @@ pub fn recap(c: &Connection, user_id: i64, month: &str) -> Value {
     let (start, end) = clock::month_range(month);
     let mut data = UserData::default();
 
-    if let Ok(mut stmt) = c.prepare(&format!("{ATTENDANCE_AGG_SELECT} AND user_id=?3")) {
+    if let Ok(mut stmt) = c.prepare_cached(&format!("{ATTENDANCE_AGG_SELECT} AND user_id=?3")) {
         if let Ok(rows) = stmt.query_map(params![start, end, user_id], |r| {
             Ok((
                 r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
@@ -196,7 +196,7 @@ pub fn recap(c: &Connection, user_id: i64, month: &str) -> Value {
         }
     }
 
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT start_date,end_date FROM leave_requests
          WHERE user_id=?1 AND status='disetujui' AND start_date<?3 AND end_date>=?2",
     ) {
@@ -207,7 +207,7 @@ pub fn recap(c: &Connection, user_id: i64, month: &str) -> Value {
         }
     }
 
-    if let Ok(mut stmt) = c.prepare(&format!("{OVERTIME_SUM_SELECT} AND o.user_id=?3 GROUP BY o.status")) {
+    if let Ok(mut stmt) = c.prepare_cached(&format!("{OVERTIME_SUM_SELECT} AND o.user_id=?3 GROUP BY o.status")) {
         if let Ok(rows) = stmt.query_map(params![start, end, user_id], |r| {
             Ok((
                 r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
@@ -232,7 +232,7 @@ pub fn recap_all(c: &Connection, month: &str, users: &[Value]) -> Vec<Value> {
     let (start, end) = clock::month_range(month);
     let mut by_user: HashMap<i64, UserData> = HashMap::new();
 
-    if let Ok(mut stmt) = c.prepare(ATTENDANCE_AGG_SELECT) {
+    if let Ok(mut stmt) = c.prepare_cached(ATTENDANCE_AGG_SELECT) {
         if let Ok(rows) = stmt.query_map(params![start, end], |r| {
             Ok((
                 r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
@@ -246,7 +246,7 @@ pub fn recap_all(c: &Connection, month: &str, users: &[Value]) -> Vec<Value> {
         }
     }
 
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT user_id,start_date,end_date FROM leave_requests
          WHERE status='disetujui' AND start_date<?2 AND end_date>=?1",
     ) {
@@ -259,7 +259,7 @@ pub fn recap_all(c: &Connection, month: &str, users: &[Value]) -> Vec<Value> {
         }
     }
 
-    if let Ok(mut stmt) = c.prepare(&format!("{OVERTIME_SUM_SELECT} GROUP BY o.user_id,o.status")) {
+    if let Ok(mut stmt) = c.prepare_cached(&format!("{OVERTIME_SUM_SELECT} GROUP BY o.user_id,o.status")) {
         if let Ok(rows) = stmt.query_map(params![start, end], |r| {
             Ok((
                 r.get::<_, i64>(0)?, r.get::<_, String>(1)?,

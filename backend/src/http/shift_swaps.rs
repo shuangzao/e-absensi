@@ -32,7 +32,7 @@ pub async fn list(request: Request) -> Response {
     );
     // Assignment hasil tukar yang sudah disetujui (shift efektif per tanggal).
     let mut assignments = Vec::new();
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT a.date,a.shift_id,s.name FROM shift_assignments a
          JOIN shifts s ON s.id=a.shift_id WHERE a.user_id=?1 ORDER BY a.date DESC LIMIT 100",
     ) {
@@ -55,7 +55,7 @@ pub async fn colleagues(request: Request) -> Response {
     let user_id = user["id"].as_i64().unwrap_or_default();
     let c = db::conn();
     let mut items = Vec::new();
-    if let Ok(mut stmt) = c.prepare(
+    if let Ok(mut stmt) = c.prepare_cached(
         "SELECT u.id,u.name,u.position,u.role,s.name,u.employee_number,u.avatar_path,u.division
          FROM users u
          LEFT JOIN shifts s ON s.id=u.shift_id WHERE u.id<>?1 ORDER BY u.name ASC LIMIT 200",

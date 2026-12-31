@@ -177,7 +177,7 @@ pub async fn google_login(request: Request) -> Response {
             let base = if base.len() < 3 { format!("{base}user") } else { base };
             // Username yang sudah dipakai dengan awalan sama, satu query.
             let taken: std::collections::HashSet<String> = c
-                .prepare("SELECT username FROM users WHERE username LIKE ?1")
+                .prepare_cached("SELECT username FROM users WHERE username LIKE ?1")
                 .and_then(|mut stmt| {
                     stmt.query_map(params![format!("{base}%")], |r| r.get::<_, String>(0))
                         .map(|rows| rows.filter_map(|r| r.ok()).collect())
