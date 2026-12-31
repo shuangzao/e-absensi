@@ -42,11 +42,20 @@ object LocationHelper {
                 .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
             if (providers.isEmpty()) { cont.resume(null); return@suspendCancellableCoroutine }
             var best: Location? = null
-            // Fix terakhir yang masih segar (<2 menit) jadi cadangan.
+            // Fix asli selalu menang atas fix mock; di antara sesama
+            // asli yang paling akurat + segar yang dipakai. Fix
+            // terakhir hanya cadangan bila <30 detik (anti replay
+            // posisi lama dari rumah/kantor lain).
+            fun better(loc: Location): Boolean {
+                val cur = best ?: return true
+                val locMock = isMock(loc); val curMock = isMock(cur)
+                if (locMock != curMock) return !locMock
+                return loc.accuracy < cur.accuracy
+            }
             providers.forEach { p ->
                 runCatching { manager.getLastKnownLocation(p) }.getOrNull()?.let { loc ->
-                    if (System.currentTimeMillis() - loc.time < 120_000 &&
-                        (best == null || loc.accuracy < best!!.accuracy)) best = loc
+                    if (System.currentTimeMillis() - loc.time < 30_000 &&
+                        loc.hasAccuracy() && better(loc)) best = loc
                 }
             }
             val handler = Handler(Looper.getMainLooper())
@@ -60,9 +69,13 @@ object LocationHelper {
             }
             listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
-                    if (best == null || location.accuracy <= best!!.accuracy) best = location
-                    // Akurasi <= 25 m sudah cukup untuk geofence kantor.
-                    if (location.accuracy in 0f..25f) finish()
+                    if (!location.hasAccuracy()) return
+                    if (better(location)) best = location
+                    // Selesai cepat hanya untuk fix ASLI akurat+segar;
+                    // fix mock tidak pernah mengakhiri pencarian, jadi
+                    // fake GPS tidak bisa menutupi GPS asli.
+                    if (!isMock(location) && location.accuracy in 0f..25f &&
+                        System.currentTimeMillis() - location.time < 15_000) finish()
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}

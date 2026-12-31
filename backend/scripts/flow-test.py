@@ -55,13 +55,27 @@ def check(name, cond, detail=''):
     print(('PASS' if cond else 'FAIL'), name, '' if cond else detail)
 
 
-JPEG = base64.b64encode(b'\xff\xd8\xff\xe0' + b'\x00' * 64 + b'\xff\xd9').decode()
+_jpeg_counter = [0]
+def jpeg():
+    # Selfie unik tiap panggilan: server menolak foto persis sama
+    # dipakai ulang (anti replay), seperti kamera asli.
+    _jpeg_counter[0] += 1
+    return base64.b64encode(
+        b'\xff\xd8\xff\xe0' + bytes([_jpeg_counter[0] % 251]) * 64
+        + b'\xff\xd9').decode()
+JPEG = jpeg()
 TEMPLATE = [0.30, 0.40, 0.70, 0.40, 0.50, 0.55, 0.40, 0.75, 0.60, 0.75,
             0.20, 0.20, 0.80, 0.20, 0.50, 0.90, 0.35, 0.60, 0.65, 0.60]
 OTHER = [0.10, 0.15, 0.90, 0.15, 0.50, 0.75, 0.20, 0.95, 0.80, 0.95,
          0.02, 0.02, 0.98, 0.02, 0.50, 0.99, 0.15, 0.45, 0.85, 0.45]
 DEVICE = 'device-test-' + suffix
+# Template absen sedikit berbeda dari enroll (kamera asli tidak
+# pernah menghasilkan vektor persis sama; yang persis = replay).
+CANDIDATE = [round(v + 0.001, 4) for v in TEMPLATE]
+CANDIDATE2 = [round(v + 0.002, 4) for v in TEMPLATE]
 LOC = {'lat': -6.8579, 'lng': 107.9203, 'accuracy': 10, 'is_mock': False,
+       'liveness': 'blink', 'face_locked': True,
+       'location_timestamp_ms': int(time.time() * 1000),
        'timestamp': int(time.time() * 1000)}
 
 status, _, body = jcall('GET', '/api/health')
@@ -88,7 +102,7 @@ check('notifikasi selamat datang type system',
                                  'face', 'approval', 'system')
               for n in body.get('notifications', [])), f'{status} {body}')
 
-checkin = {**LOC, 'selfie_base64': JPEG, 'face_template': TEMPLATE, 'device_id': DEVICE,
+checkin = {**LOC, 'selfie_base64': jpeg(), 'face_template': CANDIDATE, 'device_id': DEVICE,
            'outside_reason': 'Uji absen luar jam kerja', 'note': 'Uji absen luar jam kerja'}
 status, _, body = jcall('POST', '/api/attendance/check-in', checkin, token)
 check('check-in sebelum enroll ditolak face_not_enrolled',
@@ -100,15 +114,15 @@ check('face status belum enroll',
 
 status, _, body = jcall('POST', '/api/face/enroll', {
     'template': TEMPLATE, 'face_template': TEMPLATE,
-    'detail': {'template_version': 1, 'source': 'test'},
-    'selfie_base64': JPEG, 'device_id': DEVICE}, token)
+    'detail': {'template_version': 1, 'source': 'test'}, 'liveness': 'blink',
+    'selfie_base64': jpeg(), 'device_id': DEVICE}, token)
 check('enroll pertama tanpa PIN ditolak pin_required',
       status == 422 and body.get('code') == 'pin_required', f'{status} {body}')
 
 status, _, body = jcall('POST', '/api/face/enroll', {
     'template': TEMPLATE, 'face_template': TEMPLATE, 'pin': '123456',
-    'detail': {'template_version': 1, 'source': 'test'},
-    'selfie_base64': JPEG, 'device_id': DEVICE}, token)
+    'detail': {'template_version': 1, 'source': 'test'}, 'liveness': 'blink',
+    'selfie_base64': jpeg(), 'device_id': DEVICE}, token)
 check('face enroll dengan PIN 6 digit',
       status in (200, 201) and body.get('enrolled') is True and body.get('pin_set') is True,
       f'{status} {body}')
@@ -128,7 +142,7 @@ check('check-in device asing ditolak device_mismatch',
       status == 422 and body.get('code') == 'device_mismatch', f'{status} {body}')
 
 status, _, body = jcall('POST', '/api/attendance/check-in',
-                        {**LOC, 'face_template': TEMPLATE, 'device_id': DEVICE,
+                        {**LOC, 'face_template': CANDIDATE, 'device_id': DEVICE,
                          'outside_reason': 'Uji'}, token)
 check('check-in tanpa selfie ditolak selfie_required',
       status == 422 and body.get('code') == 'selfie_required', f'{status} {body}')
@@ -300,14 +314,19 @@ def register_user(label, prefix):
 def enroll_user(tok, device, pin='654321', template=None, version=1):
     return jcall('POST', '/api/face/enroll', {
         'template': template or TEMPLATE, 'pin': pin,
-        'detail': {'template_version': version, 'source': 'test'},
-        'selfie_base64': JPEG, 'device_id': device}, tok)
+        'detail': {'template_version': version, 'source': 'test'}, 'liveness': 'blink',
+        'selfie_base64': jpeg(), 'device_id': device}, tok)
 
 
+_payload_counter = [0]
 def attendance_payload(device, template=None, reason='Uji luar jam kerja'):
+    _payload_counter[0] += 1
+    cand = [round(v + 0.001 * _payload_counter[0], 4) for v in TEMPLATE]
     return {'lat': -6.8579, 'lng': 107.9203, 'accuracy': 10, 'is_mock': False,
-            'timestamp': int(time.time() * 1000), 'selfie_base64': JPEG,
-            'face_template': template or TEMPLATE, 'device_id': device,
+            'liveness': 'blink',
+            'location_timestamp_ms': int(time.time() * 1000),
+            'timestamp': int(time.time() * 1000), 'selfie_base64': jpeg(),
+            'face_template': template or cand, 'device_id': device,
             'outside_reason': reason, 'note': reason}
 
 
@@ -425,7 +444,7 @@ check('sesudah reset wajah+PIN hilang',
       status == 200 and body.get('enrolled') is False and body.get('pin_set') is False,
       f'{status} {body}')
 status, _, body = jcall('POST', '/api/face/enroll', {
-    'template': TEMPLATE, 'selfie_base64': JPEG, 'device_id': orang_device}, orang_token)
+    'template': TEMPLATE, 'selfie_base64': jpeg(), 'device_id': orang_device}, orang_token)
 check('enroll ulang tanpa PIN ditolak lagi',
       status == 422 and body.get('code') == 'pin_required', f'{status} {body}')
 status, _, body = enroll_user(orang_token, orang_device)
@@ -614,7 +633,8 @@ if now_minutes >= 180:
                 'recorded_at': recorded.isoformat(),
                 'lat': -6.8579, 'lng': 107.9203, 'accuracy': 10, 'is_mock': False,
                 'timestamp': int(recorded.timestamp() * 1000),
-                'selfie_base64': JPEG, 'face_template': TEMPLATE,
+                'selfie_base64': jpeg(), 'liveness': 'blink',
+                'face_template': CANDIDATE if kind == 'check_in' else CANDIDATE2,
                 'device_id': luar_device, 'outside_reason': 'Pekerjaan mendesak'}
     status, _, body = jcall('POST', '/api/attendance/sync', {'events': [
         _luar_event('check_in', now_minutes - 180, 'in'),
@@ -678,7 +698,8 @@ def sync_event(kind, hour, minute, event_suffix):
             'recorded_at': recorded.isoformat(),
             'lat': -6.8579, 'lng': 107.9203, 'accuracy': 10, 'is_mock': False,
             'timestamp': int(recorded.timestamp() * 1000),
-            'selfie_base64': JPEG, 'face_template': TEMPLATE,
+            'selfie_base64': jpeg(), 'liveness': 'blink',
+                'face_template': CANDIDATE if kind == 'check_in' else CANDIDATE2,
             'device_id': sync_device, 'outside_reason': 'Sinkronisasi offline uji'}
 
 
@@ -725,7 +746,8 @@ def outside_sync_user(label, prefix):
                 'recorded_at': recorded.isoformat(),
                 'lat': -6.8579, 'lng': 107.9203, 'accuracy': 10, 'is_mock': False,
                 'timestamp': int(recorded.timestamp() * 1000),
-                'selfie_base64': JPEG, 'face_template': TEMPLATE,
+                'selfie_base64': jpeg(), 'liveness': 'blink',
+                'face_template': CANDIDATE if kind == 'check_in' else CANDIDATE2,
                 'device_id': device, 'outside_reason': 'Persiapan acara pagi'}
     st, _, bd = jcall('POST', '/api/attendance/sync',
                       {'events': [ev('check_in', 5, 0, 'in'),

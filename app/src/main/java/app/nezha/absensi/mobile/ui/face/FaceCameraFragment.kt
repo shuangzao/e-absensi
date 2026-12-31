@@ -79,6 +79,13 @@ import kotlinx.coroutines.launch
      *  kedip -> terbuka lagi membuktikan manusia hidup, bukan foto. */
     private enum class Liveness { WAIT_OPEN, WAIT_BLINK, WAIT_REOPEN, DONE }
     private var liveness = Liveness.WAIT_OPEN
+    /** Wajah sukses terkunci: foto berhenti di frame yang lolos,
+     *  tombol tetap diklik manual dan foto+template terkunci inilah
+     *  yang dikirim ke server (bukan ambil ulang saat tombol ditekan). */
+    private var lockedFile: File? = null
+    private var lockedTemplate: JsonArray? = null
+    private var lockedDetail: JsonObject? = null
+    @Volatile private var locking = false
 
     private val cameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()) { granted ->
@@ -128,8 +135,8 @@ import kotlinx.coroutines.launch
             Mode.CAPTURE -> {
                 binding.title.text = captureTitle
                 binding.subtitle.isVisible = false
-                binding.hint.text = "Posisikan wajah di dalam lingkaran"
-                binding.capture.text = "Ambil Selfie"
+                binding.hint.text = "Posisikan wajah di dalam lingkaran, lalu kedipkan mata"
+                binding.capture.text = "Gunakan Foto Ini"
             }
         }
         binding.logout.isVisible = showLogout
@@ -140,6 +147,7 @@ import kotlinx.coroutines.launch
             else parentFragmentManager.popBackStack()
         }
         binding.capture.setOnClickListener { Anim.press(it); capture() }
+        binding.retake.setOnClickListener { Anim.press(it); retake() }
         binding.pinBox.setOnClickListener {
             if (mode == Mode.ENROLL && !pendingChange) openPinSheet()
         }
@@ -245,6 +253,7 @@ import kotlinx.coroutines.launch
                         is FaceViewModel.EnrollState.Error -> {
                             capturing = false
                             binding.capture.setLoading(false)
+                            refreshCaptureButton()
                             AppToast.show(binding.root, state.message, success = false)
                             val pinWrong = state.message.contains("pin", true)
                             if (pinWrong) pin = null
@@ -325,7 +334,7 @@ import kotlinx.coroutines.launch
                 val result = FaceTemplate.assess(faces, frameW, frameH)
                 latest = result
                 activity?.runOnUiThread {
-                    if (_binding == null || capturing) return@runOnUiThread
+                    if (_binding == null || capturing || locking || lockedFile != null) return@runOnUiThread
                     renderFaceState(result)
                 }
             }
@@ -333,7 +342,7 @@ import kotlinx.coroutines.launch
                 latest = FaceTemplate.Assessment(false,
                     "Deteksi wajah gagal, coba cahaya lebih terang")
                 activity?.runOnUiThread {
-                    if (_binding != null && !capturing)
+                    if (_binding != null && !capturing && !locking && lockedFile == null)
                         renderFaceState(latest!!)
                 }
             }
@@ -342,9 +351,101 @@ import kotlinx.coroutines.launch
 
     private fun refreshCaptureButton() {
         if (_binding == null) return
-        val live = mode == Mode.CAPTURE || liveness == Liveness.DONE
-        val ready = latest?.ok == true && live && !capturing && !pendingChange
-        binding.capture.isEnabled = ready
+        // Tombol hanya aktif setelah wajah terkunci otomatis.
+        binding.capture.isEnabled =
+            lockedFile != null && !capturing && !pendingChange
+        binding.retake.isVisible = lockedFile != null && !capturing
+    }
+
+    /** Ambil ulang: buang foto terkunci, ulangi liveness dari awal. */
+    private fun retake() {
+        if (capturing || locking) return
+        lockedFile?.delete()
+        lockedFile = null; lockedTemplate = null; lockedDetail = null
+        liveness = Liveness.WAIT_OPEN
+        binding.lockedImage.isVisible = false
+        binding.lockedImage.setImageDrawable(null)
+        binding.status.text = "Posisikan wajah di dalam lingkaran"
+        binding.hint.text =
+            "Posisikan wajah di dalam lingkaran, lalu kedipkan mata"
+        binding.ring.setBackgroundResource(R.drawable.bg_face_ring)
+        binding.statusDot.setBackgroundResource(R.drawable.bg_dot_gray)
+        ringAnimator?.resume()
+        refreshCaptureButton()
+    }
+
+    /** Wajah pas + kedip selesai -> foto diambil dan berhenti
+     *  (terkunci) di wajah sukses itu; preview tidak bergerak lagi. */
+    private fun lockCapture(result: FaceTemplate.Assessment) {
+        val template = result.template ?: return
+        val capture = imageCapture ?: return
+        locking = true
+        binding.status.text = "Mengunci wajah…"
+        val (file, _) = SelfieCapture.newPhotoUri(requireContext())
+        capture.takePicture(
+            ImageCapture.OutputFileOptions.Builder(file).build(),
+            ContextCompat.getMainExecutor(requireContext()),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                    locking = false
+                    if (_binding == null) { file.delete(); return }
+                    lockedFile = file
+                    lockedTemplate = template
+                    lockedDetail = result.detail
+                    loadLockedBitmap(file)?.let {
+                        binding.lockedImage.setImageBitmap(it)
+                        binding.lockedImage.isVisible = true
+                    }
+                    binding.status.text = "Wajah terkunci"
+                    binding.hint.text =
+                        "Foto ini yang dikirim ke server. Ketuk tombol untuk lanjut."
+                    binding.ring.setBackgroundResource(R.drawable.bg_face_ring_green)
+                    binding.statusDot.setBackgroundResource(R.drawable.bg_dot_green)
+                    ringAnimator?.pause()
+                    Anim.pop(binding.previewClip)
+                    refreshCaptureButton()
+                }
+                override fun onError(exception: ImageCaptureException) {
+                    locking = false
+                    file.delete()
+                    if (_binding == null) return
+                    liveness = Liveness.WAIT_OPEN
+                    AppToast.show(binding.root,
+                        "Gagal mengunci foto. Coba lagi.", success = false)
+                    refreshCaptureButton()
+                }
+            })
+    }
+
+    /** Bitmap foto terkunci dengan rotasi EXIF + cermin kamera depan,
+     *  supaya yang tampil sama seperti preview. */
+    private fun loadLockedBitmap(file: File): android.graphics.Bitmap? {
+        val bounds = android.graphics.BitmapFactory.Options()
+            .apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 720 &&
+            bounds.outHeight / (sample * 2) >= 720) sample *= 2
+        val raw = android.graphics.BitmapFactory.decodeFile(
+            file.absolutePath,
+            android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        val orientation = runCatching {
+            android.media.ExifInterface(file.absolutePath).getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(android.media.ExifInterface.ORIENTATION_NORMAL)
+        val matrix = android.graphics.Matrix()
+        when (orientation) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        }
+        matrix.postScale(-1f, 1f) // cermin seperti preview kamera depan
+        return runCatching {
+            android.graphics.Bitmap.createBitmap(
+                raw, 0, 0, raw.width, raw.height, matrix, true)
+        }.getOrDefault(raw)
     }
 
     /**
@@ -353,26 +454,26 @@ import kotlinx.coroutines.launch
      * teks satu baris. Daftar/ganti wajah wajib liveness kedip.
      */
     private fun renderFaceState(result: FaceTemplate.Assessment) {
-        if (mode == Mode.ENROLL) {
-            when {
-                result.faceCount != 1 -> {
-                    if (liveness != Liveness.DONE) liveness = Liveness.WAIT_OPEN
-                }
-                liveness == Liveness.WAIT_OPEN && result.ok && result.eyesOpen ->
-                    liveness = Liveness.WAIT_BLINK
-                liveness == Liveness.WAIT_BLINK && result.eyesClosed ->
-                    liveness = Liveness.WAIT_REOPEN
-                liveness == Liveness.WAIT_REOPEN && result.ok && result.eyesOpen ->
-                    liveness = Liveness.DONE
+        if (lockedFile != null || locking) return
+        // Liveness kedip wajib di SEMUA mode (daftar, ganti, selfie
+        // absen): foto wajah orang lain tidak bisa berkedip.
+        when {
+            result.faceCount != 1 -> {
+                if (liveness != Liveness.DONE) liveness = Liveness.WAIT_OPEN
             }
+            liveness == Liveness.WAIT_OPEN && result.ok && result.eyesOpen ->
+                liveness = Liveness.WAIT_BLINK
+            liveness == Liveness.WAIT_BLINK && result.eyesClosed ->
+                liveness = Liveness.WAIT_REOPEN
+            liveness == Liveness.WAIT_REOPEN && result.ok && result.eyesOpen ->
+                liveness = Liveness.DONE
         }
-        val waitingBlink = mode == Mode.ENROLL && result.ok &&
-            liveness != Liveness.DONE
+        val waitingBlink = result.ok && liveness != Liveness.DONE
         binding.status.text = when {
             waitingBlink && liveness == Liveness.WAIT_REOPEN ->
                 "Bagus, buka mata lagi"
             waitingBlink -> "Kedipkan mata untuk verifikasi"
-            result.ok && mode == Mode.ENROLL -> "Wajah terverifikasi, siap didaftarkan"
+            result.ok -> "Wajah pas, mengunci…"
             else -> result.message
         }
         // Border lingkaran yang berubah warna, bukan kotak bergerak:
@@ -393,8 +494,12 @@ import kotlinx.coroutines.launch
         if (result.ok && !waitingBlink) ringAnimator?.pause()
         else ringAnimator?.resume()
         refreshCaptureButton()
+        // Pas + kedip selesai: otomatis terkunci di wajah sukses ini.
+        if (result.ok && liveness == Liveness.DONE) lockCapture(result)
     }
 
+    /** Tombol diklik manual: mengirim foto+template yang sudah
+     *  terkunci otomatis, bukan mengambil foto baru. */
     private fun capture() {
         if (mode == Mode.ENROLL && pendingChange) {
             AppToast.show(binding.root,
@@ -402,57 +507,30 @@ import kotlinx.coroutines.launch
                 success = false)
             return
         }
+        val file = lockedFile
+        val template = lockedTemplate
+        if (file == null || template == null) {
+            AppToast.show(binding.root,
+                "Posisikan wajah lalu kedipkan mata sampai terkunci",
+                success = false)
+            return
+        }
         if (mode == Mode.ENROLL && pin == null) {
-            // PIN dulu lewat sheet, lalu foto diambil otomatis.
+            // PIN dulu lewat sheet, lalu foto terkunci dikirim.
             openPinSheet(thenCapture = true)
             return
         }
-        val pin = if (mode == Mode.ENROLL) pin else null
-        if (mode == Mode.ENROLL && liveness != Liveness.DONE) {
-            AppToast.show(binding.root,
-                "Kedipkan mata dulu untuk verifikasi wajah", success = false)
-            return
+        when (mode) {
+            Mode.ENROLL -> {
+                capturing = true
+                refreshCaptureButton()
+                binding.capture.setLoading(true,
+                    if (isChange) "Mengirim…" else "Mendaftarkan…")
+                viewModel.enroll(template, lockedDetail,
+                    SelfieCapture.encodeBase64(file), pin)
+            }
+            Mode.CAPTURE -> onCaptured?.invoke(file, template, lockedDetail)
         }
-        val assessment = latest
-        val template = assessment?.template
-        if (assessment?.ok != true || template == null) {
-            AppToast.show(binding.root,
-                assessment?.message ?: "Wajah belum terdeteksi", success = false)
-            return
-        }
-        val capture = imageCapture ?: return
-        capturing = true
-        binding.capture.setLoading(true, "Mengambil foto…")
-        refreshCaptureButton()
-        val (file, _) = SelfieCapture.newPhotoUri(requireContext())
-        val options = ImageCapture.OutputFileOptions.Builder(file).build()
-        capture.takePicture(options,
-            ContextCompat.getMainExecutor(requireContext()),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    if (_binding == null) return
-                    when (mode) {
-                        Mode.ENROLL -> viewModel.enroll(
-                            template, assessment.detail,
-                            SelfieCapture.encodeBase64(file), pin)
-                        Mode.CAPTURE -> {
-                            capturing = false
-                            binding.capture.setLoading(false)
-                            onCaptured?.invoke(file, template, assessment.detail)
-                        }
-                    }
-                }
-                override fun onError(exception: ImageCaptureException) {
-                    capturing = false
-                    if (_binding == null) return
-                    binding.capture.setLoading(false)
-                    if (mode == Mode.ENROLL) renderPinUi()
-                    else binding.capture.text = "Ambil Selfie"
-                    refreshCaptureButton()
-                    AppToast.show(binding.root,
-                        "Gagal mengambil foto. Coba lagi.", success = false)
-                }
-            })
     }
 
     /** Lingkaran bernapas halus saat mencari wajah; berhenti saat pas. */

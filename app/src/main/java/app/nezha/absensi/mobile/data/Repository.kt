@@ -263,6 +263,12 @@ import javax.inject.Singleton
             addProperty("lng", fix.lng)
             addProperty("accuracy", fix.accuracy)
             addProperty("is_mock", fix.isMock)
+            // Timestamp fix GPS asli (bukan waktu kirim) agar server
+            // bisa menolak lokasi basi/replay.
+            addProperty("location_timestamp_ms", fix.timeMs)
+            addProperty("location_provider", fix.provider ?: "unknown")
+            addProperty("liveness", "blink")
+            addProperty("face_locked", true)
             addProperty("timestamp", Format.isoNow())
             addProperty("device_id", deviceId)
             if (!selfieBase64.isNullOrBlank()) addProperty("selfie_base64", selfieBase64)
@@ -311,6 +317,8 @@ import javax.inject.Singleton
                 addProperty("selfie_base64", selfieBase64)
             if (!pin.isNullOrBlank()) addProperty("pin", pin)
             addProperty("device_id", deviceId)
+            addProperty("liveness", "blink")
+            addProperty("face_locked", true)
             addProperty("timestamp", Format.isoNow())
         }
         val root = api.faceEnroll(body)

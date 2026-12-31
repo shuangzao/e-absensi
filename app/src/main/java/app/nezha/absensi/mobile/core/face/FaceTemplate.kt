@@ -75,8 +75,15 @@ object FaceTemplate {
         val frameShort = minOf(frameWidth, frameHeight).coerceAtLeast(1)
         if (box.width() < frameShort * 0.32f)
             return bad("Dekatkan wajah ke kamera")
-        if (abs(face.headEulerAngleY) > 22f || abs(face.headEulerAngleZ) > 22f)
+        if (abs(face.headEulerAngleY) > 22f || abs(face.headEulerAngleZ) > 22f ||
+            abs(face.headEulerAngleX) > 20f)
             return bad("Hadapkan wajah lurus ke kamera")
+        // Wajah wajib di tengah lingkaran: foto/wajah di pinggir
+        // frame (mis. layar HP lain di samping) tidak lolos.
+        val cx = box.exactCenterX() / frameWidth.coerceAtLeast(1)
+        val cy = box.exactCenterY() / frameHeight.coerceAtLeast(1)
+        if (cx !in 0.32f..0.68f || cy !in 0.30f..0.70f)
+            return bad("Posisikan wajah di tengah lingkaran")
         if (eyesClosed)
             return bad("Buka mata dan lihat ke kamera")
         val template = build(face) ?: return bad(
