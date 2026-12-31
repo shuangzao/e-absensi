@@ -1,0 +1,2628 @@
+//! Repository fitur v0.2.0: divisi, WFH, tugas, pengumuman,
+//! dokumen, reimbursement, aset, survei, slip gaji, absen lembur
+//! terpisah, audit, job queue, dan sesi. Semua akses lewat
+//! query builder bawaan Laravel-Rust (`db::table` + `col` +
+//! `values!`), sama seperti repository lain; tidak ada SQL mentah
+//! di berkas ini.
+
+use laravel::db::{self, col, values};
+use serde_json::{Value, json};
+
+use super::now_string;
+use crate::domain::hr::decision_label;
+use crate::services::files;
+
+/// Baris presenter: struct FromRow + into_json dari daftar field.
+/// Nama field = nama kolom/alias hasil select.
+macro_rules! row {
+    ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
+        #[derive(db::FromRow)]
+        struct $name {
+            $($field: $ty),*
+        }
+        impl $name {
+            fn into_json(self) -> Value {
+                json!({ $(stringify!($field): self.$field),* })
+            }
+        }
+    };
+}
+
+/// Tambahkan label keputusan manusiawi dari reviewer hasil JOIN:
+/// `decision_label`: "Disetujui oleh Nama (Jabatan)".
+fn with_decision(mut item: Value) -> Value {
+    let status = item["status"].as_str().unwrap_or_default().to_string();
+    let decision = match status.as_str() {
+        "disetujui" | "approved" | "done" => Some("disetujui"),
+        "ditolak" | "rejected" | "revision" => Some("ditolak"),
+        "paid" | "dibayar" => Some("paid"),
+        _ => None,
+    };
+    if let (Some(decision), Some(name)) = (decision, item["reviewer_name"].as_str()) {
+        let position = item["reviewer_position"].as_str().unwrap_or_default();
+        item["decision_label"] = json!(decision_label(decision, name, position));
+        item["approved_by_label"] = item["decision_label"].clone();
+    }
+    item
+}
+
+fn parse_json_into(item: &mut Value, from: &str, to: &str) {
+    let parsed = item[from]
+        .as_str()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| json!([]));
+    item[to] = parsed;
+}
+
+// ---------- Jejak audit persetujuan ----------
+
+/// Catat satu peristiwa audit. Nama+jabatan aktor disalin saat
+/// kejadian agar jejak tetap terbaca walau profil berubah.
+pub async fn audit(
+    actor: &Value,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<i64>,
+    decision: &str,
+    note: &str,
+    metadata: Value,
+) {
+    let now = now_string();
+    let _ = db::table("audit_logs")
+        .insert(values! {
+            actor_id: actor["id"].as_i64(),
+            actor_name: actor["name"].as_str().unwrap_or_default(),
+            actor_position: actor["position"].as_str().unwrap_or_default(),
+            action: action,
+            entity_type: entity_type,
+            entity_id: entity_id,
+            decision: decision,
+            note: note,
+            metadata_json: metadata.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+        .await;
+}
+
+row!(AuditRow {
+    id: i64,
+    actor_id: Option<i64>,
+    actor_name: String,
+    actor_position: String,
+    action: String,
+    entity_type: String,
+    entity_id: Option<i64>,
+    decision: String,
+    note: String,
+    metadata_json: String,
+    created_at: Option<String>,
+});
+
+const AUDIT_COLUMNS: [&str; 11] = [
+    "id",
+    "actor_id",
+    "actor_name",
+    "actor_position",
+    "action",
+    "entity_type",
+    "entity_id",
+    "decision",
+    "note",
+    "metadata_json",
+    "created_at",
+];
+
+fn audit_json(row: AuditRow) -> Value {
+    let mut item = row.into_json();
+    parse_json_into(&mut item, "metadata_json", "metadata");
+    if !item["decision"].as_str().unwrap_or_default().is_empty() {
+        item["decision_label"] = json!(decision_label(
+            item["decision"].as_str().unwrap_or_default(),
+            item["actor_name"].as_str().unwrap_or_default(),
+            item["actor_position"].as_str().unwrap_or_default(),
+        ));
+    }
+    item
+}
+
+pub async fn audit_list(limit: u64) -> Vec<Value> {
+    db::table("audit_logs")
+        .select(AUDIT_COLUMNS)
+        .order_by(col("id").desc())
+        .limit(limit)
+        .get::<AuditRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(audit_json)
+        .collect()
+}
+
+pub async fn audit_for(entity_type: &str, entity_id: i64) -> Vec<Value> {
+    db::table("audit_logs")
+        .select(AUDIT_COLUMNS)
+        .filter(col("entity_type").eq(entity_type) & col("entity_id").eq(entity_id))
+        .order_by(col("id").asc())
+        .limit(100)
+        .get::<AuditRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(audit_json)
+        .collect()
+}
+
+// ---------- Divisi ----------
+
+row!(DivisionRow {
+    id: i64,
+    name: String,
+    code: Option<String>,
+    description: String,
+    supervisor_id: Option<i64>,
+    supervisor_name: Option<String>,
+    supervisor_position: Option<String>,
+    member_count: Option<i64>,
+    created_by: Option<i64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn division_query() -> db::Builder {
+    let members = db::table("users")
+        .select(("division_id", col("*").count().alias("cnt")))
+        .filter(col("division_id").is_not_null() & col("account_status").eq("approved"))
+        .group_by(["division_id"]);
+    db::table("divisions as d")
+        .select([
+            "d.id as id",
+            "d.name as name",
+            "d.code as code",
+            "d.description as description",
+            "d.supervisor_id as supervisor_id",
+            "sup.name as supervisor_name",
+            "sup.position as supervisor_position",
+            "mem.cnt as member_count",
+            "d.created_by as created_by",
+            "d.created_at as created_at",
+            "d.updated_at as updated_at",
+        ])
+        .left_join("users as sup", col("sup.id").eq(col("d.supervisor_id")))
+        .left_join(
+            db::sub(members, "mem"),
+            col("mem.division_id").eq(col("d.id")),
+        )
+}
+
+pub async fn divisions_list() -> Vec<Value> {
+    division_query()
+        .order_by(col("d.name").asc())
+        .get::<DivisionRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(DivisionRow::into_json)
+        .collect()
+}
+
+pub async fn division_json(id: i64) -> Value {
+    division_query()
+        .filter(col("d.id").eq(id))
+        .first::<DivisionRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(DivisionRow::into_json)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub async fn division_exists(id: i64) -> bool {
+    db::table("divisions")
+        .filter(col("id").eq(id))
+        .exists()
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn division_supervisor_id(id: i64) -> Option<i64> {
+    #[derive(db::FromRow)]
+    struct Row {
+        supervisor_id: Option<i64>,
+    }
+    db::table("divisions")
+        .select(["supervisor_id"])
+        .filter(col("id").eq(id))
+        .first::<Row>()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|r| r.supervisor_id)
+}
+
+pub async fn insert_division(
+    name: &str,
+    code: Option<&str>,
+    description: &str,
+    supervisor_id: Option<i64>,
+    created_by: i64,
+) -> Option<i64> {
+    let now = now_string();
+    db::table("divisions")
+        .insert_get_id(
+            values! {
+                name: name,
+                code: code,
+                description: description,
+                supervisor_id: supervisor_id,
+                created_by: created_by,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn update_division(
+    id: i64,
+    name: &str,
+    code: Option<&str>,
+    description: &str,
+    supervisor_id: Option<i64>,
+) -> u64 {
+    db::table("divisions")
+        .filter(col("id").eq(id))
+        .update(values! {
+            name: name,
+            code: code,
+            description: description,
+            supervisor_id: supervisor_id,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn delete_division(id: i64) -> u64 {
+    // Anggota dilepas dulu agar tidak menunjuk divisi hantu;
+    // teks division disinkronkan kosong agar JSON tidak menampilkan
+    // nama divisi yang sudah dihapus.
+    let _ = db::table("users")
+        .filter(col("division_id").eq(id))
+        .update(values! {
+            division_id: Option::<i64>::None,
+            division: "",
+            updated_at: now_string(),
+        })
+        .await;
+    db::table("divisions")
+        .filter(col("id").eq(id))
+        .delete()
+        .await
+        .unwrap_or(0)
+}
+
+/// Tetapkan divisi karyawan (sekalian sinkron teks division lama).
+pub async fn assign_user_division(user_id: i64, division_id: Option<i64>) {
+    let name = match division_id {
+        Some(id) => {
+            #[derive(db::FromRow)]
+            struct Row {
+                name: String,
+            }
+            db::table("divisions")
+                .select(["name"])
+                .filter(col("id").eq(id))
+                .first::<Row>()
+                .await
+                .ok()
+                .flatten()
+                .map(|r| r.name)
+                .unwrap_or_default()
+        }
+        None => String::new(),
+    };
+    let _ = db::table("users")
+        .filter(col("id").eq(user_id))
+        .update(values! {
+            division_id: division_id,
+            division: name,
+            updated_at: now_string(),
+        })
+        .await;
+}
+
+// ---------- Kontak chat ----------
+
+row!(ContactRow {
+    id: i64,
+    name: String,
+    username: String,
+    position: String,
+    role: String,
+    division_id: Option<i64>,
+    division: String,
+    supervisor_id: Option<i64>,
+    avatar_path: Option<String>,
+});
+
+/// Kontak chat: karyawan approved saja, tanpa data sensitif
+/// (gaji/telepon/alamat tidak ikut).
+pub async fn contacts() -> Vec<Value> {
+    db::table("users")
+        .select([
+            "id",
+            "name",
+            "username",
+            "position",
+            "role",
+            "division_id",
+            "division",
+            "supervisor_id",
+            "avatar_path",
+        ])
+        .filter(col("account_status").eq("approved"))
+        .order_by(col("name").asc())
+        .limit(500)
+        .get::<ContactRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| {
+            let avatar_url = files::url_of("avatars", r.avatar_path.as_deref());
+            let mut item = r.into_json();
+            item["avatar_url"] = json!(avatar_url);
+            item
+        })
+        .collect()
+}
+
+pub async fn division_member_ids(division_id: i64) -> Vec<i64> {
+    #[derive(db::FromRow)]
+    struct Row {
+        id: i64,
+    }
+    db::table("users")
+        .select(["id"])
+        .filter(col("division_id").eq(division_id) & col("account_status").eq("approved"))
+        .get::<Row>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
+}
+
+// ---------- WFH ----------
+
+row!(WfhRow {
+    id: i64,
+    user_id: i64,
+    employee_name: Option<String>,
+    start_date: String,
+    end_date: String,
+    reason: String,
+    location_note: String,
+    status: String,
+    reviewed_by: Option<i64>,
+    reviewer_name: Option<String>,
+    reviewer_position: Option<String>,
+    reviewed_at: Option<String>,
+    review_note: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn wfh_query() -> db::Builder {
+    db::table("wfh_requests as w")
+        .select([
+            "w.id as id",
+            "w.user_id as user_id",
+            "u.name as employee_name",
+            "w.start_date as start_date",
+            "w.end_date as end_date",
+            "w.reason as reason",
+            "w.location_note as location_note",
+            "w.status as status",
+            "w.reviewed_by as reviewed_by",
+            "r.name as reviewer_name",
+            "r.position as reviewer_position",
+            "w.reviewed_at as reviewed_at",
+            "w.review_note as review_note",
+            "w.created_at as created_at",
+            "w.updated_at as updated_at",
+        ])
+        .join("users as u", col("u.id").eq(col("w.user_id")))
+        .left_join("users as r", col("r.id").eq(col("w.reviewed_by")))
+}
+
+pub async fn wfh_json(id: i64) -> Value {
+    wfh_query()
+        .filter(col("w.id").eq(id))
+        .first::<WfhRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| with_decision(r.into_json()))
+        .unwrap_or_else(|| json!(null))
+}
+
+pub async fn wfh_list_mine(user_id: i64) -> Vec<Value> {
+    wfh_query()
+        .filter(col("w.user_id").eq(user_id))
+        .order_by(col("w.id").desc())
+        .limit(100)
+        .get::<WfhRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| with_decision(r.into_json()))
+        .collect()
+}
+
+/// Pending yang boleh diputuskan aktor: admin/HR semua, atasan
+/// bawahan langsung + anggota divisi yang ia pimpin.
+pub async fn wfh_list_pending(actor_id: i64, approve_any: bool) -> Vec<Value> {
+    let mut query = wfh_query()
+        .filter(col("w.status").eq("pending"))
+        .order_by(col("w.id").desc())
+        .limit(100);
+    if !approve_any {
+        let subordinates = db::table("users")
+            .select(["id"])
+            .filter(col("supervisor_id").eq(actor_id));
+        let division_members = db::table("users as m")
+            .select(["m.id as id"])
+            .join("divisions as d", col("d.id").eq(col("m.division_id")))
+            .filter(col("d.supervisor_id").eq(actor_id));
+        query = query.filter(
+            col("w.user_id").is_in(subordinates) | col("w.user_id").is_in(division_members),
+        );
+    }
+    query
+        .get::<WfhRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| with_decision(r.into_json()))
+        .collect()
+}
+
+pub async fn wfh_overlap_count(user_id: i64, start: &str, end: &str) -> i64 {
+    db::table("wfh_requests")
+        .filter(
+            col("user_id").eq(user_id)
+                & col("status").is_in(["pending", "disetujui"])
+                & col("start_date").le(end)
+                & col("end_date").ge(start),
+        )
+        .count()
+        .await
+        .unwrap_or(0) as i64
+}
+
+pub async fn insert_wfh(
+    user_id: i64,
+    start_date: &str,
+    end_date: &str,
+    reason: &str,
+    location_note: &str,
+) -> Option<i64> {
+    let now = now_string();
+    db::table("wfh_requests")
+        .insert_get_id(
+            values! {
+                user_id: user_id,
+                start_date: start_date,
+                end_date: end_date,
+                reason: reason,
+                location_note: location_note,
+                status: "pending",
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+/// (user_id, status) pemilik pengajuan WFH.
+pub async fn wfh_owner(id: i64) -> Option<(i64, String)> {
+    #[derive(db::FromRow)]
+    struct Row {
+        user_id: i64,
+        status: String,
+    }
+    db::table("wfh_requests")
+        .select(["user_id", "status"])
+        .filter(col("id").eq(id))
+        .first::<Row>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (r.user_id, r.status))
+}
+
+pub async fn decide_wfh(id: i64, status: &str, reviewer_id: i64, note: &str) -> u64 {
+    let now = now_string();
+    db::table("wfh_requests")
+        .filter(col("id").eq(id) & col("status").eq("pending"))
+        .update(values! {
+            status: status,
+            reviewed_by: reviewer_id,
+            reviewed_at: now.clone(),
+            review_note: note,
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+/// Id pengajuan WFH disetujui yang mencakup tanggal, bila ada.
+pub async fn approved_wfh_on(user_id: i64, date: &str) -> Option<i64> {
+    #[derive(db::FromRow)]
+    struct Row {
+        id: i64,
+    }
+    db::table("wfh_requests")
+        .select(["id"])
+        .filter(
+            col("user_id").eq(user_id)
+                & col("status").eq("disetujui")
+                & col("start_date").le(date)
+                & col("end_date").ge(date),
+        )
+        .order_by(col("id").desc())
+        .first::<Row>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.id)
+}
+
+// ---------- Tugas + laporan progress ----------
+
+row!(TaskRow {
+    id: i64,
+    title: String,
+    description: String,
+    assigned_by: Option<i64>,
+    assigner_name: Option<String>,
+    assignee_id: Option<i64>,
+    assignee_name: Option<String>,
+    division_id: Option<i64>,
+    division_name: Option<String>,
+    deadline: Option<String>,
+    priority: String,
+    status: String,
+    progress_percent: i64,
+    evidence_name: Option<String>,
+    evidence_path: Option<String>,
+    evidence_mime: Option<String>,
+    completed_at: Option<String>,
+    reviewed_by: Option<i64>,
+    reviewer_name: Option<String>,
+    reviewer_position: Option<String>,
+    reviewed_at: Option<String>,
+    review_note: Option<String>,
+    rating: Option<i64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn task_query() -> db::Builder {
+    db::table("tasks as t")
+        .select([
+            "t.id as id",
+            "t.title as title",
+            "t.description as description",
+            "t.assigned_by as assigned_by",
+            "ab.name as assigner_name",
+            "t.assignee_id as assignee_id",
+            "ae.name as assignee_name",
+            "t.division_id as division_id",
+            "d.name as division_name",
+            "t.deadline as deadline",
+            "t.priority as priority",
+            "t.status as status",
+            "t.progress_percent as progress_percent",
+            "t.evidence_name as evidence_name",
+            "t.evidence_path as evidence_path",
+            "t.evidence_mime as evidence_mime",
+            "t.completed_at as completed_at",
+            "t.reviewed_by as reviewed_by",
+            "r.name as reviewer_name",
+            "r.position as reviewer_position",
+            "t.reviewed_at as reviewed_at",
+            "t.review_note as review_note",
+            "t.rating as rating",
+            "t.created_at as created_at",
+            "t.updated_at as updated_at",
+        ])
+        .left_join("users as ab", col("ab.id").eq(col("t.assigned_by")))
+        .left_join("users as ae", col("ae.id").eq(col("t.assignee_id")))
+        .left_join("divisions as d", col("d.id").eq(col("t.division_id")))
+        .left_join("users as r", col("r.id").eq(col("t.reviewed_by")))
+}
+
+fn task_json_from(row: TaskRow) -> Value {
+    let mut item = with_decision(row.into_json());
+    item["due_at"] = item["deadline"].clone();
+    item["evidence_url"] = json!(files::url_of("attachments", item["evidence_path"].as_str()));
+    item
+}
+
+pub async fn task_json(id: i64) -> Value {
+    task_query()
+        .filter(col("t.id").eq(id))
+        .first::<TaskRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(task_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+/// Tugas yang terlihat aktor: miliknya, divisi-nya, yang ia beri,
+/// atau semua bila admin/HR.
+pub async fn tasks_visible(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
+    let mut query = task_query().order_by(col("t.id").desc()).limit(200);
+    if !see_all {
+        let mut condition = col("t.assignee_id").eq(user_id) | col("t.assigned_by").eq(user_id);
+        if let Some(division_id) = division_id {
+            condition = condition | col("t.division_id").eq(division_id);
+        }
+        query = query.filter(condition);
+    }
+    query
+        .get::<TaskRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(task_json_from)
+        .collect()
+}
+
+pub struct NewTask<'a> {
+    pub title: &'a str,
+    pub description: &'a str,
+    pub assigned_by: i64,
+    pub assignee_id: Option<i64>,
+    pub division_id: Option<i64>,
+    pub deadline: Option<&'a str>,
+    pub priority: &'a str,
+}
+
+pub async fn insert_task(item: &NewTask<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("tasks")
+        .insert_get_id(
+            values! {
+                title: item.title,
+                description: item.description,
+                assigned_by: item.assigned_by,
+                assignee_id: item.assignee_id,
+                division_id: item.division_id,
+                deadline: item.deadline,
+                priority: item.priority,
+                status: "todo",
+                progress_percent: 0i64,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub struct TaskUpdate<'a> {
+    pub status: &'a str,
+    pub progress_percent: i64,
+    pub evidence_name: Option<&'a str>,
+    pub evidence_path: Option<&'a str>,
+    pub evidence_mime: Option<&'a str>,
+    pub completed_at: Option<String>,
+    pub reviewed_by: Option<i64>,
+    pub reviewed_at: Option<String>,
+    pub review_note: Option<&'a str>,
+    pub rating: Option<i64>,
+}
+
+pub async fn update_task(id: i64, item: &TaskUpdate<'_>) -> u64 {
+    db::table("tasks")
+        .filter(col("id").eq(id))
+        .update(values! {
+            status: item.status,
+            progress_percent: item.progress_percent,
+            evidence_name: item.evidence_name,
+            evidence_path: item.evidence_path,
+            evidence_mime: item.evidence_mime,
+            completed_at: item.completed_at.clone(),
+            reviewed_by: item.reviewed_by,
+            reviewed_at: item.reviewed_at.clone(),
+            review_note: item.review_note,
+            rating: item.rating,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+row!(ProgressRow {
+    id: i64,
+    task_id: i64,
+    user_id: i64,
+    employee_name: Option<String>,
+    progress_percent: i64,
+    note: String,
+    evidence_name: Option<String>,
+    evidence_path: Option<String>,
+    evidence_mime: Option<String>,
+    status: String,
+    reviewed_by: Option<i64>,
+    reviewer_name: Option<String>,
+    reviewer_position: Option<String>,
+    reviewed_at: Option<String>,
+    review_note: Option<String>,
+    rating: Option<i64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn progress_query() -> db::Builder {
+    db::table("task_progress_reports as p")
+        .select([
+            "p.id as id",
+            "p.task_id as task_id",
+            "p.user_id as user_id",
+            "u.name as employee_name",
+            "p.progress_percent as progress_percent",
+            "p.note as note",
+            "p.evidence_name as evidence_name",
+            "p.evidence_path as evidence_path",
+            "p.evidence_mime as evidence_mime",
+            "p.status as status",
+            "p.reviewed_by as reviewed_by",
+            "r.name as reviewer_name",
+            "r.position as reviewer_position",
+            "p.reviewed_at as reviewed_at",
+            "p.review_note as review_note",
+            "p.rating as rating",
+            "p.created_at as created_at",
+            "p.updated_at as updated_at",
+        ])
+        .join("users as u", col("u.id").eq(col("p.user_id")))
+        .left_join("users as r", col("r.id").eq(col("p.reviewed_by")))
+}
+
+fn progress_json_from(row: ProgressRow) -> Value {
+    let mut item = with_decision(row.into_json());
+    if item["title"].is_null() {
+        item["title"] = json!(format!(
+            "Progress {}%",
+            item["progress_percent"].as_i64().unwrap_or_default()
+        ));
+    }
+    item["evidence_url"] = json!(files::url_of("attachments", item["evidence_path"].as_str()));
+    item
+}
+
+pub async fn progress_list(task_id: i64) -> Vec<Value> {
+    progress_query()
+        .filter(col("p.task_id").eq(task_id))
+        .order_by(col("p.id").desc())
+        .limit(100)
+        .get::<ProgressRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(progress_json_from)
+        .collect()
+}
+
+/// Laporan progress yang terlihat pengguna: milik sendiri, pada
+/// tugas yang ia berikan, atau tugas divisinya. Owner/HR/manager
+/// melihat semua (see_all dari handler).
+pub async fn progress_visible(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
+    let mut query = progress_query()
+        .join("tasks as t", col("t.id").eq(col("p.task_id")))
+        .order_by(col("p.id").desc())
+        .limit(200);
+    if !see_all {
+        let mut condition = col("p.user_id").eq(user_id) | col("t.assigned_by").eq(user_id);
+        if let Some(division_id) = division_id {
+            condition = condition | col("t.division_id").eq(division_id);
+        }
+        query = query.filter(condition);
+    }
+    query
+        .get::<ProgressRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(progress_json_from)
+        .collect()
+}
+
+pub async fn progress_json(id: i64) -> Value {
+    progress_query()
+        .filter(col("p.id").eq(id))
+        .first::<ProgressRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(progress_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub struct NewProgress<'a> {
+    pub task_id: i64,
+    pub user_id: i64,
+    pub progress_percent: i64,
+    pub note: &'a str,
+    pub evidence_name: Option<&'a str>,
+    pub evidence_path: Option<&'a str>,
+    pub evidence_mime: Option<&'a str>,
+}
+
+pub async fn insert_progress(item: &NewProgress<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("task_progress_reports")
+        .insert_get_id(
+            values! {
+                task_id: item.task_id,
+                user_id: item.user_id,
+                progress_percent: item.progress_percent,
+                note: item.note,
+                evidence_name: item.evidence_name,
+                evidence_path: item.evidence_path,
+                evidence_mime: item.evidence_mime,
+                status: "submitted",
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn review_progress(
+    id: i64,
+    status: &str,
+    reviewer_id: i64,
+    note: &str,
+    rating: Option<i64>,
+) -> u64 {
+    let now = now_string();
+    db::table("task_progress_reports")
+        .filter(col("id").eq(id) & col("status").eq("submitted"))
+        .update(values! {
+            status: status,
+            reviewed_by: reviewer_id,
+            reviewed_at: now.clone(),
+            review_note: note,
+            rating: rating,
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+// ---------- Pengumuman ----------
+
+row!(AnnouncementRow {
+    id: i64,
+    title: String,
+    body: String,
+    audience: String,
+    division_id: Option<i64>,
+    division_name: Option<String>,
+    created_by: Option<i64>,
+    creator_name: Option<String>,
+    pinned: i64,
+    status: String,
+    published_at: Option<String>,
+    expires_at: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn announcement_query() -> db::Builder {
+    db::table("announcements as a")
+        .select([
+            "a.id as id",
+            "a.title as title",
+            "a.body as body",
+            "a.audience as audience",
+            "a.division_id as division_id",
+            "d.name as division_name",
+            "a.created_by as created_by",
+            "u.name as creator_name",
+            "a.pinned as pinned",
+            "a.status as status",
+            "a.published_at as published_at",
+            "a.expires_at as expires_at",
+            "a.created_at as created_at",
+            "a.updated_at as updated_at",
+        ])
+        .left_join("divisions as d", col("d.id").eq(col("a.division_id")))
+        .left_join("users as u", col("u.id").eq(col("a.created_by")))
+}
+
+fn announcement_json_from(row: AnnouncementRow) -> Value {
+    let mut item = row.into_json();
+    item["pinned"] = json!(item["pinned"].as_i64() == Some(1));
+    item
+}
+
+/// Pengumuman untuk aktor: semua karyawan + divisi aktor, belum
+/// kedaluwarsa. Pengelola melihat semuanya termasuk kedaluwarsa.
+pub async fn announcements_for(division_id: Option<i64>, manage: bool, today: &str) -> Vec<Value> {
+    let mut query = announcement_query()
+        .order_by(col("a.pinned").desc())
+        .order_by(col("a.id").desc())
+        .limit(100);
+    if !manage {
+        let mut condition = col("a.audience").eq("all");
+        if let Some(division_id) = division_id {
+            condition = condition | col("a.division_id").eq(division_id);
+        }
+        query = query.filter(
+            condition
+                & col("a.status").eq("published")
+                & (col("a.expires_at").is_null() | col("a.expires_at").ge(today)),
+        );
+    }
+    query
+        .get::<AnnouncementRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(announcement_json_from)
+        .collect()
+}
+
+pub async fn announcement_json(id: i64) -> Value {
+    announcement_query()
+        .filter(col("a.id").eq(id))
+        .first::<AnnouncementRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(announcement_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub struct NewAnnouncement<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub audience: &'a str,
+    pub division_id: Option<i64>,
+    pub created_by: i64,
+    pub pinned: bool,
+    pub status: &'a str,
+    pub expires_at: Option<&'a str>,
+}
+
+pub async fn insert_announcement(item: &NewAnnouncement<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("announcements")
+        .insert_get_id(
+            values! {
+                title: item.title,
+                body: item.body,
+                audience: item.audience,
+                division_id: item.division_id,
+                created_by: item.created_by,
+                pinned: if item.pinned { 1i64 } else { 0 },
+                status: item.status,
+                published_at: if item.status == "published" {
+                    Some(now.clone())
+                } else {
+                    None
+                },
+                expires_at: item.expires_at,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn delete_announcement(id: i64) -> u64 {
+    db::table("announcements")
+        .filter(col("id").eq(id))
+        .delete()
+        .await
+        .unwrap_or(0)
+}
+
+// ---------- Dokumen karyawan ----------
+
+row!(DocumentRow {
+    id: i64,
+    user_id: i64,
+    employee_name: Option<String>,
+    title: String,
+    category: String,
+    filename: String,
+    file_path: String,
+    mime: String,
+    size_bytes: i64,
+    uploaded_by: Option<i64>,
+    expires_at: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn document_query() -> db::Builder {
+    db::table("employee_documents as doc")
+        .select([
+            "doc.id as id",
+            "doc.user_id as user_id",
+            "u.name as employee_name",
+            "doc.title as title",
+            "doc.category as category",
+            "doc.filename as filename",
+            "doc.file_path as file_path",
+            "doc.mime as mime",
+            "doc.size_bytes as size_bytes",
+            "doc.uploaded_by as uploaded_by",
+            "doc.expires_at as expires_at",
+            "doc.created_at as created_at",
+            "doc.updated_at as updated_at",
+        ])
+        .join("users as u", col("u.id").eq(col("doc.user_id")))
+}
+
+fn document_json_from(row: DocumentRow) -> Value {
+    let mut item = row.into_json();
+    // URL unduh terproteksi token (bukan /files publik): handler
+    // memeriksa pemilik/admin sebelum menyajikan berkas.
+    item["download_url"] = json!(format!(
+        "/api/documents/{}/download",
+        item["id"].as_i64().unwrap_or_default()
+    ));
+    item["file_url"] = item["download_url"].clone();
+    item
+}
+
+pub async fn documents_for_user(user_id: i64) -> Vec<Value> {
+    document_query()
+        .filter(col("doc.user_id").eq(user_id))
+        .order_by(col("doc.id").desc())
+        .limit(100)
+        .get::<DocumentRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(document_json_from)
+        .collect()
+}
+
+pub async fn document_json(id: i64) -> Value {
+    document_query()
+        .filter(col("doc.id").eq(id))
+        .first::<DocumentRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(document_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub struct NewDocument<'a> {
+    pub user_id: i64,
+    pub title: &'a str,
+    pub category: &'a str,
+    pub filename: &'a str,
+    pub file_path: &'a str,
+    pub mime: &'a str,
+    pub size_bytes: i64,
+    pub uploaded_by: i64,
+    pub expires_at: Option<&'a str>,
+}
+
+pub async fn insert_document(item: &NewDocument<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("employee_documents")
+        .insert_get_id(
+            values! {
+                user_id: item.user_id,
+                title: item.title,
+                category: item.category,
+                filename: item.filename,
+                file_path: item.file_path,
+                mime: item.mime,
+                size_bytes: item.size_bytes,
+                uploaded_by: item.uploaded_by,
+                expires_at: item.expires_at,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn delete_document(id: i64) -> u64 {
+    db::table("employee_documents")
+        .filter(col("id").eq(id))
+        .delete()
+        .await
+        .unwrap_or(0)
+}
+
+// ---------- Reimbursement ----------
+
+row!(ReimbursementRow {
+    id: i64,
+    user_id: i64,
+    employee_name: Option<String>,
+    title: String,
+    category: String,
+    amount: i64,
+    expense_date: String,
+    description: String,
+    attachment_name: Option<String>,
+    attachment_path: Option<String>,
+    attachment_mime: Option<String>,
+    status: String,
+    reviewed_by: Option<i64>,
+    reviewer_name: Option<String>,
+    reviewer_position: Option<String>,
+    reviewed_at: Option<String>,
+    review_note: Option<String>,
+    paid_at: Option<String>,
+    paid_by: Option<i64>,
+    payer_name: Option<String>,
+    payer_position: Option<String>,
+    payment_note: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn reimbursement_query() -> db::Builder {
+    db::table("reimbursements as r")
+        .select([
+            "r.id as id",
+            "r.user_id as user_id",
+            "u.name as employee_name",
+            "r.title as title",
+            "r.category as category",
+            "r.amount as amount",
+            "r.expense_date as expense_date",
+            "r.description as description",
+            "r.attachment_name as attachment_name",
+            "r.attachment_path as attachment_path",
+            "r.attachment_mime as attachment_mime",
+            "r.status as status",
+            "r.reviewed_by as reviewed_by",
+            "rv.name as reviewer_name",
+            "rv.position as reviewer_position",
+            "r.reviewed_at as reviewed_at",
+            "r.review_note as review_note",
+            "r.paid_at as paid_at",
+            "r.paid_by as paid_by",
+            "p.name as payer_name",
+            "p.position as payer_position",
+            "r.payment_note as payment_note",
+            "r.created_at as created_at",
+            "r.updated_at as updated_at",
+        ])
+        .join("users as u", col("u.id").eq(col("r.user_id")))
+        .left_join("users as rv", col("rv.id").eq(col("r.reviewed_by")))
+        .left_join("users as p", col("p.id").eq(col("r.paid_by")))
+}
+
+fn reimbursement_json_from(row: ReimbursementRow) -> Value {
+    let mut item = with_decision(row.into_json());
+    item["has_evidence"] = json!(
+        item["attachment_path"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+    );
+    item["attachment_url"] = json!(files::url_of(
+        "attachments",
+        item["attachment_path"].as_str()
+    ));
+    if item["status"].as_str() == Some("paid") {
+        if let Some(name) = item["payer_name"].as_str() {
+            item["paid_by_label"] = json!(decision_label(
+                "paid",
+                name,
+                item["payer_position"].as_str().unwrap_or_default(),
+            ));
+        }
+    }
+    item
+}
+
+pub async fn reimbursement_json(id: i64) -> Value {
+    reimbursement_query()
+        .filter(col("r.id").eq(id))
+        .first::<ReimbursementRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(reimbursement_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub async fn reimbursements_mine(user_id: i64) -> Vec<Value> {
+    reimbursement_query()
+        .filter(col("r.user_id").eq(user_id))
+        .order_by(col("r.id").desc())
+        .limit(100)
+        .get::<ReimbursementRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(reimbursement_json_from)
+        .collect()
+}
+
+/// Daftar untuk approver: pending + disetujui belum dibayar
+/// (admin/HR semua; atasan bawahan langsung).
+pub async fn reimbursements_for_approver(actor_id: i64, approve_any: bool) -> Vec<Value> {
+    let mut query = reimbursement_query()
+        .filter(col("r.status").is_in(["pending", "disetujui"]))
+        .order_by(col("r.id").desc())
+        .limit(100);
+    if !approve_any {
+        let subordinates = db::table("users")
+            .select(["id"])
+            .filter(col("supervisor_id").eq(actor_id));
+        query = query.filter(col("r.user_id").is_in(subordinates));
+    }
+    query
+        .get::<ReimbursementRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(reimbursement_json_from)
+        .collect()
+}
+
+pub struct NewReimbursement<'a> {
+    pub user_id: i64,
+    pub title: &'a str,
+    pub category: &'a str,
+    pub amount: i64,
+    pub expense_date: &'a str,
+    pub description: &'a str,
+    pub attachment_name: Option<&'a str>,
+    pub attachment_path: Option<&'a str>,
+    pub attachment_mime: Option<&'a str>,
+}
+
+pub async fn insert_reimbursement(item: &NewReimbursement<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("reimbursements")
+        .insert_get_id(
+            values! {
+                user_id: item.user_id,
+                title: item.title,
+                category: item.category,
+                amount: item.amount,
+                expense_date: item.expense_date,
+                description: item.description,
+                attachment_name: item.attachment_name,
+                attachment_path: item.attachment_path,
+                attachment_mime: item.attachment_mime,
+                status: "pending",
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn decide_reimbursement(id: i64, status: &str, reviewer_id: i64, note: &str) -> u64 {
+    let now = now_string();
+    db::table("reimbursements")
+        .filter(col("id").eq(id) & col("status").eq("pending"))
+        .update(values! {
+            status: status,
+            reviewed_by: reviewer_id,
+            reviewed_at: now.clone(),
+            review_note: note,
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn pay_reimbursement(id: i64, payer_id: i64, note: &str) -> u64 {
+    let now = now_string();
+    db::table("reimbursements")
+        .filter(col("id").eq(id) & col("status").eq("disetujui"))
+        .update(values! {
+            status: "paid",
+            paid_at: now.clone(),
+            paid_by: payer_id,
+            payment_note: note,
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+// ---------- Aset & peminjaman ----------
+
+row!(AssetRow {
+    id: i64,
+    code: String,
+    name: String,
+    category: String,
+    serial_number: String,
+    condition: String,
+    status: String,
+    notes: String,
+    created_by: Option<i64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+const ASSET_COLUMNS: [&str; 11] = [
+    "id",
+    "code",
+    "name",
+    "category",
+    "serial_number",
+    "condition",
+    "status",
+    "notes",
+    "created_by",
+    "created_at",
+    "updated_at",
+];
+
+pub async fn assets_list() -> Vec<Value> {
+    db::table("assets")
+        .select(ASSET_COLUMNS)
+        .order_by(col("name").asc())
+        .limit(500)
+        .get::<AssetRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(AssetRow::into_json)
+        .collect()
+}
+
+pub async fn asset_json(id: i64) -> Value {
+    db::table("assets")
+        .select(ASSET_COLUMNS)
+        .filter(col("id").eq(id))
+        .first::<AssetRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(AssetRow::into_json)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub struct NewAsset<'a> {
+    pub code: &'a str,
+    pub name: &'a str,
+    pub category: &'a str,
+    pub serial_number: &'a str,
+    pub condition: &'a str,
+    pub notes: &'a str,
+    pub created_by: i64,
+}
+
+pub async fn insert_asset(item: &NewAsset<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("assets")
+        .insert_get_id(
+            values! {
+                code: item.code,
+                name: item.name,
+                category: item.category,
+                serial_number: item.serial_number,
+                condition: item.condition,
+                status: "available",
+                notes: item.notes,
+                created_by: item.created_by,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn update_asset_status(id: i64, status: &str, condition: &str) -> u64 {
+    db::table("assets")
+        .filter(col("id").eq(id))
+        .update(values! {
+            status: status,
+            condition: condition,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+row!(AssetLoanRow {
+    id: i64,
+    asset_id: i64,
+    asset_name: Option<String>,
+    asset_code: Option<String>,
+    user_id: i64,
+    employee_name: Option<String>,
+    borrowed_at: Option<String>,
+    due_at: Option<String>,
+    returned_at: Option<String>,
+    condition_out: String,
+    condition_in: Option<String>,
+    notes: String,
+    status: String,
+    approved_by: Option<i64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn asset_loan_query() -> db::Builder {
+    db::table("asset_loans as l")
+        .select([
+            "l.id as id",
+            "l.asset_id as asset_id",
+            "a.name as asset_name",
+            "a.code as asset_code",
+            "l.user_id as user_id",
+            "u.name as employee_name",
+            "l.borrowed_at as borrowed_at",
+            "l.due_at as due_at",
+            "l.returned_at as returned_at",
+            "l.condition_out as condition_out",
+            "l.condition_in as condition_in",
+            "l.notes as notes",
+            "l.status as status",
+            "l.approved_by as approved_by",
+            "l.created_at as created_at",
+            "l.updated_at as updated_at",
+        ])
+        .join("assets as a", col("a.id").eq(col("l.asset_id")))
+        .join("users as u", col("u.id").eq(col("l.user_id")))
+}
+
+fn asset_loan_json_from(row: AssetLoanRow, today: &str) -> Value {
+    let mut item = row.into_json();
+    let overdue = item["status"].as_str() == Some("borrowed")
+        && item["due_at"].as_str().is_some_and(|due| due < today);
+    item["overdue"] = json!(overdue);
+    if overdue {
+        item["status_label"] = json!("Terlambat dikembalikan");
+    }
+    item
+}
+
+pub async fn asset_loan_json(id: i64, today: &str) -> Value {
+    asset_loan_query()
+        .filter(col("l.id").eq(id))
+        .first::<AssetLoanRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| asset_loan_json_from(r, today))
+        .unwrap_or_else(|| json!(null))
+}
+
+pub async fn asset_loans_for(user_id: Option<i64>, today: &str) -> Vec<Value> {
+    let mut query = asset_loan_query().order_by(col("l.id").desc()).limit(200);
+    if let Some(user_id) = user_id {
+        query = query.filter(col("l.user_id").eq(user_id));
+    }
+    query
+        .get::<AssetLoanRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| asset_loan_json_from(r, today))
+        .collect()
+}
+
+pub async fn active_loan_for_asset(asset_id: i64) -> bool {
+    db::table("asset_loans")
+        .filter(col("asset_id").eq(asset_id) & col("status").eq("borrowed"))
+        .exists()
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn insert_asset_loan(
+    asset_id: i64,
+    user_id: i64,
+    due_at: Option<&str>,
+    condition_out: &str,
+    notes: &str,
+    approved_by: i64,
+) -> Option<i64> {
+    let now = now_string();
+    db::table("asset_loans")
+        .insert_get_id(
+            values! {
+                asset_id: asset_id,
+                user_id: user_id,
+                borrowed_at: now.clone(),
+                due_at: due_at,
+                condition_out: condition_out,
+                notes: notes,
+                status: "borrowed",
+                approved_by: approved_by,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn return_asset_loan(id: i64, condition_in: &str) -> u64 {
+    let now = now_string();
+    db::table("asset_loans")
+        .filter(col("id").eq(id) & col("status").eq("borrowed"))
+        .update(values! {
+            status: "returned",
+            returned_at: now.clone(),
+            condition_in: condition_in,
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+// ---------- Survei ----------
+
+row!(SurveyRow {
+    id: i64,
+    title: String,
+    description: String,
+    questions_json: String,
+    anonymous: i64,
+    status: String,
+    starts_at: Option<String>,
+    ends_at: Option<String>,
+    created_by: Option<i64>,
+    response_count: Option<i64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn survey_query() -> db::Builder {
+    let responses = db::table("survey_responses")
+        .select(("survey_id", col("*").count().alias("cnt")))
+        .group_by(["survey_id"]);
+    db::table("surveys as s")
+        .select([
+            "s.id as id",
+            "s.title as title",
+            "s.description as description",
+            "s.questions_json as questions_json",
+            "s.anonymous as anonymous",
+            "s.status as status",
+            "s.starts_at as starts_at",
+            "s.ends_at as ends_at",
+            "s.created_by as created_by",
+            "rc.cnt as response_count",
+            "s.created_at as created_at",
+            "s.updated_at as updated_at",
+        ])
+        .left_join(
+            db::sub(responses, "rc"),
+            col("rc.survey_id").eq(col("s.id")),
+        )
+}
+
+fn survey_json_from(row: SurveyRow) -> Value {
+    let mut item = row.into_json();
+    parse_json_into(&mut item, "questions_json", "questions");
+    item["anonymous"] = json!(item["anonymous"].as_i64() == Some(1));
+    item["response_count"] = json!(item["response_count"].as_i64().unwrap_or(0));
+    item
+}
+
+pub async fn surveys_list(manage: bool) -> Vec<Value> {
+    let mut query = survey_query().order_by(col("s.id").desc()).limit(100);
+    if !manage {
+        query = query.filter(col("s.status").eq("active"));
+    }
+    query
+        .get::<SurveyRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(survey_json_from)
+        .collect()
+}
+
+pub async fn survey_json(id: i64) -> Value {
+    survey_query()
+        .filter(col("s.id").eq(id))
+        .first::<SurveyRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(survey_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+pub struct NewSurvey<'a> {
+    pub title: &'a str,
+    pub description: &'a str,
+    pub questions_json: String,
+    pub anonymous: bool,
+    pub status: &'a str,
+    pub starts_at: Option<&'a str>,
+    pub ends_at: Option<&'a str>,
+    pub created_by: i64,
+}
+
+pub async fn insert_survey(item: &NewSurvey<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("surveys")
+        .insert_get_id(
+            values! {
+                title: item.title,
+                description: item.description,
+                questions_json: item.questions_json.clone(),
+                anonymous: if item.anonymous { 1i64 } else { 0 },
+                status: item.status,
+                starts_at: item.starts_at,
+                ends_at: item.ends_at,
+                created_by: item.created_by,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn update_survey_status(id: i64, status: &str) -> u64 {
+    db::table("surveys")
+        .filter(col("id").eq(id))
+        .update(values! { status: status, updated_at: now_string() })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn survey_has_responded(survey_id: i64, user_id: i64) -> bool {
+    db::table("survey_responses")
+        .filter(col("survey_id").eq(survey_id) & col("user_id").eq(user_id))
+        .exists()
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn insert_survey_response(
+    survey_id: i64,
+    user_id: Option<i64>,
+    answers_json: String,
+    anonymous: bool,
+) -> Option<i64> {
+    let now = now_string();
+    db::table("survey_responses")
+        .insert_get_id(
+            values! {
+                survey_id: survey_id,
+                user_id: user_id,
+                answers_json: answers_json,
+                anonymous: if anonymous { 1i64 } else { 0 },
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+row!(SurveyResponseRow {
+    id: i64,
+    survey_id: i64,
+    user_id: Option<i64>,
+    employee_name: Option<String>,
+    answers_json: String,
+    anonymous: i64,
+    created_at: Option<String>,
+});
+
+pub async fn survey_responses(survey_id: i64) -> Vec<Value> {
+    db::table("survey_responses as r")
+        .select([
+            "r.id as id",
+            "r.survey_id as survey_id",
+            "r.user_id as user_id",
+            "u.name as employee_name",
+            "r.answers_json as answers_json",
+            "r.anonymous as anonymous",
+            "r.created_at as created_at",
+        ])
+        .left_join("users as u", col("u.id").eq(col("r.user_id")))
+        .filter(col("r.survey_id").eq(survey_id))
+        .order_by(col("r.id").asc())
+        .limit(1000)
+        .get::<SurveyResponseRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| {
+            let mut item = row.into_json();
+            parse_json_into(&mut item, "answers_json", "answers");
+            item["anonymous"] = json!(item["anonymous"].as_i64() == Some(1));
+            if item["anonymous"].as_bool() == Some(true) {
+                // Anonim sungguhan: identitas tidak ikut keluar
+                // walau baris lama sempat menyimpannya.
+                item["user_id"] = Value::Null;
+                item["employee_name"] = Value::Null;
+            }
+            item
+        })
+        .collect()
+}
+
+// ---------- Slip gaji ----------
+
+row!(PayslipRow {
+    id: i64,
+    user_id: i64,
+    employee_name: Option<String>,
+    employee_number: Option<String>,
+    position: Option<String>,
+    period: String,
+    components_json: String,
+    gross_amount: i64,
+    deduction_amount: i64,
+    net_amount: i64,
+    status: String,
+    pay_date: Option<String>,
+    created_by: Option<i64>,
+    published_at: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn payslip_query() -> db::Builder {
+    db::table("payslips as p")
+        .select([
+            "p.id as id",
+            "p.user_id as user_id",
+            "u.name as employee_name",
+            "u.employee_number as employee_number",
+            "u.position as position",
+            "p.period as period",
+            "p.components_json as components_json",
+            "p.gross_amount as gross_amount",
+            "p.deduction_amount as deduction_amount",
+            "p.net_amount as net_amount",
+            "p.status as status",
+            "p.pay_date as pay_date",
+            "p.created_by as created_by",
+            "p.published_at as published_at",
+            "p.created_at as created_at",
+            "p.updated_at as updated_at",
+        ])
+        .join("users as u", col("u.id").eq(col("p.user_id")))
+}
+
+fn payslip_json_from(row: PayslipRow) -> Value {
+    let mut item = row.into_json();
+    parse_json_into(&mut item, "components_json", "components");
+    item
+}
+
+pub async fn payslip_json(id: i64) -> Value {
+    payslip_query()
+        .filter(col("p.id").eq(id))
+        .first::<PayslipRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(payslip_json_from)
+        .unwrap_or_else(|| json!(null))
+}
+
+/// Slip milik karyawan: hanya yang sudah published/paid.
+pub async fn payslips_mine(user_id: i64) -> Vec<Value> {
+    payslip_query()
+        .filter(col("p.user_id").eq(user_id) & col("p.status").is_in(["published", "paid"]))
+        .order_by(col("p.period").desc())
+        .limit(60)
+        .get::<PayslipRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(payslip_json_from)
+        .collect()
+}
+
+pub async fn payslips_admin(period: Option<&str>) -> Vec<Value> {
+    let mut query = payslip_query()
+        .order_by(col("p.period").desc())
+        .order_by(col("u.name").asc())
+        .limit(500);
+    if let Some(period) = period {
+        query = query.filter(col("p.period").eq(period));
+    }
+    query
+        .get::<PayslipRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(payslip_json_from)
+        .collect()
+}
+
+pub struct PayslipInput<'a> {
+    pub user_id: i64,
+    pub period: &'a str,
+    pub components_json: String,
+    pub gross_amount: i64,
+    pub deduction_amount: i64,
+    pub net_amount: i64,
+    pub status: &'a str,
+    pub pay_date: Option<&'a str>,
+    pub created_by: i64,
+}
+
+/// Upsert per (user_id, period): menerbitkan ulang periode yang
+/// sama memperbarui slip, bukan menggandakannya.
+pub async fn upsert_payslip(item: &PayslipInput<'_>) -> Option<i64> {
+    let now = now_string();
+    let published_at = if item.status == "draft" {
+        None
+    } else {
+        Some(now.clone())
+    };
+    let _ = db::table("payslips")
+        .upsert(
+            values! {
+                user_id: item.user_id,
+                period: item.period,
+                components_json: item.components_json.clone(),
+                gross_amount: item.gross_amount,
+                deduction_amount: item.deduction_amount,
+                net_amount: item.net_amount,
+                status: item.status,
+                pay_date: item.pay_date,
+                created_by: item.created_by,
+                published_at: published_at.clone(),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            },
+            ["user_id", "period"],
+            values! {
+                components_json: db::excluded("components_json"),
+                gross_amount: db::excluded("gross_amount"),
+                deduction_amount: db::excluded("deduction_amount"),
+                net_amount: db::excluded("net_amount"),
+                status: db::excluded("status"),
+                pay_date: db::excluded("pay_date"),
+                created_by: db::excluded("created_by"),
+                published_at: published_at,
+                updated_at: now,
+            },
+        )
+        .await;
+    #[derive(db::FromRow)]
+    struct Row {
+        id: i64,
+    }
+    db::table("payslips")
+        .select(["id"])
+        .filter(col("user_id").eq(item.user_id) & col("period").eq(item.period))
+        .first::<Row>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.id)
+}
+
+// ---------- Absen lembur terpisah ----------
+
+row!(OvertimeSessionRow {
+    id: i64,
+    user_id: i64,
+    employee_name: Option<String>,
+    date: String,
+    started_at: Option<String>,
+    finished_at: Option<String>,
+    start_lat: Option<f64>,
+    start_lng: Option<f64>,
+    finish_lat: Option<f64>,
+    finish_lng: Option<f64>,
+    start_selfie_hash: Option<String>,
+    finish_selfie_hash: Option<String>,
+    reason: String,
+    status: String,
+    minutes: i64,
+    amount: i64,
+    overtime_id: Option<i64>,
+    reviewed_by: Option<i64>,
+    reviewer_name: Option<String>,
+    reviewer_position: Option<String>,
+    reviewed_at: Option<String>,
+    review_note: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+fn overtime_session_query() -> db::Builder {
+    db::table("overtime_sessions as s")
+        .select([
+            "s.id as id",
+            "s.user_id as user_id",
+            "u.name as employee_name",
+            "s.date as date",
+            "s.started_at as started_at",
+            "s.finished_at as finished_at",
+            "s.start_lat as start_lat",
+            "s.start_lng as start_lng",
+            "s.finish_lat as finish_lat",
+            "s.finish_lng as finish_lng",
+            "s.start_selfie_hash as start_selfie_hash",
+            "s.finish_selfie_hash as finish_selfie_hash",
+            "s.reason as reason",
+            "s.status as status",
+            "s.minutes as minutes",
+            "s.amount as amount",
+            "s.overtime_id as overtime_id",
+            "s.reviewed_by as reviewed_by",
+            "r.name as reviewer_name",
+            "r.position as reviewer_position",
+            "s.reviewed_at as reviewed_at",
+            "s.review_note as review_note",
+            "s.created_at as created_at",
+            "s.updated_at as updated_at",
+        ])
+        .join("users as u", col("u.id").eq(col("s.user_id")))
+        .left_join("users as r", col("r.id").eq(col("s.reviewed_by")))
+}
+
+pub async fn overtime_session_json(id: i64) -> Value {
+    overtime_session_query()
+        .filter(col("s.id").eq(id))
+        .first::<OvertimeSessionRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| with_decision(r.into_json()))
+        .unwrap_or_else(|| json!(null))
+}
+
+pub async fn overtime_sessions_mine(user_id: i64) -> Vec<Value> {
+    overtime_session_query()
+        .filter(col("s.user_id").eq(user_id))
+        .order_by(col("s.id").desc())
+        .limit(100)
+        .get::<OvertimeSessionRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| with_decision(r.into_json()))
+        .collect()
+}
+
+pub async fn overtime_sessions_pending(actor_id: i64, approve_any: bool) -> Vec<Value> {
+    let mut query = overtime_session_query()
+        .filter(col("s.status").eq("pending"))
+        .order_by(col("s.id").desc())
+        .limit(100);
+    if !approve_any {
+        let subordinates = db::table("users")
+            .select(["id"])
+            .filter(col("supervisor_id").eq(actor_id));
+        query = query.filter(col("s.user_id").is_in(subordinates));
+    }
+    query
+        .get::<OvertimeSessionRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| with_decision(r.into_json()))
+        .collect()
+}
+
+pub async fn active_overtime_session(user_id: i64) -> Value {
+    overtime_session_query()
+        .filter(col("s.user_id").eq(user_id) & col("s.status").eq("active"))
+        .order_by(col("s.id").desc())
+        .first::<OvertimeSessionRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.into_json())
+        .unwrap_or_else(|| json!(null))
+}
+
+pub struct OvertimeSessionStart<'a> {
+    pub user_id: i64,
+    pub date: &'a str,
+    pub started_at: String,
+    pub lat: f64,
+    pub lng: f64,
+    pub selfie_path: &'a str,
+    pub selfie_hash: &'a str,
+    pub reason: &'a str,
+}
+
+pub async fn insert_overtime_session(item: &OvertimeSessionStart<'_>) -> Option<i64> {
+    let now = now_string();
+    db::table("overtime_sessions")
+        .insert_get_id(
+            values! {
+                user_id: item.user_id,
+                date: item.date,
+                started_at: item.started_at.clone(),
+                start_lat: item.lat,
+                start_lng: item.lng,
+                start_selfie_path: item.selfie_path,
+                start_selfie_hash: item.selfie_hash,
+                reason: item.reason,
+                status: "active",
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub struct OvertimeSessionFinish<'a> {
+    pub finished_at: String,
+    pub lat: f64,
+    pub lng: f64,
+    pub selfie_path: &'a str,
+    pub selfie_hash: &'a str,
+    pub minutes: i64,
+    pub amount: i64,
+    pub overtime_id: Option<i64>,
+}
+
+pub async fn finish_overtime_session(id: i64, item: &OvertimeSessionFinish<'_>) -> u64 {
+    db::table("overtime_sessions")
+        .filter(col("id").eq(id) & col("status").eq("active"))
+        .update(values! {
+            finished_at: item.finished_at.clone(),
+            finish_lat: item.lat,
+            finish_lng: item.lng,
+            finish_selfie_path: item.selfie_path,
+            finish_selfie_hash: item.selfie_hash,
+            minutes: item.minutes,
+            amount: item.amount,
+            overtime_id: item.overtime_id,
+            status: "pending",
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn decide_overtime_session(id: i64, status: &str, reviewer_id: i64, note: &str) -> u64 {
+    let now = now_string();
+    db::table("overtime_sessions")
+        .filter(col("id").eq(id) & col("status").eq("pending"))
+        .update(values! {
+            status: status,
+            reviewed_by: reviewer_id,
+            reviewed_at: now.clone(),
+            review_note: note,
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+// ---------- Antrean job / scheduler ----------
+
+row!(JobRow {
+    id: i64,
+    queue: String,
+    kind: String,
+    payload_json: String,
+    status: String,
+    attempts: i64,
+    available_at: Option<String>,
+    locked_at: Option<String>,
+    finished_at: Option<String>,
+    last_error: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+});
+
+const JOB_COLUMNS: [&str; 12] = [
+    "id",
+    "queue",
+    "type as kind",
+    "payload_json",
+    "status",
+    "attempts",
+    "available_at",
+    "locked_at",
+    "finished_at",
+    "last_error",
+    "created_at",
+    "updated_at",
+];
+
+fn job_json_from(row: JobRow) -> Value {
+    let mut item = row.into_json();
+    parse_json_into(&mut item, "payload_json", "payload");
+    item["type"] = item["kind"].clone();
+    item
+}
+
+pub async fn enqueue_job(kind: &str, payload: Value, delay_seconds: i64) -> Option<i64> {
+    let now = now_string();
+    let available = crate::services::clock::format_unix_utc(
+        crate::services::clock::now_unix() + delay_seconds.max(0),
+    );
+    db::table("jobs")
+        .insert_get_id(
+            values! {
+                queue: "default",
+                "type": kind,
+                payload_json: payload.to_string(),
+                status: "pending",
+                attempts: 0i64,
+                available_at: available,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .ok()
+}
+
+pub async fn jobs_list(limit: u64) -> Vec<Value> {
+    db::table("jobs")
+        .select(JOB_COLUMNS)
+        .order_by(col("id").desc())
+        .limit(limit)
+        .get::<JobRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(job_json_from)
+        .collect()
+}
+
+pub async fn job_counts() -> Value {
+    let mut counts = serde_json::Map::new();
+    for status in ["pending", "running", "done", "failed"] {
+        let count = db::table("jobs")
+            .filter(col("status").eq(status))
+            .count()
+            .await
+            .unwrap_or(0);
+        counts.insert(status.to_string(), json!(count));
+    }
+    Value::Object(counts)
+}
+
+/// Ambil job jatuh tempo dan tandai running (klaim satu per satu
+/// agar tick bersamaan tidak memproses job yang sama dua kali:
+/// update bersyarat status pending adalah kuncinya).
+pub async fn claim_due_jobs(limit: u64) -> Vec<Value> {
+    let now = now_string();
+    let candidates = db::table("jobs")
+        .select(JOB_COLUMNS)
+        .filter(
+            col("status").eq("pending")
+                & (col("available_at").is_null() | col("available_at").le(now.as_str())),
+        )
+        .order_by(col("id").asc())
+        .limit(limit)
+        .get::<JobRow>()
+        .await
+        .unwrap_or_default();
+    let mut claimed = Vec::new();
+    for candidate in candidates {
+        let item = job_json_from(candidate);
+        let id = item["id"].as_i64().unwrap_or_default();
+        let attempts = item["attempts"].as_i64().unwrap_or(0) + 1;
+        let updated = db::table("jobs")
+            .filter(col("id").eq(id) & col("status").eq("pending"))
+            .update(values! {
+                status: "running",
+                attempts: attempts,
+                locked_at: now.clone(),
+                updated_at: now.clone(),
+            })
+            .await
+            .unwrap_or(0);
+        if updated == 1 {
+            claimed.push(item);
+        }
+    }
+    claimed
+}
+
+pub async fn finish_job(id: i64, error: Option<&str>) {
+    let now = now_string();
+    let _ = db::table("jobs")
+        .filter(col("id").eq(id))
+        .update(values! {
+            status: if error.is_none() { "done" } else { "failed" },
+            finished_at: now.clone(),
+            last_error: error,
+            updated_at: now,
+        })
+        .await;
+}
+
+/// Pekerjaan scheduler bawaan: hapus token kedaluwarsa/tercabut
+/// lama. Mengembalikan jumlah baris terhapus.
+pub async fn cleanup_expired_tokens() -> u64 {
+    let now = now_string();
+    db::table("tokens")
+        .filter(
+            col("revoked_at").is_not_null()
+                | (col("expires_at").is_not_null() & col("expires_at").le(now.as_str())),
+        )
+        .delete()
+        .await
+        .unwrap_or(0)
+}
+
+/// Tutup survei aktif yang sudah lewat ends_at (tanggal).
+pub async fn close_expired_surveys(today: &str) -> u64 {
+    db::table("surveys")
+        .filter(
+            col("status").eq("active") & col("ends_at").is_not_null() & col("ends_at").lt(today),
+        )
+        .update(values! { status: "closed", updated_at: now_string() })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn overdue_task_count(today: &str) -> i64 {
+    db::table("tasks")
+        .filter(
+            col("deadline").is_not_null()
+                & col("deadline").lt(today)
+                & col("status").is_not_in(["done", "cancelled"]),
+        )
+        .count()
+        .await
+        .unwrap_or(0) as i64
+}
+
+pub async fn overdue_loan_count(today: &str) -> i64 {
+    db::table("asset_loans")
+        .filter(
+            col("status").eq("borrowed") & col("due_at").is_not_null() & col("due_at").lt(today),
+        )
+        .count()
+        .await
+        .unwrap_or(0) as i64
+}
+
+// ---------- Sesi (session manager) ----------
+
+row!(SessionRow {
+    token_hash: String,
+    user_id: i64,
+    device_id: Option<String>,
+    expires_at: Option<String>,
+    last_seen_at: Option<String>,
+    revoked_at: Option<String>,
+    created_at: Option<String>,
+});
+
+/// Daftar sesi pengguna. `session_id` = 16 hex pertama hash token
+/// (cukup untuk mencabut sesi tertentu, tidak bisa dipakai login).
+pub async fn sessions_for_user(user_id: i64, current_token_hash: &str) -> Vec<Value> {
+    db::table("tokens")
+        .select([
+            "token_hash",
+            "user_id",
+            "device_id",
+            "expires_at",
+            "last_seen_at",
+            "revoked_at",
+            "created_at",
+        ])
+        .filter(col("user_id").eq(user_id))
+        .order_by(col("created_at").desc())
+        .limit(50)
+        .get::<SessionRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| {
+            let hash = row.token_hash.clone();
+            let mut item = row.into_json();
+            item["session_id"] = json!(hash.get(..16).unwrap_or(&hash));
+            item["current"] = json!(hash == current_token_hash);
+            item["active"] = json!(item["revoked_at"].is_null());
+            item.as_object_mut().map(|obj| obj.remove("token_hash"));
+            item
+        })
+        .collect()
+}
+
+/// Cabut sesi menurut awalan hash (session_id). Hanya sesi milik
+/// pengguna itu sendiri yang bisa dicabut lewat jalur ini.
+pub async fn revoke_session_by_prefix(user_id: i64, prefix: &str) -> u64 {
+    let now = now_string();
+    db::table("tokens")
+        .filter(
+            col("user_id").eq(user_id)
+                & col("token_hash").like(format!("{prefix}%"))
+                & col("revoked_at").is_null(),
+        )
+        .update(values! { revoked_at: now.clone(), updated_at: now })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn revoke_all_sessions(user_id: i64, except_token_hash: Option<&str>) -> u64 {
+    let now = now_string();
+    let mut query =
+        db::table("tokens").filter(col("user_id").eq(user_id) & col("revoked_at").is_null());
+    if let Some(hash) = except_token_hash {
+        query = query.filter(col("token_hash").ne(hash));
+    }
+    query
+        .update(values! { revoked_at: now.clone(), updated_at: now })
+        .await
+        .unwrap_or(0)
+}
+
+/// Perbarui last_seen token (dipanggil guard auth, best-effort).
+pub async fn touch_token(token_hash: &str) {
+    let _ = db::table("tokens")
+        .filter(col("token_hash").eq(token_hash))
+        .update(values! { last_seen_at: now_string() })
+        .await;
+}
+
+// ---------- Helper generik admin HR ----------
+
+/// Hapus baris resource generik; tabel dibatasi whitelist handler.
+pub async fn delete_by_id(table: &str, id: i64) -> u64 {
+    db::table(table)
+        .filter(col("id").eq(id))
+        .delete()
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn wfh_list_all() -> Vec<Value> {
+    wfh_query()
+        .order_by(col("w.id").desc())
+        .limit(300)
+        .get::<WfhRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| with_decision(r.into_json()))
+        .collect()
+}
+
+pub async fn reimbursements_all() -> Vec<Value> {
+    reimbursement_query()
+        .order_by(col("r.id").desc())
+        .limit(300)
+        .get::<ReimbursementRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(reimbursement_json_from)
+        .collect()
+}
+
+pub async fn documents_all() -> Vec<Value> {
+    document_query()
+        .order_by(col("doc.id").desc())
+        .limit(300)
+        .get::<DocumentRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(document_json_from)
+        .collect()
+}
+
+pub async fn overtime_sessions_all() -> Vec<Value> {
+    overtime_session_query()
+        .order_by(col("s.id").desc())
+        .limit(300)
+        .get::<OvertimeSessionRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| with_decision(r.into_json()))
+        .collect()
+}
+
+pub async fn set_announcement_status(id: i64, status: &str) -> u64 {
+    let published_at = if status == "published" {
+        Some(now_string())
+    } else {
+        None
+    };
+    db::table("announcements")
+        .filter(col("id").eq(id))
+        .update(values! {
+            status: status,
+            published_at: published_at,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn set_announcement_pinned(id: i64, pinned: bool) -> u64 {
+    db::table("announcements")
+        .filter(col("id").eq(id))
+        .update(values! {
+            pinned: if pinned { 1i64 } else { 0 },
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub struct AnnouncementUpdate<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub audience: &'a str,
+    pub division_id: Option<i64>,
+    pub pinned: bool,
+    pub status: &'a str,
+    pub expires_at: Option<&'a str>,
+}
+
+pub async fn update_announcement(id: i64, item: &AnnouncementUpdate<'_>) -> u64 {
+    db::table("announcements")
+        .filter(col("id").eq(id))
+        .update(values! {
+            title: item.title,
+            body: item.body,
+            audience: item.audience,
+            division_id: item.division_id,
+            pinned: if item.pinned { 1i64 } else { 0 },
+            status: item.status,
+            expires_at: item.expires_at,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub struct AssetUpdate<'a> {
+    pub code: &'a str,
+    pub name: &'a str,
+    pub category: &'a str,
+    pub serial_number: &'a str,
+    pub condition: &'a str,
+    pub status: &'a str,
+    pub notes: &'a str,
+}
+
+pub async fn update_asset(id: i64, item: &AssetUpdate<'_>) -> u64 {
+    db::table("assets")
+        .filter(col("id").eq(id))
+        .update(values! {
+            code: item.code,
+            name: item.name,
+            category: item.category,
+            serial_number: item.serial_number,
+            condition: item.condition,
+            status: item.status,
+            notes: item.notes,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub struct SurveyUpdate<'a> {
+    pub title: &'a str,
+    pub description: &'a str,
+    pub questions_json: String,
+    pub anonymous: bool,
+    pub status: &'a str,
+    pub starts_at: Option<&'a str>,
+    pub ends_at: Option<&'a str>,
+}
+
+pub async fn update_survey(id: i64, item: &SurveyUpdate<'_>) -> u64 {
+    db::table("surveys")
+        .filter(col("id").eq(id))
+        .update(values! {
+            title: item.title,
+            description: item.description,
+            questions_json: item.questions_json.clone(),
+            anonymous: if item.anonymous { 1i64 } else { 0 },
+            status: item.status,
+            starts_at: item.starts_at,
+            ends_at: item.ends_at,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn set_payslip_status(id: i64, status: &str) -> u64 {
+    let now = now_string();
+    db::table("payslips")
+        .filter(col("id").eq(id))
+        .update(values! {
+            status: status,
+            published_at: if status == "published" || status == "paid" {
+                Some(now.clone())
+            } else {
+                None
+            },
+            updated_at: now,
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub struct TaskFieldsUpdate<'a> {
+    pub title: &'a str,
+    pub description: &'a str,
+    pub assignee_id: Option<i64>,
+    pub division_id: Option<i64>,
+    pub deadline: Option<&'a str>,
+    pub priority: &'a str,
+    pub status: &'a str,
+    pub progress_percent: i64,
+}
+
+pub async fn update_task_fields(id: i64, item: &TaskFieldsUpdate<'_>) -> u64 {
+    db::table("tasks")
+        .filter(col("id").eq(id))
+        .update(values! {
+            title: item.title,
+            description: item.description,
+            assignee_id: item.assignee_id,
+            division_id: item.division_id,
+            deadline: item.deadline,
+            priority: item.priority,
+            status: item.status,
+            progress_percent: item.progress_percent,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
+pub async fn active_loan_id_for_asset(asset_id: i64) -> Option<i64> {
+    #[derive(db::FromRow)]
+    struct IdRow {
+        id: i64,
+    }
+    db::table("asset_loans")
+        .select(["id"])
+        .filter(col("asset_id").eq(asset_id) & col("status").eq("borrowed"))
+        .order_by(col("id").desc())
+        .first::<IdRow>()
+        .await
+        .ok()
+        .flatten()
+        .map(|row| row.id)
+}

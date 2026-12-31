@@ -1,0 +1,11 @@
+[Unit]
+Description=Jalankan scheduler E-Absensi tiap menit
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=true
+Unit=e-absensi-scheduler.service
+
+[Install]
+WantedBy=timers.target

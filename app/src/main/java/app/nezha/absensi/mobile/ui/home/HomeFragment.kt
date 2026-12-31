@@ -104,6 +104,8 @@ import kotlinx.coroutines.launch
             Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
         binding.quickHistory.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.selectTabPublic(1) }
+        binding.quickHr.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openHrHub(it) }
         binding.approvalCard.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
         binding.approvalBox.setOnClickListener {
@@ -265,9 +267,10 @@ binding.breakSlide.setSlideLoading(false)
         }
         val canApprove = user?.canApprove == true
         binding.quickApproval.setVisibleIfChanged(canApprove)
-        // Spacer memusatkan 3 menu baris kedua; hilang saat Persetujuan tampil (4 menu).
-        binding.quickSpacerStart.setVisibleIfChanged(!canApprove)
-        binding.quickSpacerEnd.setVisibleIfChanged(!canApprove)
+        // Baris kedua kini 4 menu (5 untuk atasan) sejak Menu HR masuk;
+        // spacer pemusat lama tidak dipakai lagi.
+        binding.quickSpacerStart.setVisibleIfChanged(false, animateIn = false)
+        binding.quickSpacerEnd.setVisibleIfChanged(false, animateIn = false)
         binding.approvalCard.setVisibleIfChanged(canApprove && dash.pendingApprovals > 0)
         if (dash.pendingApprovals > 0) binding.approvalText.setTextIfChanged(
             "${dash.pendingApprovals} pengajuan menunggu keputusanmu")

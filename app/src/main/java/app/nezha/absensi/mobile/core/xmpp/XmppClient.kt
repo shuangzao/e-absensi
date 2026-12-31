@@ -1,0 +1,220 @@
+package app.nezha.absensi.mobile.core.xmpp
+
+import android.util.Base64
+import app.nezha.absensi.mobile.data.model.XmppToken
+import java.util.UUID
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+/**
+ * Klien XMPP-over-WebSocket minimal (RFC 7395) tanpa library berat:
+ * framing <open/>, SASL PLAIN (token dari api/xmpp/token sebagai
+ * kata sandi, username = localpart JID), bind resource, presence,
+ * join MUC, kirim/terima stanza <message/>, ping berkala seperlunya.
+ *
+ * Jujur soal batasnya: belum ada stream management (XEP-0198),
+ * MAM/arsip (XEP-0313), carbons, atau OMEMO. Pesan yang diterima
+ * hanya yang tiba selama layar chat terbuka; riwayat lama tidak
+ * dikarang. Bila server menolak auth/bind, status dilaporkan apa
+ * adanya ke UI dan tidak ada pesan palsu yang ditampilkan.
+ */
+class XmppClient(
+    private val http: OkHttpClient = OkHttpClient()
+) {
+    enum class State { IDLE, CONNECTING, AUTHENTICATING, CONNECTED, FAILED, CLOSED }
+
+    data class Incoming(
+        val fromJid: String,
+        val body: String,
+        val groupChat: Boolean,
+        val senderName: String? = null
+    )
+
+    var onState: ((State, String?) -> Unit)? = null
+    var onMessage: ((Incoming) -> Unit)? = null
+
+    @Volatile var state: State = State.IDLE
+        private set
+
+    private var socket: WebSocket? = null
+    private var token: XmppToken? = null
+    private var authenticated = false
+    private var bound = false
+    private val joinedRooms = mutableSetOf<String>()
+
+    fun connect(token: XmppToken) {
+        if (state == State.CONNECTING || state == State.CONNECTED ||
+            state == State.AUTHENTICATING) return
+        this.token = token
+        authenticated = false
+        bound = false
+        setState(State.CONNECTING, null)
+        val request = Request.Builder()
+            .url(token.websocketUrl)
+            .header("Sec-WebSocket-Protocol", "xmpp")
+            .build()
+        socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                sendOpen(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleFrame(webSocket, text)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable,
+                                   response: Response?) {
+                if (state != State.CLOSED) {
+                    setState(State.FAILED,
+                        "Koneksi chat gagal: ${t.message ?: "jaringan"}")
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int,
+                                  reason: String) {
+                if (state != State.CLOSED && state != State.FAILED) {
+                    setState(State.FAILED,
+                        "Koneksi chat tertutup${if (reason.isBlank()) "" else ": $reason"}")
+                }
+            }
+        })
+    }
+
+    fun close() {
+        setState(State.CLOSED, null)
+        runCatching { socket?.send("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>") }
+        runCatching { socket?.close(1000, "bye") }
+        socket = null
+        joinedRooms.clear()
+    }
+
+    /** Gabung room MUC (presence ke room/nick). */
+    fun joinRoom(roomJid: String) {
+        val nick = token?.jid?.substringBefore("@") ?: "karyawan"
+        if (!bound || roomJid in joinedRooms) return
+        joinedRooms += roomJid
+        socket?.send(
+            "<presence to='${escape(roomJid)}/${escape(nick)}'>" +
+                "<x xmlns='http://jabber.org/protocol/muc'/></presence>")
+    }
+
+    /** Kirim pesan; false bila belum terhubung (UI menyimpan draft). */
+    fun sendMessage(toJid: String, body: String, groupChat: Boolean): Boolean {
+        if (state != State.CONNECTED || !bound) return false
+        val type = if (groupChat) "groupchat" else "chat"
+        val id = UUID.randomUUID().toString()
+        return socket?.send(
+            "<message to='${escape(toJid)}' type='$type' id='$id'>" +
+                "<body>${escape(body)}</body></message>") == true
+    }
+
+    private fun sendOpen(webSocket: WebSocket) {
+        val domain = token?.domain ?: return
+        webSocket.send(
+            "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' " +
+                "to='${escape(domain)}' version='1.0'/>")
+    }
+
+    private fun handleFrame(webSocket: WebSocket, text: String) {
+        val frame = text.trim()
+        when {
+            frame.startsWith("<open") -> Unit // menunggu stream features
+            frame.contains("<stream:features") ||
+                frame.contains("<features") -> onFeatures(webSocket, frame)
+            frame.contains("<success") && frame.contains("sasl") -> {
+                authenticated = true
+                // RFC 7395: sesudah SASL sukses, buka stream baru.
+                sendOpen(webSocket)
+            }
+            frame.contains("<failure") && frame.contains("sasl") -> {
+                setState(State.FAILED,
+                    "Server chat menolak token. Coba muat ulang.")
+                runCatching { webSocket.close(1000, "auth failed") }
+            }
+            frame.contains("<iq") && frame.contains("bind") &&
+                frame.contains("result") -> {
+                bound = true
+                webSocket.send("<presence/>")
+                setState(State.CONNECTED, null)
+                joinedRooms.toList().forEach { room ->
+                    joinedRooms.remove(room); joinRoom(room)
+                }
+            }
+            frame.contains("<iq") && frame.contains("error") && !bound -> {
+                setState(State.FAILED, "Server chat menolak sesi ini.")
+            }
+            frame.contains("<message") -> parseMessage(frame)
+            frame.contains("<close") -> {
+                if (state != State.CLOSED) setState(State.FAILED,
+                    "Server chat menutup koneksi.")
+            }
+            else -> Unit
+        }
+    }
+
+    private fun onFeatures(webSocket: WebSocket, frame: String) {
+        val current = token ?: return
+        if (!authenticated) {
+            if (!frame.contains("PLAIN")) {
+                setState(State.FAILED,
+                    "Server chat tidak menawarkan login token (SASL PLAIN).")
+                return
+            }
+            setState(State.AUTHENTICATING, null)
+            val user = current.jid.substringBefore("@")
+            val payload = "\u0000$user\u0000${current.token}"
+            val encoded = Base64.encodeToString(
+                payload.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            webSocket.send(
+                "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' " +
+                    "mechanism='PLAIN'>$encoded</auth>")
+        } else if (!bound && frame.contains("bind")) {
+            val id = UUID.randomUUID().toString()
+            webSocket.send(
+                "<iq type='set' id='$id'>" +
+                    "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>" +
+                    "<resource>e-absensi</resource></bind></iq>")
+        }
+    }
+
+    private fun parseMessage(frame: String) {
+        val body = Regex("<body[^>]*>(.*?)</body>", RegexOption.DOT_MATCHES_ALL)
+            .find(frame)?.groupValues?.get(1)?.let { unescape(it) }
+            ?.takeIf { it.isNotBlank() } ?: return
+        val from = Regex("from=['\"]([^'\"]+)['\"]")
+            .find(frame)?.groupValues?.get(1) ?: return
+        val type = Regex("type=['\"]([^'\"]+)['\"]")
+            .find(frame)?.groupValues?.get(1)
+        val groupChat = type == "groupchat"
+        // MUC: from = room@conference/nick; abaikan pantulan pesan sendiri.
+        val ownNick = token?.jid?.substringBefore("@")
+        val senderNick = from.substringAfter("/", "")
+        if (groupChat && senderNick.isNotBlank() && senderNick == ownNick) return
+        val bareFrom = from.substringBefore("/")
+        // Abaikan pesan dari diri sendiri (chat 1-1).
+        if (!groupChat && bareFrom == token?.jid?.substringBefore("/")) return
+        onMessage?.invoke(Incoming(
+            fromJid = bareFrom,
+            body = body,
+            groupChat = groupChat,
+            senderName = senderNick.takeIf { it.isNotBlank() }
+        ))
+    }
+
+    private fun setState(newState: State, message: String?) {
+        state = newState
+        onState?.invoke(newState, message)
+    }
+
+    private fun escape(value: String): String = value
+        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("'", "&apos;").replace("\"", "&quot;")
+
+    private fun unescape(value: String): String = value
+        .replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&apos;", "'").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&amp;", "&")
+}

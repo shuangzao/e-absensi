@@ -1,8 +1,11 @@
-pub mod cache;
 pub mod auth;
+pub mod cache;
 pub mod clock;
 pub mod db;
 pub mod face;
 pub mod files;
 pub mod geo;
+pub mod ops_log;
+pub mod pdf;
 pub mod push;
+pub mod xmpp;

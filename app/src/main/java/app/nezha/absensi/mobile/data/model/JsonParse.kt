@@ -387,5 +387,153 @@ object JsonParse {
             breakMinutes = data?.long("break_minutes", "total_break_minutes", "istirahat_menit")
         )
     }
+
+    // ---- HR generik v0.2.0 (api/hr/{resource}) ----
+    /**
+     * Item HR toleran alias. [myId]/[canApproveRole] untuk menghitung
+     * tombol Setujui/Tolak bila server tidak mengirim can_approve:
+     * hanya item pending milik orang lain dan role supervisor ke atas.
+     */
+    fun hrItem(o: JsonObject, myId: Long = 0, canApproveRole: Boolean = false): HrItem {
+        val status = o.str("status", "approval_status")
+        val employeeId = o.long("employee_id", "user_id", "requester_id", "owner_id")
+            ?: o.child("employee", "user", "requester")?.long("id")
+        val approver = o.child("approver", "approved_by_user", "decided_by_user")
+        val approverName = o.str("approver_name", "approved_by_name", "decided_by_name")
+            ?: approver?.str("name")
+            ?: o.str("approved_by", "decided_by")?.takeIf { it.any { c -> c.isLetter() } }
+        val approverPosition = o.str("approver_position", "approved_by_position",
+            "approver_jabatan") ?: approver?.str("position", "jabatan", "job_title")
+        val trail = approvalTrail(status, approverName, approverPosition,
+            o.str("approved_at", "decided_at", "approval_at"))
+        val fields = mutableListOf<Pair<String, String>>()
+        fun add(label: String, value: String?) {
+            if (!value.isNullOrBlank()) fields += label to value
+        }
+        add("Karyawan", o.str("employee_name", "requester_name")
+            ?: o.child("employee", "user", "requester")?.str("name"))
+        add("Tanggal", o.str("date", "tanggal", "work_date"))
+        val range = listOfNotNull(o.str("start_date", "from_date", "tanggal_mulai"),
+            o.str("end_date", "to_date", "tanggal_selesai"))
+            .distinct().joinToString(" – ").ifBlank { null }
+        add("Rentang tanggal", range)
+        val timeRange = listOfNotNull(o.str("start_time", "jam_mulai"),
+            o.str("end_time", "jam_selesai"))
+            .joinToString("–").ifBlank { null }
+        add("Jam", timeRange)
+        add("Kategori", o.str("category", "kategori", "type", "jenis"))
+        o.double("amount", "nominal", "total_amount")?.let {
+            add("Nominal", app.nezha.absensi.mobile.core.util.Format.rupiah(it))
+        }
+        o.double("progress_percent", "progress", "percent", "persen")?.let {
+            add("Progress", "${it.toInt()}%")
+        }
+        add("Divisi", o.child("division", "divisi", "department")?.str("name")
+            ?: o.str("division", "division_name", "divisi", "department"))
+        add("Penanggung jawab", o.str("assignee_name", "assigned_to_name")
+            ?: o.child("assignee", "assigned_to")?.str("name"))
+        add("Batas waktu", o.str("due_date", "deadline", "tenggat"))
+        add("Lokasi", o.str("location", "lokasi", "place"))
+        add("Kondisi", o.str("condition", "kondisi"))
+        add("Kode aset", o.str("asset_code", "code", "kode"))
+        add("Keterangan", o.str("description", "deskripsi", "reason", "alasan",
+            "note", "catatan", "body", "isi", "content", "detail"))
+        add("Catatan persetujuan", o.str("approval_note", "decision_note",
+            "reject_reason", "alasan_penolakan"))
+        add("Diajukan", o.str("created_at"))
+        val pending = status?.lowercase() in
+            setOf("pending", "menunggu", "waiting", "pending_approval")
+        val serverCanApprove = o.bool("can_approve", "can_decide", "approvable")
+        return HrItem(
+            id = o.long("id") ?: 0,
+            title = o.str("title", "judul", "name", "nama", "subject") ?: "Tanpa judul",
+            subtitle = o.str("subtitle", "summary", "ringkasan")
+                ?: o.str("description", "deskripsi", "reason", "alasan", "body", "isi"),
+            status = status,
+            employeeId = employeeId,
+            employeeName = o.str("employee_name", "requester_name")
+                ?: o.child("employee", "user", "requester")?.str("name"),
+            approverName = approverName,
+            approverPosition = approverPosition,
+            approvalTrail = trail,
+            createdAt = o.str("created_at"),
+            fileUrl = o.str("file_url", "document_url", "attachment_url",
+                "url", "link", "path"),
+            fileName = o.str("file_name", "document_name", "attachment_name", "filename"),
+            canApprove = serverCanApprove
+                ?: (pending && canApproveRole && employeeId != null && employeeId != myId),
+            fields = fields
+        )
+    }
+
+    /** Jejak keputusan atasan: "Disetujui oleh Nama (Jabatan) · tanggal". */
+    fun approvalTrail(status: String?, approverName: String?,
+                      approverPosition: String?, decidedAt: String? = null): String? {
+        if (approverName.isNullOrBlank()) return null
+        val verb = when (status?.lowercase()) {
+            "approved", "disetujui", "approve", "accepted" -> "Disetujui oleh"
+            "rejected", "ditolak", "reject", "declined" -> "Ditolak oleh"
+            else -> return null
+        }
+        val who = if (approverPosition.isNullOrBlank()) approverName
+            else "$approverName ($approverPosition)"
+        return if (decidedAt.isNullOrBlank()) "$verb $who"
+            else "$verb $who · $decidedAt"
+    }
+
+    fun payslip(o: JsonObject?): Payslip? {
+        if (o == null) return null
+        val base = payroll(o)
+        return Payslip(
+            id = o.long("id") ?: 0,
+            period = o.str("period", "periode", "month", "bulan"),
+            status = o.str("status"),
+            payDate = o.str("pay_date", "paid_at", "tanggal_bayar"),
+            total = base?.total,
+            locked = o.bool("locked", "is_locked", "terkunci")
+                ?: (base?.total == null),
+            pdfUrl = o.str("pdf_url", "download_url", "file_url", "url"),
+            components = base?.components ?: emptyList()
+        )
+    }
+
+    /** {token,jid,websocket_url,domain} boleh terbungkus data/xmpp. */
+    fun xmppToken(root: JsonElement?): XmppToken? {
+        val o = obj(root) ?: return null
+        val data = o.child("data", "xmpp") ?: o
+        val token = data.str("token", "access_token", "jwt") ?: return null
+        val jid = data.str("jid", "user_jid", "username") ?: return null
+        val ws = data.str("websocket_url", "websocket", "ws_url", "url") ?: return null
+        val domain = data.str("domain", "host", "server")
+            ?: jid.substringAfter("@", "").ifBlank { return null }
+        return XmppToken(token, jid, ws, domain)
+    }
+
+    fun xmppContacts(root: JsonElement?): List<XmppContact> {
+        val o = obj(root)
+        val data = o?.child("data") ?: o
+        return array(data, "contacts", "users", "employees", "data")
+            .map {
+                XmppContact(
+                    id = it.long("id", "user_id", "employee_id") ?: 0,
+                    name = it.str("name", "full_name") ?: "",
+                    position = it.str("position", "jabatan", "job_title"),
+                    jid = it.str("jid", "user_jid") ?: ""
+                )
+            }.filter { it.jid.isNotBlank() && it.name.isNotBlank() }
+    }
+
+    fun xmppRooms(root: JsonElement?): List<XmppRoom> {
+        val o = obj(root)
+        val data = o?.child("data") ?: o
+        return array(data, "rooms", "groups", "muc_rooms")
+            .map {
+                XmppRoom(
+                    id = it.long("id") ?: 0,
+                    name = it.str("name", "title", "judul") ?: "",
+                    jid = it.str("jid", "room_jid") ?: ""
+                )
+            }.filter { it.jid.isNotBlank() && it.name.isNotBlank() }
+    }
 }
 

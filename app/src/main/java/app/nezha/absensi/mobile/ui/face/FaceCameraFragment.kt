@@ -124,7 +124,9 @@ import kotlinx.coroutines.launch
             Mode.ENROLL -> {
                 binding.title.text = "Daftar Wajah"
                 binding.subtitle.isVisible = false
-                binding.hint.text = "Posisikan wajah di dalam lingkaran, lalu kedipkan mata"
+                // Foto formal: lurus, mata terbuka, mulut tertutup.
+                binding.hint.text =
+                    "Wajah lurus, mata terbuka, mulut tertutup, lalu kedipkan mata"
                 binding.capture.text = "Daftarkan Wajah Saya"
                 binding.pinBox.isVisible = true
                 binding.pinDivider.isVisible = true
@@ -331,7 +333,9 @@ import kotlinx.coroutines.launch
         val frameH = if (swapped) proxy.width else proxy.height
         detector.process(image)
             .addOnSuccessListener { faces ->
-                val result = FaceTemplate.assess(faces, frameW, frameH)
+                // Daftar/ganti wajah wajib formal; selfie absen tidak.
+                val result = FaceTemplate.assess(faces, frameW, frameH,
+                    formal = mode == Mode.ENROLL)
                 latest = result
                 activity?.runOnUiThread {
                     if (_binding == null || capturing || locking || lockedFile != null) return@runOnUiThread

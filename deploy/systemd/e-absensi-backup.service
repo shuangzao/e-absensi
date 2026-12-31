@@ -1,0 +1,9 @@
+[Unit]
+Description=Backup E-Absensi (SQLite + unggahan + konfigurasi)
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/e-absensi/e-absensi.env
+ExecStart=/opt/e-absensi/deploy/backup.sh

@@ -1,13 +1,30 @@
+import { router } from '@inertiajs/react';
+import { Badge, Button, Card } from '@astryxdesign/core';
 import AdminLayout, { StatusBadge, timeOf } from '../../layouts/AdminLayout.jsx';
 
+const HR_SHORTCUTS = [
+    ['/admin/hr/divisions', 'Divisi', 'Struktur & kepala divisi'],
+    ['/admin/hr/tasks', 'Tugas', 'Penugasan & progres'],
+    ['/admin/hr/announcements', 'Pengumuman', 'Terbit & sematkan'],
+    ['/admin/hr/documents', 'Dokumen', 'Verifikasi berkas karyawan'],
+    ['/admin/hr/reimbursements', 'Reimbursement', 'Klaim & pembayaran'],
+    ['/admin/hr/assets', 'Aset', 'Peminjaman inventaris'],
+    ['/admin/hr/surveys', 'Survei', 'Pertanyaan & respons'],
+    ['/admin/hr/payslips', 'Slip Gaji', 'Periode, terbit, bayar'],
+    ['/admin/hr/wfh', 'WFH', 'Persetujuan kerja dari rumah'],
+    ['/admin/hr/audit', 'Audit', 'Jejak siapa melakukan apa'],
+];
+
 export default function Dashboard({ stats, attendance }) {
+    const pendingApprovals = stats.pending_leave + stats.pending_overtime
+        + (stats.pending_shift_swap ?? 0) + (stats.pending_face_change ?? 0);
     const cards = [
         [stats.total_employees, 'Semua pengguna'],
         [stats.present_today, 'Hadir hari ini'],
         [stats.late_today, 'Telat hari ini'],
         [stats.on_break_now, 'Sedang istirahat'],
         [stats.checked_out_today, 'Sudah pulang'],
-        [stats.pending_leave + stats.pending_overtime + (stats.pending_shift_swap ?? 0) + (stats.pending_face_change ?? 0), 'Approval menunggu'],
+        [pendingApprovals, 'Approval menunggu'],
         [stats.face_enrolled, 'Wajah terdaftar'],
         [stats.device_flagged, 'Perangkat ditandai'],
     ];
@@ -15,12 +32,33 @@ export default function Dashboard({ stats, attendance }) {
         <AdminLayout title="Dashboard" sub={`Tanggal ${stats.date} · bulan ${stats.month}`}>
             <div className="cards">
                 {cards.map(([num, label]) => (
-                    <div className="card" key={label}>
-                        <div className="num">{num}</div>
-                        <div className="label">{label}</div>
-                    </div>
+                    <Card key={label} padding={4}>
+                        <div className="num hr-stat-num">{num}</div>
+                        <div className="label hr-stat-label">{label}</div>
+                    </Card>
                 ))}
             </div>
+
+            <div className="panel">
+                <h2>Modul HR</h2>
+                <div className="hr-shortcuts">
+                    {HR_SHORTCUTS.map(([href, label, desc]) => (
+                        <Card key={href} padding={4}>
+                            <strong>{label}</strong>
+                            <p className="hr-shortcut-desc">{desc}</p>
+                            <Button label="Buka" variant="secondary"
+                                onClick={() => router.visit(href)} />
+                        </Card>
+                    ))}
+                </div>
+                {pendingApprovals > 0 ? (
+                    <p className="hr-summary">
+                        <Badge variant="warning" label={`${pendingApprovals} approval menunggu`} />{' '}
+                        <a className="hr-link" href="/admin/approvals">Tinjau sekarang</a>
+                    </p>
+                ) : null}
+            </div>
+
             <div className="panel">
                 <h2>Absensi hari ini</h2>
                 {attendance.length === 0 ? (

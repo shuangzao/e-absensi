@@ -1,0 +1,17 @@
+[Unit]
+Description=E-Absensi scheduler (sekali jalan, dipicu timer)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=eabsensi
+Group=eabsensi
+WorkingDirectory=/opt/e-absensi
+EnvironmentFile=/etc/e-absensi/e-absensi.env
+# CATATAN: verifikasi nama subcommand scheduler pada biner backend
+# terpasang (./e-absensi-backend --help) sebelum mengaktifkan timer ini.
+ExecStart=/opt/e-absensi/e-absensi-backend schedule:run
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/e-absensi /var/log/e-absensi

@@ -1,6 +1,6 @@
+use crate::models::{Office, User};
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
-use crate::models::{Office, User};
 #[model]
 pub struct Attendance {
     pub id: i64,
@@ -46,6 +46,9 @@ pub struct Attendance {
     pub outside_kind: Option<String>,
     #[default]
     pub outside_minutes: i64,
+    #[default]
+    pub work_mode: String,
+    pub wfh_request_id: Option<i64>,
     #[default]
     pub is_outside_hours: bool,
     pub created_at: Timestamp,

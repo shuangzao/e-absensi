@@ -210,3 +210,167 @@ audience ID token, secret CI Android nilai sama) dan OAuth client
 
 - Package: `app.nezha.absensi.mobile`
 - SHA-1 rilis: `AF:4A:B8:48:71:15:B3:54:18:A5:42:0F:CF:58:36:DA:B2:C2:81:23`
+
+## v0.2.0 — RBAC, divisi, chat, WFH, tugas, HR, slip gaji, operasi
+
+Role kanonik: `owner`, `hr`, `manager`, `supervisor`, `employee`.
+Role lama tetap dibaca (`admin`=owner, `atasan`=supervisor,
+`karyawan`=employee); JSON pengguna memuat `role` tersimpan +
+`role_canonical` + `permissions[]` + `division_id`/`division_name`.
+API/panel admin menerima owner/HR (termasuk admin lama); backup +
+queue hanya owner. Atasan memutuskan bawahan langsung **atau**
+anggota divisi yang ia pimpin (`divisions.supervisor_id`); owner/HR
+memutuskan semua. Setiap keputusan tercatat di `audit_logs` dan
+respons memuat `decision_label` berbentuk
+"Disetujui oleh Nama (Jabatan)".
+
+### Chat ejabberd (XMPP over WebSocket)
+
+| Method | Endpoint | Catatan |
+| --- | --- | --- |
+| GET | `api/chat/token` | JWT HS256 1 jam untuk ejabberd `mod_auth_jwt` (`jwt_jid_field: jid`): `{token, jid: "user-{id}@{XMPP_DOMAIN}", username, domain, websocket_url, muc_domain, expires_at}`. Secret env `XMPP_JWT_SECRET` (fallback `APP_KEY`, min 16 char); belum diisi → 503 `xmpp_not_configured`. Domain env `XMPP_DOMAIN` (bawaan `chat.e-absensi.local`), URL env `XMPP_WEBSOCKET_URL` (bawaan `wss://{domain}/ws`), MUC env `XMPP_MUC_DOMAIN` (bawaan `conference.{domain}`) |
+| GET | `api/chat/contacts` | `{me:{id,jid}, contacts:[karyawan approved + jid, tanpa gaji/telepon], groups:[{id:"all", jid:"perusahaan@conference…"}, {id:division_id, jid:"division-{id}@conference…", member_count, is_member}]}` |
+
+Server ejabberd-nya sendiri (termasuk room MUC + arsip MAM) dideploy
+terpisah; backend hanya menerbitkan token + daftar kontak/grup.
+
+### Divisi, WFH, tugas
+
+| Method | Endpoint | Catatan |
+| --- | --- | --- |
+| GET | `api/divisions` | Daftar divisi + `supervisor_name`, `member_count` |
+| POST | `api/divisions` | Owner/HR: `{name, code?, description?, supervisor_id?}` |
+| POST | `api/divisions/{id}` | Owner/HR: ubah divisi/atasan divisi |
+| POST | `api/divisions/{id}/delete` | Owner/HR; anggota dilepas (`division_id` null) |
+| POST | `api/admin/employees/{id}/division` | Owner/HR: `{division_id}` atau `null`. `POST api/admin/employees/{id}` juga menerima `division_id` + role baru |
+| POST | `api/wfh` | `{start_date, end_date?, reason, location_note?}` maks 31 hari, tumpang tindih pending/disetujui → 409 |
+| GET | `api/wfh` | Pengajuan sendiri + `wfh_approved_today` |
+| GET | `api/wfh/approvals` | Pending untuk approver (atasan: bawahan + anggota divisinya; owner/HR: semua) |
+| POST | `api/wfh/{id}/approve` · `/reject` | `{note?}` → `disetujui`/`ditolak` + `decision_label` + audit + notifikasi. WFH disetujui hari itu: check-in/out melewati geofence kantor (mock/akurasi/timestamp/selfie/wajah/perangkat tetap wajib), absensi tercatat `work_mode:"wfh"`, `wfh_request_id`; dashboard memuat `wfh_approved_today`, `work_mode_today` |
+| POST | `api/tasks` | Atasan+: `{title, description?, assignee_id?/division_id?, deadline?, priority: low/normal/high/urgent}`. Karyawan tujuan harus bawahan/anggota divisi aktor; tugas divisi oleh manager/HR/owner/atasan divisi |
+| GET | `api/tasks?status=` | Tugas terlihat aktor (miliknya, divisinya, yang ia beri; owner/HR semua) |
+| GET | `api/tasks/{id}` | Tugas + `progress_reports` |
+| POST | `api/tasks/{id}/status` | `{status: in_progress/submitted/todo/cancelled, progress_percent?, attachment_*?}` bukti opsional; `done`/`revision` hanya lewat review |
+| POST | `api/tasks/{id}/progress` | `{progress_percent, note, attachment_*?}` laporan progress; mencerminkan progress/status tugas (100% → `submitted`) |
+| GET | `api/tasks/{id}/progress` | Daftar laporan progress |
+| POST | `api/tasks/{id}/review` | Pemberi tugas/atasan: `{decision: approve/revision, rating? 1-5, note?}` → `done`/`revision` + audit |
+| POST | `api/task-progress/{id}/review` | Nilai laporan progress: `{decision: approve/revision, rating?, note?}` |
+
+### Pengumuman, dokumen, reimbursement, aset, survei
+
+| Method | Endpoint | Catatan |
+| --- | --- | --- |
+| GET | `api/announcements` | Untuk semua + divisi aktor, belum kedaluwarsa, pinned dulu. Pengelola melihat semua |
+| POST | `api/announcements` | Manager/HR/owner: `{title, body, division_id?, pinned?, expires_at?}` + notifikasi penerima |
+| POST | `api/announcements/{id}/delete` | Manager/HR/owner |
+| GET | `api/documents` | Dokumen sendiri + `download_url` terproteksi |
+| POST | `api/documents` | `{title, category?, user_id?, expires_at?, attachment_name/mime/base64}` PDF/DOCX/gambar maks 5 MB, disimpan **privat** (bukan `/files` publik). `user_id` lain hanya owner/HR |
+| GET | `api/documents/{id}/download` | Bearer wajib; hanya pemilik atau owner/HR; `cache-control: private, no-store`; tercatat audit |
+| POST | `api/documents/{id}/delete` | Pemilik atau owner/HR |
+| GET | `api/admin/employees/{id}/documents` | Owner/HR |
+| POST | `api/reimbursements` | `{title, category?, amount, expense_date, description?, attachment_*}` bukti struk didukung + ditandai `has_evidence`; tidak wajib karena form Android v0.2.0 belum punya pemilih berkas, atasan menilai flag itu saat persetujuan |
+| GET | `api/reimbursements` | Pengajuan sendiri + status/`decision_label`/`paid_by_label` |
+| GET | `api/reimbursements/approvals` | Pending + disetujui belum dibayar untuk approver |
+| POST | `api/reimbursements/{id}/approve` · `/reject` | Atasan bawahan/divisi atau owner/HR |
+| POST | `api/reimbursements/{id}/pay` | Owner/HR menandai `paid` sesudah disetujui |
+| GET | `api/assets` | Daftar aset + status `available`/`borrowed` |
+| POST | `api/assets` | Manager/HR/owner: `{code, name, category?, serial_number?, condition?, notes?}` |
+| POST | `api/assets/{id}/borrow` | `{user_id?, due_at?, notes?}` pinjam untuk diri sendiri; ke orang lain hanya manager/HR/owner. Aset terpinjam → 409 |
+| GET | `api/asset-loans` | Peminjaman sendiri; manager/HR/owner semua. `overdue:true` bila lewat `due_at` |
+| POST | `api/asset-loans/{id}/return` | `{condition_in?}` peminjam atau manager/HR/owner |
+| GET | `api/surveys` | Survei `active` (pengelola: semua status) + `questions`, `response_count` |
+| POST | `api/surveys` | Manager/HR/owner: `{title, description?, questions:[{id?,text,type:text/choice/multiple_choice/scale/rating/yes_no,options?}], anonymous?, status?, starts_at?, ends_at?}` |
+| POST | `api/surveys/{id}/status` | Manager/HR/owner: `draft`/`active`/`closed` |
+| POST | `api/surveys/{id}/respond` | `{answers:{...}}`. Survei anonim: `user_id` **tidak disimpan**. Non-anonim: satu respons per karyawan (409 bila dobel) |
+| GET | `api/surveys/{id}/responses` | Manager/HR/owner; respons anonim tanpa identitas |
+
+### Slip gaji (PIN + wajah) dan absen lembur terpisah
+
+| Method | Endpoint | Catatan |
+| --- | --- | --- |
+| GET | `api/payslips` | Slip sendiri **metadata saja** (`id, period, status, pay_date, locked:true`); nominal tidak keluar di sini |
+| POST | `api/payslips/{id}/unlock` | `{pin, face_verified:true, liveness:"blink"}` atau `{pin, face_template:[...], liveness:"blink"}`. PIN wajah diverifikasi server. Template wajah bila dikirim dibandingkan server (`face_method:"server_template"`); flag saja dicatat jujur sebagai `client_liveness_flag`. Sukses → slip penuh + audit `payslip.unlock` |
+| POST | `api/payslips/{id}/download` | Gerbang sama → PDF slip gaji dibuat server. **PDF tidak terenkripsi/tidak berpassword**; perlindungan = PIN+wajah+ audit `payslip.download` |
+| GET | `api/admin/payslips?period=YYYY-MM` | Owner/HR: semua slip |
+| POST | `api/admin/payslips` | Owner/HR: `{user_id, period, components:[{name,type:earning/deduction,amount}], status:draft/published/paid, pay_date?}` upsert per karyawan+periode, total dihitung server |
+| POST | `api/overtime-sessions/start` | `{reason, lat, lng, is_mock:false, accuracy?, selfie_base64, face_template, device_id, liveness:"blink"}` mulai absen lembur (selfie+wajah+perangkat wajib, tanpa geofence) |
+| POST | `api/overtime-sessions/finish` | Selesai: durasi server, membuat baris lembur resmi `source:"overtime_session"` pending dengan tarif gaji/173, sesi `pending` |
+| GET | `api/overtime-sessions` | Sesi sendiri + `active` |
+| GET | `api/overtime-sessions/approvals` | Pending untuk approver |
+| POST | `api/overtime-sessions/{id}/approve` · `/reject` | Keputusan sesi disamakan ke baris lembur resmi agar payroll konsisten + audit |
+
+### Wajah formal, sesi, audit, queue/scheduler, backup, HTTPS
+
+- `POST api/face/enroll` kini wajib cek formal dari klien:
+  `formal_checks:{formal_attire, plain_background, face_centered,
+  good_lighting, no_hat?, no_sunglasses?, no_mask?}` (atau array
+  nama cek yang lolos, atau flag level atas; alias Indonesia
+  diterima). Tidak formal/tanpa flag → 422
+  `formal_attire_required`. Ringkasan cek disimpan;
+  `GET api/face/status` memuat `formal_verified`. Server menegakkan
+  flag klien, bukan menilai foto sendiri.
+- Session manager: `GET api/sessions` (daftar sesi, `session_id` =
+  awalan hash, `current`, `last_seen_at`, `expires_at`),
+  `POST api/sessions/rotate` (token baru, lama dicabut),
+  `POST api/sessions/revoke-all {keep_current?}` (bawaan true),
+  `POST api/sessions/{session_id}/revoke`, `POST api/auth/logout`.
+  Token tercabut/kedaluwarsa ditolak guard; `last_seen_at`
+  diperbarui maks 5 menit sekali. Ikatan perangkat tetap seperti
+  sebelumnya (check-in perangkat asing ditolak).
+- `GET api/admin/audit-logs?entity_type=&entity_id=&limit=` owner/HR:
+  jejak `actor_name`, `actor_position`, `decision`, `note`,
+  `decision_label`, waktu. Approval lama (izin/lembur/tukar
+  shift/ganti wajah/absensi) dan semua keputusan v0.2.0 tercatat.
+- Queue/scheduler: `GET api/admin/jobs`, `POST api/admin/jobs
+  {type, payload?, delay_seconds?}` (owner; tipe
+  `cleanup_expired_tokens`, `close_expired_surveys`,
+  `overdue_report`, `backup_database`, `log_event`),
+  `POST api/internal/scheduler/tick` dengan header
+  `X-Scheduler-Secret` = env `SCHEDULER_SECRET` (min 16 char) atau
+  token owner. Tick menjalankan pemeliharaan (hapus token
+  kedaluwarsa, tutup survei lewat tanggal, hitung tugas/pinjaman
+  terlambat) + memproses maks 20 job jatuh tempo. Pasang cron/
+  systemd timer di VPS untuk memanggil tick berkala.
+- Logging terstruktur satu baris JSON ke stdout
+  (`{ts, level, service, event, fields}`) untuk audit/operasi;
+  opsional berkas env `EABSENSI_LOG_FILE`.
+- Backup: `POST api/admin/backup` (owner) menyalin SQLite
+  (+ `-wal`/`-shm`) ke env `EABSENSI_BACKUP_DIR` (bawaan
+  `data/backups`) dan membalas `{filename, size_bytes, sha256}`;
+  `GET api/admin/backups` daftar backup. Database non-SQLite →
+  501 jujur. Backup berkala: job `backup_database` + scheduler.
+- `GET api/health` diperluas: `queue` counts, `xmpp_configured`,
+  `xmpp_domain`, `forwarded_proto`, `https`. `GET
+  api/admin/system/status` owner/HR merangkum hal yang sama +
+  ukuran DB, direktori backup, konfigurasi log/scheduler,
+  keterlambatan.
+- HTTPS: backend **tidak** mengklaim HTTPS live. Pasang TLS di
+  reverse proxy (nginx/Caddy) di depan port backend, teruskan
+  `X-Forwarded-Proto: https`; backend membalas header
+  `Strict-Transport-Security` hanya pada request yang benar-benar
+  datang lewat HTTPS, plus `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` di
+  respons JSON.
+
+### Kontrak generik Android + panel admin HR
+
+Android v0.2.0 dan panel admin Inertia memakai pola generik yang
+memetakan ke handler/repo kanonik di atas (bukan data mock):
+
+| Method | Endpoint | Catatan |
+| --- | --- | --- |
+| GET | `api/xmpp/token` · `api/xmpp/contacts` | Alias `api/chat/*`; contacts juga memuat `rooms` (= `groups`) |
+| GET | `api/hr/{resource}?search=&status=&action=&page=&per_page=` | `{resource, items, data, meta:{total,page,per_page,total_pages}}`. Resource: `wfh`, `tasks`, `progress`, `announcements`, `documents`, `reimbursements`, `assets`, `surveys`, `overtime-attendance`, `divisions`, `payslips`, `audit` (owner/HR saja). Daftar = milik sendiri + antrean persetujuan atasan, flag `can_approve` per item; owner/HR melihat semua (payslips status `published` ditampilkan `issued` untuk panel) |
+| POST | `api/hr/{resource}` | Buat, payload longgar form Android diterima (mis. tugas `due_date`, tanpa penerima = tugas diri sendiri; progress tanpa `task_id` dibuatkan tugas diri sendiri; survei tanpa `questions` = satu pertanyaan dari deskripsi; aset tanpa `code` dibuatkan kode; dokumen tanpa lampiran disimpan sebagai berkas teks keterangan privat; `survey-responses` = jawab survei; `overtime-attendance` = pengajuan lembur manual; `payslips` owner/HR dari `gross_amount`/`deduction_amount` atau `components`) |
+| POST | `api/hr/{resource}/{id}/approve` · `/reject` | `{note?}` keputusan atasan/owner/HR + audit + `decision_label` |
+| POST | `api/hr/{resource}/{id}` | Ubah (panel admin): `divisions`, `announcements`, `assets`, `surveys`, `tasks`, `payslips` |
+| POST | `api/hr/{resource}/{id}/{action}` | `delete` (owner/HR) + aksi khusus: pengumuman `publish`/`archive`/`pin`/`unpin`, aset `loan`/`return`/`maintenance`, survei `activate`/`close`, slip `issue`/`pay`/`pdf`, tugas `complete`, reimbursement `pay` |
+| GET | `api/payslips/{id}/pdf?unlock_token=` | PDF sesudah unlock: `POST api/payslips/{id}/unlock` membalas `unlock_token` berumur 10 menit terikat token sesi pemilik + `pdf_url`. Token salah/kedaluwarsa → 403 `payslip_locked` |
+
+Catatan lain: pengumuman punya `status`
+`draft`/`published`/`archived` (draf tidak terlihat karyawan dan
+tidak dinotifikasi sampai diterbitkan); pendaftaran wajah juga
+menerima flag tunggal Android `formal:true`/`formal_face:true`
+(pose formal divalidasi klien) selain `formal_checks` rinci;
+panel admin boleh memanggil API HR dengan cookie sesi admin
+HttpOnly SameSite=Lax yang sama (hanya akun owner/HR/admin lama).

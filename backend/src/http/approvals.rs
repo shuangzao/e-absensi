@@ -9,16 +9,20 @@ use crate::domain::approval::ApprovalKind;
 use crate::http::handlers::{auth, body_json, err_code, resp, unauthorized};
 
 fn is_approver(user: &serde_json::Value) -> bool {
-    user["role"].as_str() == Some("admin")
-        || user["role"].as_str() == Some("atasan")
+    crate::domain::rbac::Role::parse(user["role"].as_str().unwrap_or_default()).can_approve()
         || user["is_supervisor"].as_bool() == Some(true)
 }
 
 pub async fn list(request: Request) -> Response {
-    let Some(user) = auth(&request).await else { return unauthorized() };
+    let Some(user) = auth(&request).await else {
+        return unauthorized();
+    };
     if !is_approver(&user) {
-        return err_code(403, "approver_only",
-            "Hanya atasan atau admin yang punya daftar approval.");
+        return err_code(
+            403,
+            "approver_only",
+            "Hanya atasan atau admin yang punya daftar approval.",
+        );
     }
     let mut body = approvals::list_pending(
         user["id"].as_i64().unwrap_or_default(),
@@ -30,9 +34,15 @@ pub async fn list(request: Request) -> Response {
 }
 
 async fn decide(request: &Request, approve: bool) -> Response {
-    let Some(user) = auth(request).await else { return unauthorized() };
+    let Some(user) = auth(request).await else {
+        return unauthorized();
+    };
     // /api/approvals/{kind}/{id}/approve|reject
-    let segments: Vec<&str> = request.path().split('/').filter(|v| !v.is_empty()).collect();
+    let segments: Vec<&str> = request
+        .path()
+        .split('/')
+        .filter(|v| !v.is_empty())
+        .collect();
     let (Some(kind_raw), Some(id)) = (
         segments.get(2).copied(),
         segments.get(3).and_then(|v| v.parse::<i64>().ok()),
@@ -40,8 +50,11 @@ async fn decide(request: &Request, approve: bool) -> Response {
         return err_code(404, "not_found", "Pengajuan tidak ditemukan.");
     };
     let Some(kind) = ApprovalKind::parse(kind_raw) else {
-        return err_code(422, "validation",
-            "Jenis approval harus attendance, leave, overtime, shift-swap, atau face-change.");
+        return err_code(
+            422,
+            "validation",
+            "Jenis approval harus attendance, leave, overtime, shift-swap, atau face-change. WFH/reimbursement/lembur terpisah diputuskan di endpoint masing-masing.",
+        );
     };
     let body = body_json(request);
     let note = body["note"].as_str().unwrap_or_default().trim();
@@ -55,11 +68,14 @@ async fn decide(request: &Request, approve: bool) -> Response {
     )
     .await
     {
-        Ok(result) => resp(200, json!({
-            "message": format!("Pengajuan {}.", result["status"].as_str().unwrap_or_default()),
-            "id": id, "kind": kind.as_str(), "status": result["status"],
-            "item": result["item"].clone(),
-        })),
+        Ok(result) => resp(
+            200,
+            json!({
+                "message": format!("Pengajuan {}.", result["status"].as_str().unwrap_or_default()),
+                "id": id, "kind": kind.as_str(), "status": result["status"],
+                "item": result["item"].clone(),
+            }),
+        ),
         Err((status, body)) => resp(status, body),
     }
 }

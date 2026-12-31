@@ -31,6 +31,7 @@ pub mod settings;
 pub mod shift_swaps;
 pub mod stats;
 pub mod users;
+pub mod v020;
 
 /// Sekarang dalam format timestamp tersimpan (UTC, lihat di atas).
 pub fn now_string() -> String {
