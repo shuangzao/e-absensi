@@ -181,12 +181,19 @@ import kotlinx.coroutines.launch
                                 user.address?.takeIf { it.isNotBlank() }
                                     ?: "Belum diisi · ketuk untuk edit")
                             binding.name.setTextIfChanged(user.name.ifBlank { "Pengguna" })
-                            binding.email.setTextIfChanged(user.email.ifBlank { user.username })
-                            binding.phoneLine.isVisible = !user.phone.isNullOrBlank()
-                            binding.phoneLine.setTextIfChanged(user.phone)
-                            binding.roleLine.setTextIfChanged(listOf(user.position, user.division, user.role)
-                                .filter { !it.isNullOrBlank() }.joinToString(" · ")
-                                .ifBlank { "Karyawan" })
+                            // Kartu profil hanya data penting: nama,
+                            // no. induk, jabatan/divisi. Email & nomor
+                            // HP tidak ditampilkan di kartu (tetap bisa
+                            // dilihat/diedit lewat menu & Edit Profil).
+                            // Dedupe case-insensitive agar tidak tampil
+                            // "Karyawan · STAF IT · karyawan".
+                            val seen = mutableSetOf<String>()
+                            binding.roleLine.setTextIfChanged(
+                                listOf(user.position, user.division, user.role)
+                                    .mapNotNull { it?.trim()?.takeIf { v -> v.isNotEmpty() } }
+                                    .filter { seen.add(it.lowercase()) }
+                                    .joinToString(" · ")
+                                    .ifBlank { "Karyawan" })
                             binding.menuOfficeSub.setTextIfChanged(
                                 dash?.office?.name ?: user.officeName ?: "–")
                             val shift = dash?.shift
@@ -396,3 +403,4 @@ import kotlinx.coroutines.launch
         shimmer?.cancel(); super.onDestroyView(); _binding = null
     }
 }
+
