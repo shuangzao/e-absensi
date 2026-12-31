@@ -40,8 +40,7 @@ import kotlinx.coroutines.launch
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         // Kembali dari detail: kartu menyusut pulang, halaman diam.
-        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this))
-            Anim.enter(binding.root)
+        app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this, binding.root)
         binding.list.layoutManager = LinearLayoutManager(requireContext())
         binding.list.adapter = adapter
         binding.swipe.setColorSchemeResources(R.color.accent)
