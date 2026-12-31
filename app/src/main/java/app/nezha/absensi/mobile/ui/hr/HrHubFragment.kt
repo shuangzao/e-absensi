@@ -172,7 +172,7 @@ import kotlinx.coroutines.launch
                     feature.subtitle
                 else -> feature.subtitle
             }
-            setTextAppearance(R.style.Text_Absensi.Caption)
+            setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
             maxLines = 2
             layoutParams = LinearLayout.LayoutParams(
