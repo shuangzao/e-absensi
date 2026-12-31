@@ -254,9 +254,9 @@ import org.osmdroid.views.overlay.Polygon
         collapseSheet()
         if (center && office.lat != null && office.lng != null) {
             val map = binding.mapView
-            map.controller.setZoom(17.0)
-            map.controller.animateTo(GeoPoint(office.lat, office.lng),
-                17.0, 450L, 0, -sheetPeekPx() / 2)
+            map.controller.animateTo(
+                shiftedForSheet(GeoPoint(office.lat, office.lng), 17.0),
+                17.0, 450L)
         }
     }
 
@@ -271,6 +271,17 @@ import org.osmdroid.views.overlay.Polygon
         BottomSheetBehavior.from(binding.officeSheet).peekHeight
             .takeIf { it > 0 } ?: dp(204)
 
+    /** Titik pusat digeser ke selatan sejauh setengah peek sheet, supaya
+     *  titik tujuan tampil di area peta yang terlihat (di atas sheet). */
+    private fun shiftedForSheet(point: GeoPoint, zoom: Double): GeoPoint {
+        val metersPerPixel = 156543.03392 *
+            kotlin.math.cos(Math.toRadians(point.latitude)) /
+            Math.pow(2.0, zoom)
+        val shiftMeters = sheetPeekPx() / 2.0 * metersPerPixel
+        return GeoPoint(point.latitude - shiftMeters / 111_320.0,
+            point.longitude)
+    }
+
     private fun fitMap() {
         if (_binding == null) return
         val points = located(offices)
@@ -279,23 +290,22 @@ import org.osmdroid.views.overlay.Polygon
         if (lat != null && lng != null) points.add(GeoPoint(lat, lng))
         if (points.isEmpty()) return
         val map = binding.mapView
-        // Pusat peta digeser ke atas supaya titik tidak tertutup sheet.
-        val yOffset = -sheetPeekPx() / 2
         map.post {
             if (_binding == null) return@post
             if (points.size == 1) {
-                map.controller.setZoom(16.0)
-                map.controller.animateTo(points.first(), 16.0, 450L, 0, yOffset)
+                map.controller.animateTo(
+                    shiftedForSheet(points.first(), 16.0), 16.0, 450L)
             } else {
                 runCatching {
                     map.zoomToBoundingBox(
                         BoundingBox.fromGeoPoints(points), true, 90)
                     val center = BoundingBox.fromGeoPoints(points).centerWithDateLine
-                    map.controller.animateTo(center, map.zoomLevelDouble,
-                        450L, 0, yOffset)
+                    map.controller.animateTo(
+                        shiftedForSheet(center, map.zoomLevelDouble),
+                        map.zoomLevelDouble, 450L)
                 }.onFailure {
-                    map.controller.setZoom(14.0)
-                    map.controller.animateTo(points.first(), 14.0, 450L, 0, yOffset)
+                    map.controller.animateTo(
+                        shiftedForSheet(points.first(), 14.0), 14.0, 450L)
                 }
             }
         }
