@@ -30,14 +30,14 @@ enum class HrFeature(
     CHAT("chat", "Chat", "Rekan dan grup perusahaan",
         R.drawable.ic_message_circle, null, emptySet()),
     WFH("wfh", "WFH", "Pengajuan kerja dari rumah",
-        R.drawable.ic_home, "wfh", ALL, "Ajukan WFH",
+        R.drawable.ic_home, "wfh", setOf("owner","hr","manager","supervisor","employee"), "Ajukan WFH",
         "Belum ada pengajuan WFH", "Pengajuan WFH kamu tampil di sini."),
     TASKS("tasks", "Tugas", "Tugas dari atasan dan divisi",
         R.drawable.ic_clipboard_list, "tasks",
         setOf("owner", "hr", "manager", "supervisor"), "Buat Tugas",
         "Belum ada tugas", "Tugas yang diberikan tampil di sini."),
     PROGRESS("progress", "Progress", "Laporan progress pekerjaan",
-        R.drawable.ic_trending_up, "progress", ALL, "Kirim Progress",
+        R.drawable.ic_trending_up, "progress", setOf("owner","hr","manager","supervisor","employee"), "Kirim Progress",
         "Belum ada laporan progress", "Laporan progress tampil di sini."),
     ANNOUNCEMENTS("announcements", "Pengumuman", "Info resmi perusahaan",
         R.drawable.ic_megaphone, "announcements",
@@ -50,7 +50,7 @@ enum class HrFeature(
     PAYSLIPS("payslips", "Slip Gaji", "Terkunci wajah dan PIN",
         R.drawable.ic_receipt, null, emptySet()),
     REIMBURSEMENTS("reimbursements", "Reimbursement", "Klaim biaya operasional",
-        R.drawable.ic_wallet, "reimbursements", ALL, "Ajukan Klaim",
+        R.drawable.ic_wallet, "reimbursements", setOf("owner","hr","manager","supervisor","employee"), "Ajukan Klaim",
         "Belum ada klaim", "Pengajuan reimbursement tampil di sini."),
     ASSETS("assets", "Aset", "Aset perusahaan yang kamu pegang",
         R.drawable.ic_package, "assets",
@@ -62,16 +62,13 @@ enum class HrFeature(
         "Belum ada survei", "Survei aktif tampil di sini."),
     OVERTIME_ATTENDANCE("overtime-attendance", "Absen Lembur",
         "Absen khusus jam lembur",
-        R.drawable.ic_timer, "overtime-attendance", ALL, "Absen Lembur",
+        R.drawable.ic_timer, "overtime-attendance", setOf("owner","hr","manager","supervisor","employee"), "Absen Lembur",
         "Belum ada absen lembur", "Catatan absen lembur tampil di sini.");
 
     fun canCreate(user: User?): Boolean =
         user != null && user.normalizedRole in createRoles
 
     companion object {
-        private val ALL =
-            setOf("owner", "hr", "manager", "supervisor", "employee")
-
         fun byKey(key: String?): HrFeature? =
             entries.firstOrNull { it.key == key }
 
