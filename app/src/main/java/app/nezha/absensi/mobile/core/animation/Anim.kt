@@ -14,24 +14,30 @@ object Anim {
     val EASE_OUT = PathInterpolator(0.2f, 0f, 0f, 1f)
     private val easeOut get() = EASE_OUT
     fun press(view: View) {
+        // Pendek dan tanpa overshoot: press lama (90+220ms) menahan
+        // rasa respons tiap ketuk/back dan skala kartu besar memicu
+        // gambar ulang bayangan tiap frame di HP kelas bawah.
         view.animate().cancel()
-        view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90)
+        view.animate().scaleX(0.985f).scaleY(0.985f).setDuration(70)
             .setInterpolator(easeOut).withEndAction {
-                view.animate().scaleX(1f).scaleY(1f).setDuration(220)
-                    .setInterpolator(OvershootInterpolator(1.6f)).start()
+                view.animate().scaleX(1f).scaleY(1f).setDuration(130)
+                    .setInterpolator(easeOut).start()
             }.start()
     }
     fun enter(view: View, delay: Long = 0) {
         view.animate().cancel()
         view.alpha = 0f
-        view.translationY = 14f * view.resources.displayMetrics.density
+        view.translationY = 8f * view.resources.displayMetrics.density
+        // withLayer: alpha+geser satu hierarki dikomposit GPU dari
+        // layer, bukan menggambar ulang seluruh isi tiap frame
+        // (penyebab patah/freeze saat transisi halaman).
         view.animate().alpha(1f).translationY(0f).setStartDelay(delay)
-            .setDuration(240).setInterpolator(easeOut).start()
+            .setDuration(200).setInterpolator(easeOut).withLayer().start()
     }
     fun pop(view: View) {
         view.animate().cancel()
         view.scaleX = 0.92f; view.scaleY = 0.92f; view.alpha = 0f
-        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220)
             .setInterpolator(OvershootInterpolator(1.8f)).start()
     }
     fun pulse(view: View): ObjectAnimator =

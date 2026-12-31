@@ -1,12 +1,13 @@
 package app.nezha.absensi.mobile.ui.common
 
 import android.graphics.Color
+import android.graphics.Path
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
 import androidx.core.app.SharedElementCallback
-import androidx.transition.Fade
+import androidx.transition.PathMotion
 import androidx.transition.Transition
 import app.nezha.absensi.mobile.core.animation.Anim
 import com.google.android.material.transition.MaterialContainerTransform
@@ -33,15 +34,12 @@ object SharedTransition {
 
     /**
      * Durasi tunggal masuk = kembali, tidak ada arah yang lebih cepat.
-     * 280ms: transform container satu layar penuh di HP 32-bit kelas
-     * bawah terasa lag parah pada 360ms (snapshot bitmap besar
-     * diskalakan tiap frame); 280 tetap terbaca mengalir.
+     * 240ms: transform container satu layar penuh di HP 32-bit kelas
+     * bawah terasa patah/freeze pada 280-360ms (snapshot bitmap besar
+     * diskalakan tiap frame); 240 tetap terbaca mengalir dan frame
+     * yang harus digambar lebih sedikit.
      */
-    const val DURATION = 280L
-
-    /** Fade isi non-shared: lebih singkat dari transform, bukan 360ms
-     *  alpha satu layar penuh yang menumpuk beban komposit. */
-    private const val FADE_DURATION = 160L
+    const val DURATION = 240L
 
     /** Halaman tab yang sudah pernah tampil proses ini: kembali/back
      *  tidak mengulang Anim.enter satu layar (penyebab lag saat back). */
@@ -93,17 +91,32 @@ object SharedTransition {
             interpolator = Anim.EASE_OUT
             scrimColor = Color.TRANSPARENT
             setAllContainerColors(containerColor)
-            fadeMode = MaterialContainerTransform.FADE_MODE_IN
+            // FADE_MODE_THROUGH: isi awal memudar ke warna container
+            // lalu isi akhir muncul — hanya satu snapshot yang
+            // dikomposit pada satu waktu. FADE_MODE_IN lama
+            // meng-crossfade dua snapshot satu layar penuh sekaligus
+            // (beban GPU dobel, sumber patah di Infinix).
+            fadeMode = MaterialContainerTransform.FADE_MODE_THROUGH
+            // Tanpa bayangan elevation selama transform: menggambar
+            // ulang shadow container yang diskalakan tiap frame mahal.
+            isElevationShadowEnabled = false
+            startElevation = 0f
+            endElevation = 0f
+            // Jalur lurus, bukan MaterialArcMotion: arc menghitung
+            // kurva + rotasi snapshot tiap frame; lurus lebih ringan
+            // dan arah kembali persis mengikuti jalur masuk.
+            setPathMotion(object : PathMotion() {
+                override fun getPath(
+                    startX: Float, startY: Float, endX: Float, endY: Float
+                ): Path = Path().apply {
+                    moveTo(startX, startY); lineTo(endX, endY)
+                }
+            })
             // Arah ditentukan posisi awal/akhir, bukan ditebak:
             // masuk membesar, kembali menyusut ke kartu asal.
             transitionDirection = MaterialContainerTransform.TRANSITION_DIRECTION_AUTO
             isHoldAtEndEnabled = false
         }
-
-    private fun fade(): Fade = Fade().apply {
-        duration = FADE_DURATION
-        interpolator = Anim.EASE_OUT
-    }
 
     /**
      * Pasang spesifikasi yang sama ke halaman tujuan (masuk + kembali)
@@ -123,13 +136,16 @@ object SharedTransition {
                     override fun onTransitionEnd(t: Transition) = finishReturn(destination)
                 })
             }
-        // Isi non-shared hanya fade dengan durasi/kurva yang sama di
-        // kedua arah — tidak ada slide yang bertabrakan dengan transform.
-        destination.enterTransition = fade()
-        destination.returnTransition = fade()
+        // TANPA fade isi non-shared satu layar penuh: alpha hierarki
+        // utuh bersamaan container transform = komposit dobel dan
+        // frame patah. Container transform (fade-through) sudah
+        // menganimasikan pergantian isi; halaman asal diam di tempat
+        // sampai tertutup, dan saat back langsung utuh lagi.
+        destination.enterTransition = null
+        destination.returnTransition = null
         source?.let {
-            it.exitTransition = fade()
-            it.reenterTransition = fade()
+            it.exitTransition = null
+            it.reenterTransition = null
             installMapping(it)
         }
         installMapping(destination)
@@ -155,8 +171,11 @@ object SharedTransition {
                 for (name in names) {
                     if (sharedElements[name]?.isAttachedToWindow == true) continue
                     val spec = stack.lastOrNull { it.name == name }
-                    val found = findByTransitionName(root, name)
-                        ?: findByTag(root, name)
+                    // Tag deterministik dulu (findViewWithTag bawaan):
+                    // pemetaan dipanggil di tengah transisi, rekursi
+                    // manual seluruh hierarki menahan frame pertama.
+                    val found = root.findViewWithTag<View>(name)
+                        ?: findByTransitionName(root, name)
                         ?: spec?.takeIf {
                             it.sourceClass == fragment.javaClass.name &&
                                 it.sourceViewId != View.NO_ID
@@ -174,9 +193,6 @@ object SharedTransition {
 
     private fun findByTransitionName(root: View, name: String): View? =
         find(root) { it.transitionName == name }
-
-    private fun findByTag(root: View, name: String): View? =
-        find(root) { it.tag == name }
 
     private fun find(root: View, match: (View) -> Boolean): View? {
         if (match(root)) return root
@@ -200,8 +216,17 @@ object SharedTransition {
         root.transitionName = name
         // Tahan sampai root ter-layout supaya transform mulai dari
         // bounds akhir, bukan bounds setengah jadi yang melompat.
+        // Batas 150ms: bila pre-draw tidak kunjung datang (halaman
+        // berat), transisi tetap jalan — tidak membeku menunggu.
         fragment.postponeEnterTransition()
-        root.doOnPreDraw { fragment.startPostponedEnterTransition() }
+        var started = false
+        fun start() {
+            if (started) return
+            started = true
+            if (fragment.isAdded) fragment.startPostponedEnterTransition()
+        }
+        root.doOnPreDraw { start() }
+        root.postDelayed({ start() }, 150)
         return true
     }
 

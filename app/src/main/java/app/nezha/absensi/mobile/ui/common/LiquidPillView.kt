@@ -36,12 +36,18 @@ class LiquidPillView @JvmOverloads constructor(
     private val glossRect = RectF()
 
     init {
-        // Bayangan lembut di bawah kapsul kaca.
-        setLayerType(LAYER_TYPE_SOFTWARE, null)
-        fill.setShadowLayer(
-            6f * resources.displayMetrics.density, 0f,
-            2f * resources.displayMetrics.density,
-            ContextCompat.getColor(context, R.color.glass_shadow))
+        // TANPA LAYER_TYPE_SOFTWARE + shadowLayer: kapsul ini bergerak
+        // dan melar tiap frame saat pindah tab; layer software membuat
+        // kapsul digambar ulang CPU tiap frame (patah di HP 32-bit).
+        // Bayangan cukup dari elevation + outline kapsul (GPU).
+        elevation = 3f * resources.displayMetrics.density
+        outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height,
+                    view.height / 2f)
+            }
+        }
+        clipToOutline = false
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
