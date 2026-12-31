@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
         _binding = FragmentProfileBinding.inflate(inflater, container, false); return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this)) Anim.enter(binding.root)
+        app.nezha.absensi.mobile.ui.common.SharedTransition.enterIfFirst(this, binding.root)
         // Kartu profil overlay di FrameLayout header yang sama dengan hero
         // (layout). JANGAN bringToFront(): di LinearLayout itu memindahkan
         // kartu jadi anak terakhir sehingga kartu turun ke bawah menu.
@@ -156,10 +156,9 @@ import kotlinx.coroutines.launch
                             if (!binding.content.isVisible) {
                                 binding.content.isVisible = true
                                 binding.profileCard.isVisible = true
-                                if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this@ProfileFragment)) {
-                                    Anim.enter(binding.profileCard)
-                                    Anim.enter(binding.content)
-                                }
+                                // Tanpa Anim.enter lagi di sini: root
+                                // sudah enterIfFirst, mengulang animasi
+                                // kartu+konten tiap back membuat lag.
                             }
                             binding.profileCard.isVisible = true
                             val (user, dash) = ui.data
@@ -266,11 +265,18 @@ import kotlinx.coroutines.launch
         render()
         binding.menuTheme.setOnClickListener {
             Anim.press(it)
+            // Tangkap context SEBELUM apply{}: di dalam apply, receiver
+            // terdekat adalah PickerSheet, jadi requireContext() di
+            // onPick menunjuk sheet yang sudah ter-dismiss/detach saat
+            // callback jalan -> IllegalStateException "Fragment not
+            // attached to a context" (Sentry ABSENSI-ANDROID-1, force
+            // close saat klik ubah tema).
+            val appContext = requireContext().applicationContext
             PickerSheet().apply {
                 sheetTitle = "Mode Tampilan"
                 compact = true
                 selectedIndex = listOf("light", "dark", "system")
-                    .indexOf(AppPrefs.themeMode(requireContext()))
+                    .indexOf(AppPrefs.themeMode(appContext))
                 items = listOf(
                     "Terang" to "Latar putih, teks hitam",
                     "Gelap" to "Latar hitam, teks putih",
@@ -281,8 +287,8 @@ import kotlinx.coroutines.launch
                     app.nezha.absensi.mobile.R.drawable.ic_settings)
                 onPick = { index ->
                     val mode = listOf("light", "dark", "system")[index]
-                    if (mode != AppPrefs.themeMode(requireContext())) {
-                        AppPrefs.setThemeMode(requireContext(), mode)
+                    if (mode != AppPrefs.themeMode(appContext)) {
+                        AppPrefs.setThemeMode(appContext, mode)
                     } else render()
                 }
             }.show(parentFragmentManager, "theme-picker")
