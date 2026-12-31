@@ -42,7 +42,7 @@ class AttachmentField(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
-        setBackgroundResource(R.drawable.bg_input)
+        applyThreadsInputContainer()
         setPadding(dp(14), dp(12), dp(14), dp(12))
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
