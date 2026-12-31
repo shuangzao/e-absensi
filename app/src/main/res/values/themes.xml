@@ -11,6 +11,29 @@
         <item name="colorOnSurface">@color/text</item>
         <item name="colorSurfaceVariant">@color/surface2</item>
         <item name="colorOutline">@color/hairline</item>
+        <!-- Token standar Material/Threads: background != surface !=
+             surfaceVariant, teks on*, outline hairline. Card memakai
+             surface sehingga jelas beda dari background halaman. -->
+        <item name="colorBackground">@color/bg</item>
+        <item name="colorOnBackground">@color/text</item>
+        <item name="colorSurfaceContainerLowest">@color/bg</item>
+        <item name="colorSurfaceContainerLow">@color/surface</item>
+        <item name="colorSurfaceContainer">@color/surface</item>
+        <item name="colorSurfaceContainerHigh">@color/surface2</item>
+        <item name="colorSurfaceContainerHighest">@color/surface3</item>
+        <item name="colorOnSurfaceVariant">@color/muted</item>
+        <item name="colorOutlineVariant">@color/hairline</item>
+        <item name="colorPrimaryContainer">@color/surface2</item>
+        <item name="colorOnPrimaryContainer">@color/text</item>
+        <item name="colorSecondary">@color/muted</item>
+        <item name="colorOnSecondary">@color/bg</item>
+        <item name="colorTertiary">@color/text</item>
+        <item name="colorOnTertiary">@color/bg</item>
+        <item name="colorError">@color/live</item>
+        <item name="android:colorForeground">@color/text</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:textColorHint">@color/faint</item>
         <!-- Semua MaterialButton (termasuk di bottom sheet) memakai gaya
              ini secara global. Tanpa ini, tint bawaan Material3 menimpa
              background hitam sehingga teks putih tak terlihat di atas

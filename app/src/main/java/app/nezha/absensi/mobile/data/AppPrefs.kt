@@ -37,6 +37,23 @@ object AppPrefs {
     fun setReminderEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("reminder_enabled", enabled).apply()
     }
+    /** Menit sebelum jam shift pengingat berbunyi (slider profil, 5-60). */
+    fun reminderLeadMinutes(context: Context): Int =
+        prefs(context).getInt("reminder_lead_minutes", 15).coerceIn(5, 60)
+    fun setReminderLeadMinutes(context: Context, minutes: Int) {
+        prefs(context).edit()
+            .putInt("reminder_lead_minutes", minutes.coerceIn(5, 60)).apply()
+    }
+    fun reminderForCheckIn(context: Context): Boolean =
+        prefs(context).getBoolean("reminder_check_in", true)
+    fun reminderForCheckOut(context: Context): Boolean =
+        prefs(context).getBoolean("reminder_check_out", true)
+    fun setReminderForCheckIn(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("reminder_check_in", enabled).apply()
+    }
+    fun setReminderForCheckOut(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("reminder_check_out", enabled).apply()
+    }
     fun notificationAsked(context: Context): Boolean =
         prefs(context).getBoolean("notif_asked", false)
     fun setNotificationAsked(context: Context) {

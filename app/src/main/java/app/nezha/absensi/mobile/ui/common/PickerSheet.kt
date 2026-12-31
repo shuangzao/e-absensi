@@ -13,6 +13,8 @@ class PickerSheet : AppSheet() {
     var emptyMessage: String = "Tidak ada pilihan tersedia."
     var onPick: ((Int) -> Unit)? = null
     var icons: List<Int> = emptyList()
+    /** Indeks terpilih: ditandai radio Threads teranimasi; -1 = tanpa tanda. */
+    var selectedIndex: Int = -1
     private var _binding: BottomSheetPickerBinding? = null
     private val binding get() = _binding!!
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -29,7 +31,8 @@ class PickerSheet : AppSheet() {
         }
         items.forEachIndexed { index, (title, subtitle) ->
             ActionRows.add(binding.rows, icons.getOrElse(index) { R.drawable.ic3d_person }, title, subtitle,
-                onClick = { dismiss(); onPick?.invoke(index) })
+                onClick = { dismiss(); onPick?.invoke(index) },
+                selected = if (selectedIndex >= 0) index == selectedIndex else null)
         }
     }
     override fun onDestroyView() { super.onDestroyView(); _binding = null }

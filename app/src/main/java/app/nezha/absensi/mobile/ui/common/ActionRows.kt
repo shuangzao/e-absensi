@@ -14,7 +14,7 @@ object ActionRows {
         status: String? = null,
         approveLabel: String? = null, rejectLabel: String? = null,
         onApprove: (() -> Unit)? = null, onReject: (() -> Unit)? = null,
-        onClick: (() -> Unit)? = null
+        onClick: (() -> Unit)? = null, selected: Boolean? = null
     ) {
         val row = ItemActionBinding.inflate(
             LayoutInflater.from(container.context), container, false)
@@ -22,6 +22,10 @@ object ActionRows {
         row.title.text = title
         row.subtitle.text = subtitle
         row.subtitle.isVisible = subtitle.isNotBlank()
+        if (selected != null) {
+            row.radio.isVisible = true
+            row.radio.setChecked(selected, animate = true)
+        }
         row.status.isVisible = !status.isNullOrBlank()
         row.status.text = status
         val hasActions = onApprove != null || onReject != null

@@ -7,8 +7,8 @@ import android.os.Build
 import app.nezha.absensi.mobile.data.AppPrefs
 import java.util.Calendar
 
-/** Pengingat absen harian: 15 menit sebelum jam masuk dan 10 menit
- *  sebelum jam pulang, dari jam shift dashboard yang disimpan di prefs.
+/** Pengingat absen harian: sejumlah menit (slider profil, default 15)
+ *  sebelum jam masuk/pulang sesuai checkbox, dari jam shift di prefs.
  *  Alarm dijadwal ulang tiap dashboard segar, setelah alarm berbunyi,
  *  dan setelah HP menyala (BootReceiver). */
 object ReminderScheduler {
@@ -17,15 +17,16 @@ object ReminderScheduler {
     const val KIND_OUT = "out"
     private const val REQ_IN = 7101
     private const val REQ_OUT = 7102
-    private const val BEFORE_IN_MINUTES = 15
-    private const val BEFORE_OUT_MINUTES = 10
 
     fun schedule(context: Context) {
         val app = context.applicationContext
         cancel(app)
         if (!AppPrefs.reminderEnabled(app)) return
-        scheduleOne(app, KIND_IN, REQ_IN, AppPrefs.shiftStart(app), BEFORE_IN_MINUTES)
-        scheduleOne(app, KIND_OUT, REQ_OUT, AppPrefs.shiftEnd(app), BEFORE_OUT_MINUTES)
+        val lead = AppPrefs.reminderLeadMinutes(app)
+        if (AppPrefs.reminderForCheckIn(app))
+            scheduleOne(app, KIND_IN, REQ_IN, AppPrefs.shiftStart(app), lead)
+        if (AppPrefs.reminderForCheckOut(app))
+            scheduleOne(app, KIND_OUT, REQ_OUT, AppPrefs.shiftEnd(app), lead)
     }
     fun cancel(context: Context) {
         val app = context.applicationContext

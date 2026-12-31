@@ -266,6 +266,8 @@ import kotlinx.coroutines.launch
             Anim.press(it)
             PickerSheet().apply {
                 sheetTitle = "Mode Tampilan"
+                selectedIndex = listOf("light", "dark", "system")
+                    .indexOf(AppPrefs.themeMode(requireContext()))
                 items = listOf(
                     "Terang" to "Latar putih, teks hitam",
                     "Gelap" to "Latar hitam, teks putih",
@@ -287,7 +289,9 @@ import kotlinx.coroutines.launch
      *  minta izin notifikasi saat dinyalakan. */
     private fun setupReminderToggle() {
         val context = requireContext()
-        binding.reminderSwitch.isChecked = AppPrefs.reminderEnabled(context)
+        binding.reminderSwitch.setChecked(
+            AppPrefs.reminderEnabled(context), animate = false)
+        setupReminderOptions()
         updateReminderSub()
         binding.reminderSwitch.setOnCheckedChangeListener { _, checked ->
             AppPrefs.setReminderEnabled(context, checked)
@@ -306,17 +310,77 @@ import kotlinx.coroutines.launch
                 AppToast.show(binding.root, "Pengingat absen dimatikan")
             }
             updateReminderSub()
+            renderReminderOptions(animate = true)
         }
         binding.menuReminder.setOnClickListener {
             Anim.press(it)
             binding.reminderSwitch.isChecked = !binding.reminderSwitch.isChecked
         }
     }
+    /** Slider menit + checkbox masuk/pulang (komponen Threads custom):
+     *  tersimpan di prefs dan alarm dijadwal ulang seketika. Minimal satu
+     *  checkbox harus aktif — validasi mengembalikan centang terakhir. */
+    private fun setupReminderOptions() {
+        val context = requireContext()
+        val slider = binding.reminderLeadSlider
+        slider.minValue = 5; slider.maxValue = 60; slider.stepValue = 5
+        slider.setValue(AppPrefs.reminderLeadMinutes(context), animate = false)
+        binding.reminderLeadLabel.setTextIfChanged(
+            "${AppPrefs.reminderLeadMinutes(context)} menit")
+        slider.onValueChanged = { minutes, _ ->
+            binding.reminderLeadLabel.setTextIfChanged("$minutes menit")
+        }
+        slider.onValueChangeFinished = { minutes ->
+            AppPrefs.setReminderLeadMinutes(context, minutes)
+            if (AppPrefs.reminderEnabled(context))
+                ReminderScheduler.schedule(context)
+            updateReminderSub()
+        }
+        binding.reminderInCheck.setChecked(
+            AppPrefs.reminderForCheckIn(context), animate = false)
+        binding.reminderOutCheck.setChecked(
+            AppPrefs.reminderForCheckOut(context), animate = false)
+        fun onCheckChanged(isIn: Boolean, checked: Boolean) {
+            val other = if (isIn) AppPrefs.reminderForCheckOut(context)
+                else AppPrefs.reminderForCheckIn(context)
+            if (!checked && !other) {
+                // Validasi: pengingat wajib untuk minimal satu arah.
+                if (isIn) binding.reminderInCheck.setCheckedSilently(true)
+                else binding.reminderOutCheck.setCheckedSilently(true)
+                AppToast.show(binding.root,
+                    "Minimal satu pengingat harus aktif", success = false)
+                return
+            }
+            if (isIn) AppPrefs.setReminderForCheckIn(context, checked)
+            else AppPrefs.setReminderForCheckOut(context, checked)
+            if (AppPrefs.reminderEnabled(context))
+                ReminderScheduler.schedule(context)
+        }
+        binding.reminderInCheck.setOnCheckedChangeListener { _, c ->
+            onCheckChanged(true, c) }
+        binding.reminderOutCheck.setOnCheckedChangeListener { _, c ->
+            onCheckChanged(false, c) }
+        binding.reminderInRow.setOnClickListener {
+            binding.reminderInCheck.toggle() }
+        binding.reminderOutRow.setOnClickListener {
+            binding.reminderOutCheck.toggle() }
+        renderReminderOptions(animate = false)
+    }
+    private fun renderReminderOptions(animate: Boolean) {
+        val context = context ?: return
+        val show = AppPrefs.reminderEnabled(context)
+        val options = binding.reminderOptions
+        if (show && !options.isVisible) {
+            options.isVisible = true
+            if (animate) Anim.enter(options)
+        } else if (!show) options.isVisible = false
+    }
     private fun updateReminderSub() {
         val context = context ?: return
         binding.menuReminderSub.setTextIfChanged(
             if (AppPrefs.reminderEnabled(context))
-                "Aktif · ${AppPrefs.shiftText(context)}"
+                "Aktif · ${AppPrefs.reminderLeadMinutes(context)} menit sebelum · " +
+                    AppPrefs.shiftText(context)
             else "Nonaktif")
     }
     override fun onDestroyView() {
