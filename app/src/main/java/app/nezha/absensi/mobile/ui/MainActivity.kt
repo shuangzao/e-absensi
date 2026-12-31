@@ -58,6 +58,8 @@ import retrofit2.HttpException
     @Inject lateinit var repo: Repository
     private lateinit var binding: ActivityMainBinding
     private var currentTab = -1
+    /** Tab sebelum recreate (mis. ganti theme): kembali ke tab yang sama, bukan Home. */
+    private var restoredTab = -1
     /** Riwayat tab untuk back pintar (tab sebelumnya, lalu Home). */
     private val tabHistory = mutableListOf<Int>()
     private var lastBackAt = 0L
@@ -77,6 +79,7 @@ import retrofit2.HttpException
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         splash.setKeepOnScreenCondition { gateChecking }
+        restoredTab = savedInstanceState?.getInt(KEY_TAB, -1) ?: -1
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.navHome.setOnClickListener { selectTab(0) }
@@ -96,6 +99,10 @@ import retrofit2.HttpException
         handlePushIntent(intent)
         setupBackNavigation()
         checkAuth()
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_TAB, currentTab)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -272,7 +279,8 @@ import retrofit2.HttpException
         gateChecking = false
         binding.gate.isVisible = false
         binding.bottomNav.isVisible = true
-        selectTab(0, force = true)
+        selectTab(if (restoredTab in 0..4) restoredTab else 0, force = true)
+        restoredTab = -1
         Updater.check(this, lifecycleScope, supportFragmentManager)
         maybeRequestNotificationPermission()
         // Daftarkan token FCM perangkat ini ke akun yang sedang masuk.
@@ -519,6 +527,7 @@ import retrofit2.HttpException
     }
     companion object {
         const val EXTRA_WIDGET_ACTION = "open_action"
+        private const val KEY_TAB = "current_tab"
         const val ACTION_ATTENDANCE = "attendance"
         const val ACTION_BREAK = "break"
     }
