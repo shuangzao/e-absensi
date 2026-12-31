@@ -26,7 +26,7 @@ object Anim {
         view.alpha = 0f
         view.translationY = 14f * view.resources.displayMetrics.density
         view.animate().alpha(1f).translationY(0f).setStartDelay(delay)
-            .setDuration(320).setInterpolator(easeOut).start()
+            .setDuration(240).setInterpolator(easeOut).start()
     }
     fun pop(view: View) {
         view.animate().cancel()
