@@ -34,7 +34,7 @@ jobs:
         run: |
           chmod +x gradlew
           set +e
-          ./gradlew assembleRelease lintRelease --console=plain 2>&1 | tee /tmp/build.log
+          ./gradlew assembleRelease lintRelease testDebugUnitTest --console=plain 2>&1 | tee /tmp/build.log
           CODE=${PIPESTATUS[0]}
           if [ $CODE -ne 0 ]; then
             grep -E "^e: |error:|warning: .*\[|FAILED|Lint found|Execution failed|What went wrong" -A2 /tmp/build.log | head -60 | while IFS= read -r line; do
