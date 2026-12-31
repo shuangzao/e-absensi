@@ -6,6 +6,7 @@ import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Header
 import retrofit2.http.Query
 import retrofit2.http.Streaming
 import okhttp3.ResponseBody
@@ -70,7 +71,9 @@ interface Api {
     /** Daftar resource HR: wfh/tasks/progress/announcements/documents/
      *  reimbursements/assets/surveys/overtime-attendance/dll. */
     @GET("api/hr/{resource}") suspend fun hrList(
-        @Path("resource") resource: String): JsonElement
+        @Path("resource") resource: String,
+        @Query("page") page: Int = 1,
+        @Query("per_page") perPage: Int = 100): JsonElement
     @POST("api/hr/{resource}") suspend fun hrCreate(
         @Path("resource") resource: String, @Body body: JsonObject): JsonElement
     @POST("api/hr/{resource}/{id}/approve") suspend fun hrApprove(
@@ -86,9 +89,19 @@ interface Api {
     @POST("api/payslips/{id}/unlock") suspend fun payslipUnlock(
         @Path("id") id: Long, @Body body: JsonObject): JsonElement
     /** Unduh PDF slip sesudah unlock (token unlock bila server minta). */
+    /** PDF hanya diunduh dalam app (bearer sesi + unlock_token);
+     *  tidak pernah dibuka lewat browser tanpa header (pasti 401). */
     @Streaming @GET("api/payslips/{id}/pdf") suspend fun payslipPdf(
         @Path("id") id: Long,
-        @Query("unlock_token") unlockToken: String? = null): ResponseBody
+        @Query("unlock_token") unlockToken: String? = null,
+        @Header("X-Unlock-Token") unlockHeader: String? = null): ResponseBody
+
+    // ---- absen lembur sesi (selfie wajah + GPS) ----
+    @POST("api/overtime-sessions/start") suspend fun overtimeSessionStart(
+        @Body body: JsonObject): JsonElement
+    @POST("api/overtime-sessions/finish") suspend fun overtimeSessionFinish(
+        @Body body: JsonObject): JsonElement
+    @GET("api/overtime-sessions") suspend fun overtimeSessions(): JsonElement
 
     // ---- chat XMPP ----
     /** {token,jid,websocket_url,domain}. */

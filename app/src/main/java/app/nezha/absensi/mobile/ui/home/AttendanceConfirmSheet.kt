@@ -15,6 +15,8 @@ import app.nezha.absensi.mobile.data.model.Office
 import app.nezha.absensi.mobile.data.model.Shift
 import app.nezha.absensi.mobile.ui.common.AppToast
 import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import app.nezha.absensi.mobile.databinding.BottomSheetAttendanceBinding
 import app.nezha.absensi.mobile.ui.common.AppSheet
@@ -27,13 +29,37 @@ import java.io.File
 /** Konfirmasi absen: selfie + lokasi + status geofence + catatan,
  *  sebelum dikirim ke server. */
 class AttendanceConfirmSheet : AppSheet() {
-    var checkIn: Boolean = true
-    var fix: Fix? = null
-    var office: Office? = null
-    var shift: Shift? = null
-    var isHoliday: Boolean = false
-    var holidayName: String? = null
-    var selfieFile: File? = null
+    // Konfigurasi di arguments: recreate tidak mengubah mode absen.
+    var checkIn: Boolean
+        get() = args().getBoolean("check_in", true)
+        set(v) { args().putBoolean("check_in", v) }
+    var fix: Fix?
+        get() = args().getString("fix")?.let {
+            runCatching { com.google.gson.Gson().fromJson(it, Fix::class.java) }
+                .getOrNull() }
+        set(v) { args().putString("fix",
+            v?.let { com.google.gson.Gson().toJson(it) }) }
+    var office: Office?
+        get() = args().getString("office")?.let {
+            runCatching { com.google.gson.Gson().fromJson(it, Office::class.java) }
+                .getOrNull() }
+        set(v) { args().putString("office",
+            v?.let { com.google.gson.Gson().toJson(it) }) }
+    var shift: Shift?
+        get() = args().getString("shift")?.let {
+            runCatching { com.google.gson.Gson().fromJson(it, Shift::class.java) }
+                .getOrNull() }
+        set(v) { args().putString("shift",
+            v?.let { com.google.gson.Gson().toJson(it) }) }
+    var isHoliday: Boolean
+        get() = args().getBoolean("holiday")
+        set(v) { args().putBoolean("holiday", v) }
+    var holidayName: String?
+        get() = args().getString("holiday_name")
+        set(v) { args().putString("holiday_name", v) }
+    var selfieFile: File?
+        get() = args().getString("selfie")?.let { File(it) }
+        set(v) { args().putString("selfie", v?.absolutePath) }
     var onSubmit: ((note: String?, outsideReason: String?) -> Unit)? = null
     var onRetake: (() -> Unit)? = null
     private var _binding: BottomSheetAttendanceBinding? = null
@@ -48,8 +74,24 @@ class AttendanceConfirmSheet : AppSheet() {
         binding.timeLine.text = "${Format.todayLong()} · ${Format.timeNow()}"
         binding.submit.text = if (checkIn) "Kirim Absen Masuk" else "Kirim Absen Pulang"
         selfieFile?.takeIf { it.exists() }?.let { file ->
-            BitmapFactory.decodeFile(file.absolutePath)?.let { bmp ->
-                binding.selfie.setImageBitmap(bmp); Anim.pop(binding.selfie)
+            // Decode foto di background agar sheet mulus di Infinix.
+            viewLifecycleOwner.lifecycleScope.launch {
+                val bmp = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.IO) {
+                    val bounds = BitmapFactory.Options()
+                        .apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 480 &&
+                        bounds.outHeight / (sample * 2) >= 480) sample *= 2
+                    BitmapFactory.decodeFile(file.absolutePath,
+                        BitmapFactory.Options()
+                            .apply { inSampleSize = sample })
+                }
+                if (_binding != null && bmp != null) {
+                    binding.selfie.setImageBitmap(bmp)
+                    Anim.pop(binding.selfie)
+                }
             }
         }
         val f = fix
@@ -86,7 +128,11 @@ class AttendanceConfirmSheet : AppSheet() {
         binding.note.clearErrorOnType()
         binding.outsideReason.clearErrorOnType()
         renderOutsideWarning()
-        binding.retake.setOnClickListener { Anim.press(it); dismiss(); onRetake?.invoke() }
+        binding.retake.setOnClickListener {
+            Anim.press(it)
+            if (onRetake == null) callbackLost()
+            else { dismiss(); onRetake?.invoke() }
+        }
         binding.submit.setOnClickListener {
             Anim.press(it)
             val note = binding.note.text.toString().trim().ifBlank { null }
@@ -97,6 +143,7 @@ class AttendanceConfirmSheet : AppSheet() {
                         "Alasan absen di luar jam"))) return@setOnClickListener
             if (!binding.note.check(Validate.note(note.orEmpty())))
                 return@setOnClickListener
+            if (onSubmit == null) { callbackLost(); return@setOnClickListener }
             setSubmitting(true); onSubmit?.invoke(note, outsideReason)
         }
     }

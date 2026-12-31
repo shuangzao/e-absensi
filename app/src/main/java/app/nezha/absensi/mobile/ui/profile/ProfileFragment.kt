@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.profile
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -110,7 +111,7 @@ import kotlinx.coroutines.launch
                         (activity as? MainActivity)?.onLoggedOut()
                     }
                 }
-            }.show(parentFragmentManager, "logout")
+            }.showSafe(parentFragmentManager, "logout")
         }
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -256,7 +257,7 @@ import kotlinx.coroutines.launch
                     }
                 }
             }
-        }.show(parentFragmentManager, "edit-profile")
+        }.showSafe(parentFragmentManager, "edit-profile")
     }
     /** Pengaturan Mode Tampilan: Terang / Gelap / Mengikuti sistem.
      *  Pilihan tersimpan dan langsung diterapkan (activity recreate). */
@@ -298,7 +299,7 @@ import kotlinx.coroutines.launch
                         AppPrefs.setThemeMode(appContext, mode)
                     } else render()
                 }
-            }.show(parentFragmentManager, "theme-picker")
+            }.showSafe(parentFragmentManager, "theme-picker")
         }
     }
     /** Toggle pengingat absen: simpan prefs, jadwalkan/batalkan alarm,

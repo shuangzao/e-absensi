@@ -11,7 +11,7 @@
                 android:background="@drawable/bg_chip" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp"
                 android:textColor="@color/text"/>
         </LinearLayout>
-        <TextView style="@style/Text.Absensi.Title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+        <TextView style="@style/Text.Absensi.Title" android:id="@+id/hubTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
             android:text="Menu HR" android:textColor="@color/text"/>
         <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/subtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
             android:textColor="@color/muted"/>

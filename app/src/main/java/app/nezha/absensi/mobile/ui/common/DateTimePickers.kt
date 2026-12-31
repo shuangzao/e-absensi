@@ -481,9 +481,17 @@ private class CalendarGridView(context: Context) : LinearLayout(context) {
 /** Date picker custom: satu tanggal, chip Hari ini/Besok. */
 class DatePickerSheet : AppSheet() {
     override val swipeToDismiss: Boolean = false
-    var sheetTitle: String = "Pilih Tanggal"
-    var initial: Calendar? = null
-    var minDate: Calendar? = null
+    var sheetTitle: String
+        get() = args().getString("title") ?: "Pilih Tanggal"
+        set(v) { args().putString("title", v) }
+    var initial: Calendar?
+        get() = args().getLong("initial", -1).takeIf { it > 0 }
+            ?.let { Calendar.getInstance().apply { timeInMillis = it } }
+        set(v) { args().putLong("initial", v?.timeInMillis ?: -1) }
+    var minDate: Calendar?
+        get() = args().getLong("min", -1).takeIf { it > 0 }
+            ?.let { Calendar.getInstance().apply { timeInMillis = it } }
+        set(v) { args().putLong("min", v?.timeInMillis ?: -1) }
     var onPick: ((Calendar) -> Unit)? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -516,8 +524,10 @@ class DatePickerSheet : AppSheet() {
         return pickerRoot(ctx, sheetTitle, summary, content, "Pilih Tanggal",
             onConfirm = {
                 val callback = onPick; onPick = null
-                dismiss(); parentFragmentManager.executePendingTransactions()
-                callback?.invoke(picked)
+                if (callback == null) callbackLost() else {
+                    dismiss(); parentFragmentManager.executePendingTransactions()
+                    callback.invoke(picked)
+                }
             },
             onCancel = { dismiss() })
     }
@@ -529,9 +539,17 @@ class DatePickerSheet : AppSheet() {
  */
 class DateRangePickerSheet : AppSheet() {
     override val swipeToDismiss: Boolean = false
-    var sheetTitle: String = "Pilih Rentang Tanggal"
-    var initialStart: Calendar? = null
-    var initialEnd: Calendar? = null
+    var sheetTitle: String
+        get() = args().getString("title") ?: "Pilih Rentang Tanggal"
+        set(v) { args().putString("title", v) }
+    var initialStart: Calendar?
+        get() = args().getLong("start", -1).takeIf { it > 0 }
+            ?.let { Calendar.getInstance().apply { timeInMillis = it } }
+        set(v) { args().putLong("start", v?.timeInMillis ?: -1) }
+    var initialEnd: Calendar?
+        get() = args().getLong("end", -1).takeIf { it > 0 }
+            ?.let { Calendar.getInstance().apply { timeInMillis = it } }
+        set(v) { args().putLong("end", v?.timeInMillis ?: -1) }
     var onPick: ((start: Calendar, end: Calendar) -> Unit)? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -594,8 +612,10 @@ class DateRangePickerSheet : AppSheet() {
             onConfirm = {
                 val callback = onPick; onPick = null
                 val finalEnd = end ?: start
-                dismiss(); parentFragmentManager.executePendingTransactions()
-                callback?.invoke(start, finalEnd)
+                if (callback == null) callbackLost() else {
+                    dismiss(); parentFragmentManager.executePendingTransactions()
+                    callback.invoke(start, finalEnd)
+                }
             },
             onCancel = { dismiss() })
     }
@@ -725,9 +745,15 @@ private class WheelView(context: Context, private val count: Int,
  */
 class TimePickerSheet : AppSheet() {
     override val swipeToDismiss: Boolean = false
-    var sheetTitle: String = "Pilih Jam"
-    var initialHour: Int = 17
-    var initialMinute: Int = 0
+    var sheetTitle: String
+        get() = args().getString("title") ?: "Pilih Jam"
+        set(v) { args().putString("title", v) }
+    var initialHour: Int
+        get() = args().getInt("hour", 17)
+        set(v) { args().putInt("hour", v) }
+    var initialMinute: Int
+        get() = args().getInt("minute", 0)
+        set(v) { args().putInt("minute", v) }
     var onPick: ((String) -> Unit)? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -812,8 +838,10 @@ class TimePickerSheet : AppSheet() {
                 val callback = onPick; onPick = null
                 val value = String.format(Locale.US, "%02d:%02d",
                     hourWheel.value, minuteWheel.value)
-                dismiss(); parentFragmentManager.executePendingTransactions()
-                callback?.invoke(value)
+                if (callback == null) callbackLost() else {
+                    dismiss(); parentFragmentManager.executePendingTransactions()
+                    callback.invoke(value)
+                }
             },
             onCancel = { dismiss() })
     }

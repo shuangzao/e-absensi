@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.core.update
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -76,11 +77,28 @@ object Updater {
             if (code <= BuildConfig.VERSION_CODE || apkUrl.isBlank()) {
                 onUpToDate?.invoke(); return@launch
             }
+            // version.json bisa live sebelum aset rilis terunggah:
+            // pastikan APK benar-benar ada sebelum menawarkan,
+            // supaya pengguna tidak menabrak unduhan 404.
+            val assetReady = withContext(Dispatchers.IO) {
+                runCatching {
+                    val head = Request.Builder().url(apkUrl)
+                        .head().build()
+                    client.newCall(head).execute().use { it.isSuccessful }
+                }.getOrDefault(false)
+            }
+            if (!assetReady) {
+                // Jujur saat cek manual; diam saat cek otomatis
+                // (akan dicoba lagi pada cek berikutnya).
+                if (force) onUpToDate?.invoke()
+                lastCheckAt = 0L
+                return@launch
+            }
             if (!force && code == lastShownCode) return@launch
             if (fragmentManager.isStateSaved) return@launch
             if (fragmentManager.findFragmentByTag("update") != null) return@launch
             lastShownCode = code
-            UpdateSheet.newInstance(code, name, apkUrl).show(fragmentManager, "update")
+            UpdateSheet.newInstance(code, name, apkUrl).showSafe(fragmentManager, "update")
         }
     }
 
@@ -93,7 +111,12 @@ object Updater {
         val file = File(dir, "e-absensi-v$versionName.apk")
         val request = Request.Builder().url(apkUrl).build()
         client.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "Unduhan gagal (HTTP ${response.code})" }
+            check(response.isSuccessful) {
+                if (response.code == 404)
+                    "File pembaruan belum tersedia di server. " +
+                        "Coba lagi beberapa menit lagi ya."
+                else "Unduhan gagal (HTTP ${response.code}). Coba lagi ya."
+            }
             val body = response.body ?: error("Unduhan kosong")
             val total = body.contentLength()
             var downloaded = 0L

@@ -1531,16 +1531,6 @@ fn hr_resource(request: &Request) -> String {
         .to_string()
 }
 
-fn merge_items(mut mine: Vec<Value>, extra: Vec<Value>) -> Vec<Value> {
-    for item in extra {
-        let id = item["id"].as_i64();
-        if !mine.iter().any(|v| v["id"].as_i64() == id) {
-            mine.push(item);
-        }
-    }
-    mine
-}
-
 async fn mark_can_approve(user: &Value, items: &mut [Value]) {
     for item in items.iter_mut() {
         let pending = matches!(
@@ -1555,7 +1545,10 @@ async fn mark_can_approve(user: &Value, items: &mut [Value]) {
     }
 }
 
-/// GET /api/hr/{resource} -> {resource, items}
+/// GET /api/hr/{resource} -> {resource, items, meta}
+/// Pagination sejati di repository (`repo::hr_list_page`):
+/// visibilitas, filter status/action/search, COUNT total, dan
+/// LIMIT/OFFSET semuanya di SQL — bukan potong di memori.
 pub async fn hr_list(request: Request) -> Response {
     let user = match require_auth(&request).await {
         Ok(user) => user,
@@ -1563,74 +1556,46 @@ pub async fn hr_list(request: Request) -> Response {
     };
     let resource = hr_resource(&request);
     let role = role_of(&user);
-    let division_id = user["division_id"].as_i64();
     let admin_like = role.is_admin_like();
-    let mut items = match resource.as_str() {
-        "audit" => {
-            if !admin_like {
-                return forbidden("Log audit hanya untuk owner/HR.");
-            }
-            repo::audit_list(300).await
-        }
-        "wfh" if admin_like => repo::wfh_list_all().await,
-        "wfh" => merge_items(
-            repo::wfh_list_mine(uid(&user)).await,
-            if role.can_approve() {
-                repo::wfh_list_pending(uid(&user), role.can_approve_any()).await
-            } else {
-                Vec::new()
-            },
-        ),
-        // Manager/supervisor TIDAK melihat semua: hanya diri,
-        // bawahan langsung, divisi yang dipimpin. Owner/HR semua.
-        "tasks" => repo::tasks_visible(uid(&user), led_division_id(&user).await, admin_like).await,
-        "progress" => {
-            repo::progress_visible(uid(&user), led_division_id(&user).await, admin_like).await
-        }
-        "announcements" => {
-            repo::announcements_for(
-                division_id,
-                user["office_id"].as_i64(),
-                admin_like,
-                &clock::now_wib().0,
-            )
-            .await
-        }
-        "documents" if admin_like => repo::documents_all().await,
-        "documents" => repo::documents_for_user(uid(&user)).await,
-        "reimbursements" if admin_like => repo::reimbursements_all().await,
-        "reimbursements" => merge_items(
-            repo::reimbursements_mine(uid(&user)).await,
-            if role.can_approve() {
-                repo::reimbursements_for_approver(uid(&user), role.can_approve_any()).await
-            } else {
-                Vec::new()
-            },
-        ),
-        "assets" => repo::assets_list().await,
-        "surveys" => repo::surveys_list(admin_like).await,
-        "overtime-attendance" | "overtime-sessions" if admin_like => {
-            repo::overtime_sessions_all().await
-        }
-        "overtime-attendance" | "overtime-sessions" => merge_items(
-            repo::overtime_sessions_mine(uid(&user)).await,
-            if role.can_approve() {
-                repo::overtime_sessions_pending(uid(&user), role.can_approve_any()).await
-            } else {
-                Vec::new()
-            },
-        ),
-        "divisions" => repo::divisions_list().await,
-        "payslips" if admin_like => repo::payslips_admin(None).await,
-        // Non-admin: metadata terkunci saja (patch audit v0.2.0);
-        // nominal/komponen hanya lewat unlock wajah+PIN.
-        "payslips" => repo::payslips_mine(uid(&user))
-            .await
-            .into_iter()
-            .map(repo::payslip_locked_json)
-            .collect(),
-        _ => return not_found("Resource HR tidak dikenal."),
+    if resource == "audit" && !admin_like {
+        return forbidden("Log audit hanya untuk owner/HR.");
+    }
+    let page = query_param(&request, "page")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(1)
+        .clamp(1, 1_000_000);
+    let per_page = query_param(&request, "per_page")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(50)
+        .clamp(1, 200);
+    let filter = repo::HrListFilter {
+        status: query_param(&request, "status").filter(|v| !v.is_empty()),
+        action: query_param(&request, "action").filter(|v| !v.is_empty()),
+        search: query_param(&request, "search").filter(|v| !v.is_empty()),
+        page,
+        per_page,
     };
+    let scope = repo::HrListScope {
+        user_id: uid(&user),
+        division_id: user["division_id"].as_i64(),
+        office_id: user["office_id"].as_i64(),
+        // Manager/supervisor TIDAK melihat semua tugas/progress:
+        // hanya diri, bawahan langsung, divisi yang dipimpin.
+        led_division_id: if matches!(resource.as_str(), "tasks" | "progress") {
+            led_division_id(&user).await
+        } else {
+            None
+        },
+        admin_like,
+        can_approve: role.can_approve(),
+        approve_any: role.can_approve_any(),
+        today: clock::now_wib().0,
+    };
+    let Some(result) = repo::hr_list_page(&resource, &scope, &filter).await else {
+        return not_found("Resource HR tidak dikenal.");
+    };
+    let total = result.total;
+    let mut items = result.items;
     for item in items.iter_mut() {
         if item["title"].is_null() {
             item["title"] = json!(match resource.as_str() {
@@ -1655,67 +1620,16 @@ pub async fn hr_list(request: Request) -> Response {
             }
         }
     }
-    // Filter panel admin: search/status/action + pagination.
-    if let Some(status) = query_param(&request, "status").filter(|v| !v.is_empty()) {
-        items.retain(|item| item["status"].as_str() == Some(status.as_str()));
-    }
-    if let Some(action) = query_param(&request, "action").filter(|v| !v.is_empty()) {
-        items.retain(|item| {
-            item["action"]
-                .as_str()
-                .is_some_and(|v| v == action || v.starts_with(&format!("{action}.")))
-        });
-    }
-    if let Some(search) = query_param(&request, "search").filter(|v| !v.is_empty()) {
-        // Cari hanya field teks aman, bukan seluruh JSON (nominal
-        // slip/field sensitif tidak boleh bisa ditebak lewat search).
-        let needle = search.to_lowercase();
-        items.retain(|item| {
-            [
-                "title",
-                "name",
-                "employee_name",
-                "period",
-                "status",
-                "code",
-                "category",
-                "description",
-                "reason",
-                "action",
-            ]
-            .iter()
-            .any(|key| {
-                item[*key]
-                    .as_str()
-                    .is_some_and(|v| v.to_lowercase().contains(&needle))
-            })
-        });
-    }
-    let total = items.len();
-    let page = query_param(&request, "page")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let per_page = query_param(&request, "per_page")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(50)
-        .clamp(1, 200);
-    let total_pages = total.div_ceil(per_page).max(1);
-    let page_items: Vec<Value> = items
-        .into_iter()
-        .skip((page - 1) * per_page)
-        .take(per_page)
-        .collect();
     secure_resp(
         &request,
         200,
         json!({
             "resource": resource,
-            "items": page_items,
-            "data": page_items,
+            "items": items,
+            "data": items,
             "meta": {
                 "total": total, "page": page, "per_page": per_page,
-                "total_pages": total_pages,
+                "total_pages": repo::total_pages(total, per_page),
             },
         }),
     )

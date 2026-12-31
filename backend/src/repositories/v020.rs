@@ -3208,3 +3208,472 @@ pub async fn update_document_fields(
         .await
         .unwrap_or(0)
 }
+
+// ---------- Pagination sejati daftar HR generik ----------
+//
+// `hr_list_page` menjalankan SATU query per resource: visibilitas
+// aktor, filter status/action, dan search teks aman semuanya di
+// SQL lewat query builder bawaan, lalu COUNT untuk total dan
+// LIMIT/OFFSET (`for_page`) untuk halaman yang diminta. Tidak ada
+// lagi potong 60-500 baris di repository lalu filter/halaman di
+// memori handler (temuan audit v0.2.0: item ke-51+ hilang dan
+// total/total_pages salah).
+
+/// Lingkup visibilitas aktor untuk daftar HR generik.
+pub struct HrListScope {
+    pub user_id: i64,
+    pub division_id: Option<i64>,
+    pub office_id: Option<i64>,
+    /// Divisi yang dipimpin aktor (hanya tugas/progress).
+    pub led_division_id: Option<i64>,
+    pub admin_like: bool,
+    pub can_approve: bool,
+    pub approve_any: bool,
+    /// Tanggal hari ini WIB `YYYY-MM-DD` (kedaluwarsa pengumuman).
+    pub today: String,
+}
+
+/// Filter + halaman dari query string panel/Android.
+pub struct HrListFilter {
+    pub status: Option<String>,
+    pub action: Option<String>,
+    pub search: Option<String>,
+    pub page: u64,
+    pub per_page: u64,
+}
+
+pub struct HrListPage {
+    pub items: Vec<Value>,
+    pub total: u64,
+}
+
+/// Jumlah halaman dari total sejati; selalu minimal 1.
+pub fn total_pages(total: u64, per_page: u64) -> u64 {
+    total.div_ceil(per_page.max(1)).max(1)
+}
+
+/// Status slip yang ditampilkan panel/Android sebagai `issued`
+/// tersimpan sebagai `published`; filter harus menerjemahkannya
+/// agar cocok di SQL (sebelumnya pemetaan dilakukan di memori
+/// sebelum filter).
+fn payslip_status_filter(status: &str) -> &str {
+    if status == "issued" {
+        "published"
+    } else {
+        status
+    }
+}
+
+fn subordinates_of(actor_id: i64) -> db::Builder {
+    db::table("users")
+        .select(["id"])
+        .filter(col("supervisor_id").eq(actor_id))
+}
+
+fn division_members_of(actor_id: i64) -> db::Builder {
+    db::table("users as m")
+        .select(["m.id as id"])
+        .join("divisions as d", col("d.id").eq(col("m.division_id")))
+        .filter(col("d.supervisor_id").eq(actor_id))
+}
+
+/// Terapkan filter status/action/search ke query. Mengembalikan
+/// `None` bila filter menunjuk kolom yang tidak dimiliki resource
+/// (semantik lama: tidak ada item yang cocok, total 0) — bukan
+/// diam-diam mengabaikan filter.
+fn apply_hr_filters(
+    mut query: db::Builder,
+    status_col: Option<&str>,
+    action_col: Option<&str>,
+    search_cols: &[&str],
+    filter: &HrListFilter,
+) -> Option<db::Builder> {
+    if let Some(status) = &filter.status {
+        let column = status_col?;
+        query = query.filter(col(column).eq(status.as_str()));
+    }
+    if let Some(action) = &filter.action {
+        let column = action_col?;
+        query = query.filter(
+            col(column).eq(action.as_str()) | col(column).starts_with(format!("{action}.")),
+        );
+    }
+    if let Some(search) = &filter.search {
+        if search_cols.is_empty() {
+            return None;
+        }
+        // Hanya kolom teks aman yang memang tampil di item;
+        // nominal slip/field sensitif tidak ikut dicari.
+        let mut condition = col(search_cols[0]).contains(search.as_str());
+        for column in &search_cols[1..] {
+            condition = condition | col(*column).contains(search.as_str());
+        }
+        query = query.filter(condition);
+    }
+    Some(query)
+}
+
+/// COUNT total sejati + ambil satu halaman dari query yang sama.
+async fn fetch_hr_page<R: db::FromRow>(
+    query: db::Builder,
+    filter: &HrListFilter,
+    map: fn(R) -> Value,
+) -> HrListPage {
+    let total = query.count().await.unwrap_or(0);
+    let items = query
+        .for_page(filter.page.max(1), filter.per_page.max(1))
+        .get::<R>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(map)
+        .collect();
+    HrListPage { items, total }
+}
+
+fn empty_hr_page() -> HrListPage {
+    HrListPage {
+        items: Vec::new(),
+        total: 0,
+    }
+}
+
+/// Satu halaman daftar HR generik (`GET /api/hr/{resource}`).
+/// `None` = resource tidak dikenal. Otorisasi kasar (mis. audit
+/// hanya owner/HR) tetap di handler; visibilitas baris di sini
+/// sama persis dengan daftar lama per resource.
+pub async fn hr_list_page(
+    resource: &str,
+    scope: &HrListScope,
+    filter: &HrListFilter,
+) -> Option<HrListPage> {
+    let page = match resource {
+        "audit" => {
+            let query = db::table("audit_logs")
+                .select(AUDIT_COLUMNS)
+                .order_by(col("id").desc());
+            match apply_hr_filters(
+                query,
+                None,
+                Some("action"),
+                &["action", "actor_name"],
+                filter,
+            ) {
+                Some(query) => fetch_hr_page::<AuditRow>(query, filter, audit_json).await,
+                None => empty_hr_page(),
+            }
+        }
+        "wfh" => {
+            let mut query = wfh_query().order_by(col("w.id").desc());
+            if !scope.admin_like {
+                let mut condition = col("w.user_id").eq(scope.user_id);
+                if scope.can_approve {
+                    let approver = if scope.approve_any {
+                        col("w.status").eq("pending")
+                    } else {
+                        col("w.status").eq("pending")
+                            & (col("w.user_id").is_in(subordinates_of(scope.user_id))
+                                | col("w.user_id").is_in(division_members_of(scope.user_id)))
+                    };
+                    condition = condition | approver;
+                }
+                query = query.filter(condition);
+            }
+            match apply_hr_filters(
+                query,
+                Some("w.status"),
+                None,
+                &["u.name", "w.status", "w.reason"],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<WfhRow>(query, filter, |r| with_decision(r.into_json())).await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "tasks" => {
+            let mut query = task_query().order_by(col("t.id").desc());
+            if !scope.admin_like {
+                let mut condition = col("t.assignee_id").eq(scope.user_id)
+                    | col("t.assigned_by").eq(scope.user_id)
+                    | col("t.assignee_id").is_in(subordinates_of(scope.user_id));
+                if let Some(division_id) = scope.led_division_id {
+                    condition = condition | col("t.division_id").eq(division_id);
+                }
+                query = query.filter(condition);
+            }
+            match apply_hr_filters(
+                query,
+                Some("t.status"),
+                None,
+                &["t.title", "t.description", "t.status", "ae.name"],
+                filter,
+            ) {
+                Some(query) => fetch_hr_page::<TaskRow>(query, filter, task_json_from).await,
+                None => empty_hr_page(),
+            }
+        }
+        "progress" => {
+            let mut query = progress_query()
+                .join("tasks as t", col("t.id").eq(col("p.task_id")))
+                .order_by(col("p.id").desc());
+            if !scope.admin_like {
+                let mut condition = col("p.user_id").eq(scope.user_id)
+                    | col("t.assigned_by").eq(scope.user_id)
+                    | col("p.user_id").is_in(subordinates_of(scope.user_id));
+                if let Some(division_id) = scope.led_division_id {
+                    condition = condition | col("t.division_id").eq(division_id);
+                }
+                query = query.filter(condition);
+            }
+            match apply_hr_filters(
+                query,
+                Some("p.status"),
+                None,
+                &["u.name", "p.status", "p.note"],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<ProgressRow>(query, filter, progress_json_from).await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "announcements" => {
+            let mut query = announcement_query()
+                .order_by(col("a.pinned").desc())
+                .order_by(col("a.id").desc());
+            if !scope.admin_like {
+                let mut condition = col("a.audience").eq("all");
+                if let Some(division_id) = scope.division_id {
+                    condition = condition
+                        | (col("a.audience").eq("division") & col("a.division_id").eq(division_id));
+                }
+                if let Some(office_id) = scope.office_id {
+                    condition = condition
+                        | (col("a.audience").eq("office") & col("a.office_id").eq(office_id));
+                }
+                query = query.filter(
+                    condition
+                        & col("a.status").eq("published")
+                        & (col("a.expires_at").is_null()
+                            | col("a.expires_at").ge(scope.today.as_str())),
+                );
+            }
+            match apply_hr_filters(
+                query,
+                Some("a.status"),
+                None,
+                &["a.title", "a.body", "a.status"],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<AnnouncementRow>(query, filter, announcement_json_from).await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "documents" => {
+            let mut query = document_query().order_by(col("doc.id").desc());
+            if !scope.admin_like {
+                query = query.filter(col("doc.user_id").eq(scope.user_id));
+            }
+            match apply_hr_filters(
+                query,
+                None,
+                None,
+                &["doc.title", "doc.category", "u.name"],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<DocumentRow>(query, filter, document_json_from).await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "reimbursements" => {
+            let mut query = reimbursement_query().order_by(col("r.id").desc());
+            if !scope.admin_like {
+                let mut condition = col("r.user_id").eq(scope.user_id);
+                if scope.can_approve {
+                    let approver = if scope.approve_any {
+                        col("r.status").is_in(["pending", "disetujui"])
+                    } else {
+                        col("r.status").is_in(["pending", "disetujui"])
+                            & col("r.user_id").is_in(subordinates_of(scope.user_id))
+                    };
+                    condition = condition | approver;
+                }
+                query = query.filter(condition);
+            }
+            match apply_hr_filters(
+                query,
+                Some("r.status"),
+                None,
+                &[
+                    "r.title",
+                    "r.category",
+                    "r.description",
+                    "r.status",
+                    "u.name",
+                ],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<ReimbursementRow>(query, filter, reimbursement_json_from).await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "assets" => {
+            let query = db::table("assets")
+                .select(ASSET_COLUMNS)
+                .order_by(col("name").asc())
+                .order_by(col("id").asc());
+            match apply_hr_filters(
+                query,
+                Some("status"),
+                None,
+                &["name", "code", "category", "status", "notes"],
+                filter,
+            ) {
+                Some(query) => fetch_hr_page::<AssetRow>(query, filter, AssetRow::into_json).await,
+                None => empty_hr_page(),
+            }
+        }
+        "surveys" => {
+            let mut query = survey_query().order_by(col("s.id").desc());
+            if !scope.admin_like {
+                query = query.filter(col("s.status").eq("active"));
+            }
+            match apply_hr_filters(
+                query,
+                Some("s.status"),
+                None,
+                &["s.title", "s.description", "s.status"],
+                filter,
+            ) {
+                Some(query) => fetch_hr_page::<SurveyRow>(query, filter, survey_json_from).await,
+                None => empty_hr_page(),
+            }
+        }
+        "overtime-attendance" | "overtime-sessions" => {
+            let mut query = overtime_session_query().order_by(col("s.id").desc());
+            if !scope.admin_like {
+                let mut condition = col("s.user_id").eq(scope.user_id);
+                if scope.can_approve {
+                    let approver = if scope.approve_any {
+                        col("s.status").eq("pending")
+                    } else {
+                        col("s.status").eq("pending")
+                            & col("s.user_id").is_in(subordinates_of(scope.user_id))
+                    };
+                    condition = condition | approver;
+                }
+                query = query.filter(condition);
+            }
+            match apply_hr_filters(
+                query,
+                Some("s.status"),
+                None,
+                &["u.name", "s.status", "s.reason"],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<OvertimeSessionRow>(query, filter, |r| {
+                        with_decision(r.into_json())
+                    })
+                    .await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "divisions" => {
+            let query = division_query()
+                .order_by(col("d.name").asc())
+                .order_by(col("d.id").asc());
+            match apply_hr_filters(
+                query,
+                None,
+                None,
+                &["d.name", "d.code", "d.description"],
+                filter,
+            ) {
+                Some(query) => {
+                    fetch_hr_page::<DivisionRow>(query, filter, DivisionRow::into_json).await
+                }
+                None => empty_hr_page(),
+            }
+        }
+        "payslips" => {
+            let mut query = payslip_query()
+                .order_by(col("p.period").desc())
+                .order_by(col("u.name").asc())
+                .order_by(col("p.id").desc());
+            if !scope.admin_like {
+                query = query.filter(
+                    col("p.user_id").eq(scope.user_id)
+                        & col("p.status").is_in(["published", "paid"]),
+                );
+            }
+            // Filter status diterjemahkan issued -> published;
+            // search tidak menyentuh nominal/komponen.
+            let translated = HrListFilter {
+                status: filter
+                    .status
+                    .as_deref()
+                    .map(|s| payslip_status_filter(s).to_string()),
+                action: filter.action.clone(),
+                search: filter.search.clone(),
+                page: filter.page,
+                per_page: filter.per_page,
+            };
+            match apply_hr_filters(
+                query,
+                Some("p.status"),
+                None,
+                &["u.name", "p.period", "p.status"],
+                &translated,
+            ) {
+                Some(query) => {
+                    let mut page =
+                        fetch_hr_page::<PayslipRow>(query, filter, payslip_json_from).await;
+                    if !scope.admin_like {
+                        // Non-admin: metadata terkunci saja;
+                        // nominal hanya lewat unlock wajah+PIN.
+                        page.items = page.items.into_iter().map(payslip_locked_json).collect();
+                    }
+                    page
+                }
+                None => empty_hr_page(),
+            }
+        }
+        _ => return None,
+    };
+    Some(page)
+}
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::{payslip_status_filter, total_pages};
+
+    #[test]
+    fn total_pages_from_true_total() {
+        assert_eq!(total_pages(0, 50), 1);
+        assert_eq!(total_pages(1, 50), 1);
+        assert_eq!(total_pages(50, 50), 1);
+        assert_eq!(total_pages(51, 50), 2);
+        assert_eq!(total_pages(123, 50), 3);
+        assert_eq!(total_pages(200, 200), 1);
+        assert_eq!(total_pages(201, 200), 2);
+        assert_eq!(total_pages(10, 0), 10);
+    }
+
+    #[test]
+    fn payslip_issued_filter_maps_to_published() {
+        assert_eq!(payslip_status_filter("issued"), "published");
+        assert_eq!(payslip_status_filter("paid"), "paid");
+        assert_eq!(payslip_status_filter("draft"), "draft");
+    }
+}

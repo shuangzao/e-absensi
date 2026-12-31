@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.approval
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -130,7 +131,7 @@ import kotlinx.coroutines.launch
                 .filter { it.isNotBlank() }.joinToString(" · ")
             confirmLabel = if (approve) "Ya, Setujui" else "Ya, Tolak"
             onConfirm = { note -> viewModel.act(item, approve, note) }
-        }.show(parentFragmentManager, "approval-note")
+        }.showSafe(parentFragmentManager, "approval-note")
     }
     private fun iconFor(kind: String): Int = when (kind) {
         "leave" -> R.drawable.ic3d_leave

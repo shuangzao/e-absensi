@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.hr
+import app.nezha.absensi.mobile.ui.common.showSafe
 
 import android.os.Bundle
 import android.text.InputType
@@ -10,7 +11,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.NestedScrollView
+import androidx.lifecycle.lifecycleScope
+import app.nezha.absensi.mobile.ui.common.AttachmentField
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
@@ -36,10 +40,16 @@ import java.util.Calendar
  * Sheet tidak tertutup sebelum terkirim; error tampil di sheet.
  */
 class HrFormSheet : AppSheet() {
-    var feature: HrFeature = HrFeature.WFH
+    var feature: HrFeature
+        get() = HrFeature.byKey(args().getString("feature")) ?: HrFeature.WFH
+        set(v) { args().putString("feature", v.key) }
     /** Survei yang dijawab (mode respons); null = buat data baru. */
-    var surveyId: Long? = null
-    var surveyTitle: String? = null
+    var surveyId: Long?
+        get() = args().getLong("survey_id", -1).takeIf { it > 0 }
+        set(v) { args().putLong("survey_id", v ?: -1) }
+    var surveyTitle: String?
+        get() = args().getString("survey_title")
+        set(v) { args().putString("survey_title", v) }
     /** (resource, body, selesai) — pemanggil mengirim ke API. */
     var onSubmit: ((resource: String, body: JsonObject,
                     done: (error: String?) -> Unit) -> Unit)? = null
@@ -61,6 +71,25 @@ class HrFormSheet : AppSheet() {
     private var startTime: String? = null
     private var endTime: String? = null
     private var submitting = false
+    private var attachmentField: AttachmentField? = null
+    private val attachmentPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) attachmentField?.attach(uri)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("f_title", titleInput?.text?.toString())
+        outState.putString("f_desc", descInput?.text?.toString())
+        outState.putString("f_amount", amountInput?.text?.toString())
+        outState.putString("f_percent", percentInput?.text?.toString())
+        outState.putString("f_category", categoryInput?.text?.toString())
+        outState.putLong("f_date", pickedDate?.timeInMillis ?: -1)
+        outState.putLong("f_range_start", rangeStart?.timeInMillis ?: -1)
+        outState.putLong("f_range_end", rangeEnd?.timeInMillis ?: -1)
+        outState.putString("f_start_time", startTime)
+        outState.putString("f_end_time", endTime)
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
@@ -78,6 +107,8 @@ class HrFormSheet : AppSheet() {
         })
         content.addView(TextView(ctx).apply {
             text = if (surveyId != null) "Isi Survei"
+                else if (feature == HrFeature.OVERTIME_ATTENDANCE)
+                    "Mulai Absen Lembur"
                 else feature.addLabel ?: feature.title
             setTextAppearance(R.style.Text_Absensi_Title)
             setTextColor(themeColor(R.color.text))
@@ -91,6 +122,7 @@ class HrFormSheet : AppSheet() {
             })
         }
         buildFields(content)
+        restoreState(state)
         errorView = TextView(ctx).apply {
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.live))
@@ -125,6 +157,43 @@ class HrFormSheet : AppSheet() {
         return NestedScrollView(ctx).apply {
             isFillViewport = false
             addView(content)
+        }
+    }
+
+    /** Pulihkan isian + pilihan tanggal/jam sesudah recreate. */
+    private fun restoreState(state: Bundle?) {
+        if (state == null) return
+        titleInput?.setText(state.getString("f_title") ?: "")
+        descInput?.setText(state.getString("f_desc") ?: "")
+        amountInput?.setText(state.getString("f_amount") ?: "")
+        percentInput?.setText(state.getString("f_percent") ?: "")
+        categoryInput?.setText(state.getString("f_category") ?: "")
+        fun cal(key: String): Calendar? =
+            state.getLong(key, -1).takeIf { it > 0 }?.let {
+                Calendar.getInstance().apply { timeInMillis = it }
+            }
+        pickedDate = cal("f_date")
+        rangeStart = cal("f_range_start")
+        rangeEnd = cal("f_range_end")
+        startTime = state.getString("f_start_time")
+        endTime = state.getString("f_end_time")
+        pickedDate?.let {
+            dateValue?.text = Format.dateShort(Format.dateIso(it))
+            dateValue?.setTextColor(requireContext().themeColor(R.color.text))
+        }
+        if (rangeStart != null && rangeEnd != null) {
+            rangeValue?.text =
+                "${Format.dateShort(Format.dateIso(rangeStart!!))} – " +
+                    Format.dateShort(Format.dateIso(rangeEnd!!))
+            rangeValue?.setTextColor(requireContext().themeColor(R.color.text))
+        }
+        startTime?.let {
+            startTimeValue?.text = it
+            startTimeValue?.setTextColor(requireContext().themeColor(R.color.text))
+        }
+        endTime?.let {
+            endTimeValue?.text = it
+            endTimeValue?.setTextColor(requireContext().themeColor(R.color.text))
         }
     }
 
@@ -181,7 +250,7 @@ class HrFormSheet : AppSheet() {
                                 " – ${Format.dateShort(Format.dateIso(end))}"
                             row.setTextColor(row.themeColor(R.color.text))
                         }
-                    }.show(parentFragmentManager, "wfh-range")
+                    }.showSafe(parentFragmentManager, "wfh-range")
                 }
                 label("Alasan")
                 descInput = input("Alasan WFH", multiline = true)
@@ -220,26 +289,23 @@ class HrFormSheet : AppSheet() {
                 }
                 label("Keterangan")
                 descInput = input("Keterangan pengeluaran", multiline = true)
+                label("Bukti pengeluaran")
+                attachmentField = AttachmentField(ctx).apply {
+                    bindScope(viewLifecycleOwner.lifecycleScope)
+                    onPickRequested = {
+                        attachmentPicker.launch(arrayOf("image/*",
+                            "application/pdf",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "application/msword"))
+                    }
+                    setOnLongClickListener { clear(); true }
+                    layoutParams = topMargin(8)
+                }
+                content.addView(attachmentField)
             }
             feature == HrFeature.OVERTIME_ATTENDANCE -> {
-                label("Tanggal lembur")
-                dateValue = pickerRow("Pilih tanggal") { row ->
-                    pickDate("Tanggal Lembur", row) { pickedDate = it }
-                }
-                label("Jam mulai")
-                startTimeValue = pickerRow("Pilih jam mulai") { row ->
-                    pickTime("Jam Mulai", 17) {
-                        startTime = it; row.text = it
-                        row.setTextColor(row.themeColor(R.color.text))
-                    }
-                }
-                label("Jam selesai")
-                endTimeValue = pickerRow("Pilih jam selesai") { row ->
-                    pickTime("Jam Selesai", 20) {
-                        endTime = it; row.text = it
-                        row.setTextColor(row.themeColor(R.color.text))
-                    }
-                }
+                // Sesi lembur: tanggal/jam dicatat server saat
+                // mulai/selesai dengan selfie wajah + GPS.
                 label("Alasan lembur")
                 descInput = input("Pekerjaan yang dilemburkan", multiline = true)
             }
@@ -275,7 +341,7 @@ class HrFormSheet : AppSheet() {
                 row.text = Format.dateShort(Format.dateIso(picked))
                 row.setTextColor(row.themeColor(R.color.text))
             }
-        }.show(parentFragmentManager, "hr-date")
+        }.showSafe(parentFragmentManager, "hr-date")
     }
 
     private fun pickTime(title: String, initialHour: Int,
@@ -285,7 +351,7 @@ class HrFormSheet : AppSheet() {
             this.initialHour = initialHour
             initialMinute = 0
             onPick = onPicked
-        }.show(parentFragmentManager, "hr-time")
+        }.showSafe(parentFragmentManager, "hr-time")
     }
 
     private fun submit() {
@@ -316,6 +382,16 @@ class HrFormSheet : AppSheet() {
                 val iso = Format.dateIso(it)
                 addProperty("date", iso)
                 if (feature == HrFeature.TASKS) addProperty("due_date", iso)
+                if (feature == HrFeature.REIMBURSEMENTS)
+                    addProperty("expense_date", iso)
+            }
+            // Bukti struk/nota reimbursement (pemilih berkas +
+            // progres baca di AttachmentField, progres kirim di
+            // tombol + bidang bukti saat submit).
+            attachmentField?.attachment?.let {
+                addProperty("attachment_name", it.name)
+                addProperty("attachment_mime", it.mime)
+                addProperty("attachment_base64", it.base64)
             }
             rangeStart?.let { addProperty("start_date", Format.dateIso(it)) }
             rangeEnd?.let { addProperty("end_date", Format.dateIso(it)) }
@@ -328,6 +404,7 @@ class HrFormSheet : AppSheet() {
         }
         val resource = if (surveyId != null) "survey-responses"
             else feature.resource ?: return
+        if (onSubmit == null) { callbackLost(); return }
         setSubmitting(true)
         onSubmit?.invoke(resource, body) { failure ->
             if (!isAdded) return@invoke
@@ -342,13 +419,13 @@ class HrFormSheet : AppSheet() {
             "Pilih rentang tanggal WFH"
         feature == HrFeature.WFH && desc.length < 5 ->
             "Alasan WFH minimal 5 karakter"
-        feature == HrFeature.OVERTIME_ATTENDANCE && pickedDate == null ->
-            "Pilih tanggal lembur"
-        feature == HrFeature.OVERTIME_ATTENDANCE &&
-            (startTime == null || endTime == null) ->
-            "Pilih jam mulai dan selesai"
         feature == HrFeature.OVERTIME_ATTENDANCE && desc.length < 5 ->
             "Alasan lembur minimal 5 karakter"
+        feature == HrFeature.REIMBURSEMENTS &&
+            attachmentField?.preparing == true ->
+            "Bukti masih disiapkan, tunggu sebentar"
+        feature == HrFeature.REIMBURSEMENTS && pickedDate == null ->
+            "Pilih tanggal pengeluaran"
         feature == HrFeature.REIMBURSEMENTS && title.length < 3 ->
             "Judul klaim wajib diisi"
         feature == HrFeature.REIMBURSEMENTS &&
@@ -378,6 +455,7 @@ class HrFormSheet : AppSheet() {
     private fun setSubmitting(value: Boolean) {
         submitting = value
         isCancelable = !value
+        attachmentField?.setSending(value)
         submitButton?.setLoading(value, "Mengirim…")
         if (!value) submitButton?.text =
             if (surveyId != null) "Kirim Jawaban" else "Kirim"
@@ -392,3 +470,4 @@ class HrFormSheet : AppSheet() {
     private fun dp(v: Int): Int =
         (v * resources.displayMetrics.density).toInt()
 }
+

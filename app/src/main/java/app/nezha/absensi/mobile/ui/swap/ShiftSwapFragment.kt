@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.swap
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -68,7 +69,7 @@ import kotlinx.coroutines.launch
                 formSheet = this
                 colleagues = viewModel.colleagues.value
                 onSubmit = { id, date, reason -> viewModel.submit(id, date, reason) }
-            }.show(parentFragmentManager, "shift-swap-form")
+            }.showSafe(parentFragmentManager, "shift-swap-form")
         }
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -221,7 +222,7 @@ import kotlinx.coroutines.launch
         ).apply {
             confirmSheet = this
             onConfirm = { viewModel.respond(swap, accept) }
-        }.show(parentFragmentManager, "swap-respond")
+        }.showSafe(parentFragmentManager, "swap-respond")
     }
     private fun showEmpty(empty: Boolean, title: String, sub: String) {
         if (empty) binding.empty.showEmptyState(title, sub)

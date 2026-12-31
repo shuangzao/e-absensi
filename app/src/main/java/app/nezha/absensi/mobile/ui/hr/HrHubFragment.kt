@@ -85,7 +85,7 @@ import kotlinx.coroutines.launch
                     binding.skeleton.root.isVisible = false
                     if (user == null) {
                         binding.empty.showEmptyState(
-                            "Menu HR belum bisa dimuat", e.userMessage(),
+                            "Layanan belum bisa dimuat", e.userMessage(),
                             isError = true) { refresh() }
                     } else AppToast.show(binding.root, e.userMessage(),
                         success = false)
@@ -96,17 +96,41 @@ import kotlinx.coroutines.launch
     private fun render(current: User?) {
         if (_binding == null) return
         binding.empty.hideEmptyState()
+        binding.hubTitle.setTextIfChanged(HrFeature.hubTitle(current))
         binding.roleChip.setTextIfChanged(current?.roleLabel ?: "Karyawan")
         binding.subtitle.setTextIfChanged(
             listOfNotNull(current?.name?.takeIf { it.isNotBlank() },
                 current?.position?.takeIf { it.isNotBlank() },
                 current?.division?.takeIf { it.isNotBlank() })
                 .joinToString(" · ").ifBlank { "Layanan karyawan" })
-        val features = HrFeature.visibleFor(current)
-        val signature = features.joinToString(",") { it.key } +
-            "|" + (current?.normalizedRole ?: "")
+        val sections = HrFeature.sectionsFor(current)
+        val signature = sections.joinToString(";") { (title, features) ->
+            title + ":" + features.joinToString(",") { it.key }
+        } + "|" + (current?.normalizedRole ?: "")
         if (Granular.unchanged(binding.menuGrid, signature)) return
         binding.menuGrid.removeAllViews()
+        sections.forEach { (sectionTitle, features) ->
+            // Judul bagian hanya bila ada dua bagian (owner/HR);
+            // karyawan langsung grid layanan tanpa label yatim.
+            if (sections.size > 1) {
+                binding.menuGrid.addView(TextView(requireContext()).apply {
+                    text = sectionTitle
+                    setTextAppearance(R.style.Text_Absensi_BodyStrong)
+                    setTextColor(themeColor(R.color.text))
+                    setTypeface(typeface, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(18); bottomMargin = dp(10)
+                    }
+                })
+            }
+            renderGrid(features, current, sectionTitle)
+        }
+    }
+
+    private fun renderGrid(features: List<HrFeature>, current: User?,
+                           sectionTitle: String) {
         features.chunked(2).forEachIndexed { rowIndex, rowFeatures ->
             val row = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -131,7 +155,7 @@ import kotlinx.coroutines.launch
                 })
             }
             binding.menuGrid.addView(row)
-            Granular.enterIfNew(binding.menuGrid, "row$rowIndex", row,
+            Granular.enterIfNew(binding.menuGrid, "$sectionTitle-row$rowIndex", row,
                 delay = rowIndex * 30L)
         }
     }

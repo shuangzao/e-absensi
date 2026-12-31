@@ -37,9 +37,18 @@ import kotlinx.coroutines.withContext
  * progres persen, sheet menunggu sampai tersimpan, gagal tetap terbuka.
  */
 class EditProfileSheet : AppSheet() {
-    var user: User? = null
-    var officeName: String? = null
-    var shiftName: String? = null
+    var user: User?
+        get() = args().getString("user")?.let {
+            runCatching { com.google.gson.Gson().fromJson(it, User::class.java) }
+                .getOrNull() }
+        set(v) { args().putString("user",
+            v?.let { com.google.gson.Gson().toJson(it) }) }
+    var officeName: String?
+        get() = args().getString("office")
+        set(v) { args().putString("office", v) }
+    var shiftName: String?
+        get() = args().getString("shift")
+        set(v) { args().putString("shift", v) }
     /** (name, phone, address, avatarBase64?, avatarMime) */
     var onSave: ((String, String, String, String?, String) -> Unit)? = null
 
@@ -85,6 +94,8 @@ class EditProfileSheet : AppSheet() {
                     "Tunggu foto selesai disiapkan dulu ya", success = false)
                 else -> {
                     binding.errorLine.isVisible = false
+                    if (onSave == null) { callbackLost(); return@setOnClickListener }
+                    if (onSave == null) { callbackLost(); return@setOnClickListener }
                     setSubmitting(true)
                     onSave?.invoke(name,
                         binding.phoneInput.text.toString().trim(),

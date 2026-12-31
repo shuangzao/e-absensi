@@ -1,4 +1,5 @@
 package app.nezha.absensi.mobile.ui.request
+import app.nezha.absensi.mobile.ui.common.showSafe
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -68,7 +69,7 @@ class LeaveFormSheet : AppSheet() {
                     binding.endDateValue.text =
                         Format.dateShort(Format.dateIso(pickedEnd))
                 }
-            }.show(parentFragmentManager, "leave-range-picker")
+            }.showSafe(parentFragmentManager, "leave-range-picker")
         }
         binding.startDate.setOnClickListener(openRange)
         binding.endDate.setOnClickListener(openRange)
@@ -92,6 +93,8 @@ class LeaveFormSheet : AppSheet() {
                     // terkirim; sukses ditutup fragment, gagal tetap
                     // terbuka dengan error dan bisa coba lagi.
                     binding.errorLine.isVisible = false
+                    if (onSubmit == null) { callbackLost(); return@setOnClickListener }
+                    if (onSubmit == null) { callbackLost(); return@setOnClickListener }
                     setSubmitting(true)
                     onSubmit?.invoke(types[typeIndex].first,
                         Format.dateIso(start!!), Format.dateIso(end!!), reason,

@@ -36,9 +36,15 @@ Backend menerbitkan token 1 jam untuk karyawan yang sudah login
 (bawaan `conference.<XMPP_DOMAIN>`).
 
 Klaim token: `iss` = `e-absensi`, `aud` = `XMPP_DOMAIN`,
-`sub` = `user-<id>`, `jid` = `user-<id>@<XMPP_DOMAIN>`, `exp` wajib.
-Konfigurasi ejabberd karena itu `jwt_jid_field: "jid"` (JID penuh;
-`sub` tidak punya domain). `jwt_key` menunjuk berkas **JWK JSON**
+`sub` = `jid` = `user-<id>@<XMPP_DOMAIN>` (JID penuh di keduanya),
+`exp` wajib. Konfigurasi ejabberd boleh `jwt_jid_field: "jid"`
+(template bundle) atau `"sub"` (server live saat ini) — keduanya
+JID penuh yang sama. Terverifikasi 31 Des 2026 di VPS: token asli
+`GET /api/chat/token` -> WebSocket `/xmpp-websocket` (nginx ->
+127.0.0.1:5280) -> SASL PLAIN `<success/>` -> bind
+`user-<id>@chat.e-absensi.local`; token dengan secret salah ditolak
+`not-authorized`. Domain live masih `chat.e-absensi.local` (belum
+domain publik/TLS), URL WebSocket live `ws://` lewat IP:8082. `jwt_key` menunjuk berkas **JWK JSON**
 `/etc/e-absensi/xmpp-jwt.jwk` (640 root:ejabberd) yang diturunkan
 installer dari secret yang sama persis:
 `{"kty":"oct","k":"<base64url byte UTF-8 secret>","alg":"HS256","use":"sig"}`.

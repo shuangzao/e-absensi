@@ -3,6 +3,7 @@ package app.nezha.absensi.mobile.core.xmpp
 import android.util.Base64
 import app.nezha.absensi.mobile.data.model.XmppToken
 import java.util.UUID
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -48,14 +49,36 @@ class XmppClient(
     fun connect(token: XmppToken) {
         if (state == State.CONNECTING || state == State.CONNECTED ||
             state == State.AUTHENTICATING) return
+        // URL websocket invalid dari server tidak boleh crash:
+        // validasi skema/host dulu, laporkan jujur ke UI.
+        val url = token.websocketUrl.trim()
+        val parsed = url.replaceFirst("ws://", "http://")
+            .replaceFirst("wss://", "https://").toHttpUrlOrNull()
+        val valid = parsed != null &&
+            (url.startsWith("ws://") || url.startsWith("wss://") ||
+                url.startsWith("http://") || url.startsWith("https://")) &&
+            parsed.host.isNotBlank() &&
+            token.jid.contains("@") && token.domain.isNotBlank() &&
+            token.token.isNotBlank()
+        if (!valid) {
+            setState(State.FAILED,
+                "Alamat server chat tidak valid. Hubungi admin perusahaan.")
+            return
+        }
         this.token = token
         authenticated = false
         bound = false
         setState(State.CONNECTING, null)
-        val request = Request.Builder()
-            .url(token.websocketUrl)
-            .header("Sec-WebSocket-Protocol", "xmpp")
-            .build()
+        val request = runCatching {
+            Request.Builder()
+                .url(url)
+                .header("Sec-WebSocket-Protocol", "xmpp")
+                .build()
+        }.getOrElse {
+            setState(State.FAILED,
+                "Alamat server chat tidak valid. Hubungi admin perusahaan.")
+            return
+        }
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 sendOpen(webSocket)

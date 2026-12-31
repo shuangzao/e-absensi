@@ -152,9 +152,13 @@ import kotlinx.coroutines.launch
         val q = query.lowercase()
         val shownRooms = rooms.filter { q.isBlank() ||
             it.name.lowercase().contains(q) }
-        val shownContacts = contacts.filter { q.isBlank() ||
-            it.name.lowercase().contains(q) ||
-            (it.position?.lowercase()?.contains(q) == true) }
+        val myJid = session.myJid
+        val shownContacts = contacts.filter {
+            // Diri sendiri tidak tampil sebagai kontak.
+            it.jid.substringBefore("/") != myJid &&
+            (q.isBlank() || it.name.lowercase().contains(q) ||
+                (it.position?.lowercase()?.contains(q) == true))
+        }
         if (shownRooms.isEmpty() && shownContacts.isEmpty()) {
             binding.list.removeAllViews()
             binding.empty.showEmptyState(
@@ -164,37 +168,32 @@ import kotlinx.coroutines.launch
             return
         }
         binding.empty.hideEmptyState()
-        val signature = shownRooms.joinToString(",") { it.jid } + "|" +
-            shownContacts.joinToString(",") { it.jid }
-        if (Granular.unchanged(binding.list, signature)) return
-        binding.list.removeAllViews()
-        var index = 0
+        val rows = mutableListOf<Triple<String, String, () -> View>>()
         if (shownRooms.isNotEmpty()) {
-            binding.list.addView(sectionLabel("Grup"))
+            rows += Triple("label-grup", "Grup") { sectionLabel("Grup") }
             shownRooms.forEach { room ->
-                val row = contactRow(room.name, "Grup perusahaan",
-                    group = true) {
-                    (activity as? MainActivity)?.openChat(
-                        room.jid, room.name, groupChat = true)
+                rows += Triple("room-${room.jid}", room.name) {
+                    contactRow(room.name, "Grup perusahaan", group = true) {
+                        (activity as? MainActivity)?.openChat(
+                            room.jid, room.name, groupChat = true)
+                    }
                 }
-                binding.list.addView(row)
-                Granular.enterIfNew(binding.list, "room-${room.jid}", row,
-                    delay = index++ * 30L)
             }
         }
         if (shownContacts.isNotEmpty()) {
-            binding.list.addView(sectionLabel("Rekan"))
+            rows += Triple("label-rekan", "Rekan") { sectionLabel("Rekan") }
             shownContacts.forEach { contact ->
-                val row = contactRow(contact.name,
-                    contact.position ?: "Karyawan", group = false) {
-                    (activity as? MainActivity)?.openChat(
-                        contact.jid, contact.name, groupChat = false)
+                rows += Triple("contact-${contact.jid}",
+                    "${contact.name}:${contact.position}") {
+                    contactRow(contact.name,
+                        contact.position ?: "Karyawan", group = false) {
+                        (activity as? MainActivity)?.openChat(
+                            contact.jid, contact.name, groupChat = false)
+                    }
                 }
-                binding.list.addView(row)
-                Granular.enterIfNew(binding.list, "contact-${contact.jid}",
-                    row, delay = index++ * 30L)
             }
         }
+        Granular.reconcile(binding.list, rows)
     }
 
     private fun sectionLabel(text: String): TextView =

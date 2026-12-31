@@ -9,12 +9,25 @@ import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.OfflineQueue
 import app.nezha.absensi.mobile.databinding.BottomSheetQueueBinding
+import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 
 /** Sheet antrean offline: daftar menunggu + yang ditolak beserta
  *  alasannya, tombol sinkron sekarang dan hapus yang ditolak. */
 class QueueSheet : AppSheet() {
-    var events: List<JsonObject> = emptyList()
+    /** Antrean di arguments (JSON) agar recreate tidak kosong. */
+    var events: List<JsonObject>
+        get() = runCatching {
+            JsonParser.parseString(args().getString("events") ?: "[]")
+                .asJsonArray.map { it.asJsonObject }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val array = JsonArray()
+            v.forEach { array.add(it) }
+            args().putString("events", Gson().toJson(array))
+        }
     var onSync: (() -> Unit)? = null
     var onClearRejected: (() -> Unit)? = null
     private var _binding: BottomSheetQueueBinding? = null
@@ -40,11 +53,15 @@ class QueueSheet : AppSheet() {
         rejected.forEach { event -> addRow(event, rejected = true) }
         binding.syncNow.isVisible = pending.isNotEmpty()
         binding.syncNow.setOnClickListener {
-            Anim.press(it); setSubmitting(true); onSync?.invoke()
+            Anim.press(it)
+            if (onSync == null) { callbackLost(); return@setOnClickListener }
+            setSubmitting(true); onSync?.invoke()
         }
         binding.clearRejected.isVisible = rejected.isNotEmpty()
         binding.clearRejected.setOnClickListener {
-            Anim.press(it); setSubmitting(true); onClearRejected?.invoke()
+            Anim.press(it)
+            if (onClearRejected == null) { callbackLost(); return@setOnClickListener }
+            setSubmitting(true); onClearRejected?.invoke()
         }
     }
     private var wasSubmitting = false

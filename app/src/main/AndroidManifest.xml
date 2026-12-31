@@ -21,7 +21,9 @@
     <application android:name=".AbsensiApp" android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.Absensi.Splash" android:usesCleartextTraffic="true"
-        android:allowBackup="true" android:supportsRtl="true">
+        android:allowBackup="false" android:supportsRtl="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules">
         <!-- Sentry project absensi-android, org nezha-valkyrie-soft. -->
         <meta-data android:name="io.sentry.dsn" android:value="https://80c603c1d7220e1d899165358bb42563@o4512683881529344.ingest.us.sentry.io/4512689923096576"/>
         <meta-data android:name="io.sentry.traces.sample-rate" android:value="0.0"/>

@@ -72,12 +72,35 @@ enum class HrFeature(
         fun byKey(key: String?): HrFeature? =
             entries.firstOrNull { it.key == key }
 
+        /** Layanan karyawan: hak semua role (slip sendiri, chat, WFH,
+         *  klaim, absen lembur, dst). Tidak ada menu yatim. */
+        val employeeServices: List<HrFeature> = entries.toList()
+
+        /** Pengelolaan HR: hanya owner/HR/admin. Isinya layar yang
+         *  sama tetapi dengan hak kelola (buat/ubah) di dalamnya;
+         *  backend tetap penegak akhir akses data. */
+        val hrManagement: List<HrFeature> = listOf(
+            TASKS, ANNOUNCEMENTS, DOCUMENTS, ASSETS, SURVEYS)
+
+        fun isHrAdmin(user: User?): Boolean = user?.isHrAdmin == true
+
         /**
-         * Menu tampil sesuai role. Semua role melihat menu dasar
-         * karyawan; perbedaan role ada di aksi buat/approve di dalam
-         * layar (dan label di Hub), bukan menyembunyikan menu yang
-         * memang hak karyawan (slip gaji sendiri, WFH, klaim, chat).
+         * Bagian hub per role: owner/HR/admin melihat "Menu HR"
+         * (pengelolaan) + "Layanan Karyawan"; manajer/supervisor/
+         * karyawan hanya "Layanan Karyawan" — tidak lagi melihat
+         * menu HR yang bukan haknya.
          */
-        fun visibleFor(user: User?): List<HrFeature> = entries.toList()
+        fun sectionsFor(user: User?): List<Pair<String, List<HrFeature>>> =
+            if (isHrAdmin(user)) listOf(
+                "Menu HR" to hrManagement,
+                "Layanan Karyawan" to employeeServices)
+            else listOf("Layanan Karyawan" to employeeServices)
+
+        /** Judul hub yang benar per role. */
+        fun hubTitle(user: User?): String =
+            if (isHrAdmin(user)) "Menu HR" else "Layanan Karyawan"
+
+        fun visibleFor(user: User?): List<HrFeature> =
+            sectionsFor(user).flatMap { it.second }.distinct()
     }
 }

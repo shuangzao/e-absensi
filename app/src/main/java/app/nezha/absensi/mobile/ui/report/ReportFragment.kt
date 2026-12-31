@@ -28,7 +28,14 @@ import kotlinx.coroutines.launch
     private var _binding: FragmentReportBinding? = null
     private val binding get() = _binding!!
     private val viewModel: ReportViewModel by viewModels()
-    var initialPayroll = false
+    /** Mode awal dari arguments (tahan recreate), bukan var biasa. */
+    var initialPayroll: Boolean
+        get() = arguments?.getBoolean(ARG_PAYROLL) ?: false
+        set(value) {
+            arguments = (arguments ?: Bundle()).apply {
+                putBoolean(ARG_PAYROLL, value)
+            }
+        }
     private var payrollMode = false
     private var shimmer: android.animation.ObjectAnimator? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
@@ -43,10 +50,16 @@ import kotlinx.coroutines.launch
         }
         binding.segmentLeft.setOnClickListener { showSegment(false) }
         binding.segmentRight.setOnClickListener { showSegment(true) }
+        binding.heroValue.setOnClickListener {
+            if (payrollMode) {
+                Anim.press(it)
+                (activity as? MainActivity)?.openPayslips(it)
+            }
+        }
         binding.holidayRow.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         shimmer = Anim.shimmer(binding.skeleton.root)
-        payrollMode = initialPayroll
+        payrollMode = state?.getBoolean(KEY_PAYROLL_MODE) ?: initialPayroll
         renderSegment()
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -63,6 +76,10 @@ import kotlinx.coroutines.launch
                 }
             }
         }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_PAYROLL_MODE, payrollMode)
     }
     fun showSegment(payroll: Boolean) {
         payrollMode = payroll
@@ -98,8 +115,6 @@ import kotlinx.coroutines.launch
                     "Izin / cuti" to "${recap?.leave ?: r.leave} hari",
                     "Lembur" to "${Format.number(recap?.overtimeHours ?: r.overtimeHours)} jam"
                 ))
-                recap?.overtimePay?.let {
-                    rows.add("Upah lembur" to Format.rupiah(it)) }
                 recap?.breakMinutes?.let {
                     rows.add("Total istirahat" to Format.duration(it)) }
                 r.totalWorkHours?.let { rows.add("Total jam kerja" to "${Format.number(it)} jam") }
@@ -119,22 +134,26 @@ import kotlinx.coroutines.launch
                         "Slip gaji akan tampil di sini setelah diterbitkan.")
                     return
                 }
+                // Nominal gaji tidak pernah tampil di Laporan:
+                // hanya metadata terkunci, angka dibuka di Slip
+                // Gaji sesudah wajah + PIN (audit v0.2.0).
                 showContent()
                 binding.heroLabel.setTextIfChanged(
-                    "GAJI BERSIH ${(p.period ?: "").uppercase()}".trim())
-                binding.heroValue.setTextIfChanged(Format.rupiah(p.total))
+                    "SLIP GAJI ${(p.period ?: "").uppercase()}".trim())
+                binding.heroValue.setTextIfChanged("Terkunci")
                 binding.heroSub.setTextIfChanged(listOf(
                     Format.statusLabel(p.status),
-                    p.payDate?.let { "dibayar ${Format.dateShort(it)}" }
-                ).filter { !it.isNullOrBlank() && it != "–" }.joinToString(" · "))
+                    p.payDate?.let { "dibayar ${Format.dateShort(it)}" },
+                    "ketuk untuk verifikasi wajah + PIN"
+                ).filter { !it.isNullOrBlank() && it != "–" }
+                    .joinToString(" · "))
                 val rows = mutableListOf<Pair<String, String>>()
-                p.basicSalary?.let { rows.add("Gaji pokok" to Format.rupiah(it)) }
-                p.allowance?.let { rows.add("Tunjangan" to Format.rupiah(it)) }
-                p.overtimePay?.let { rows.add("Upah lembur" to Format.rupiah(it)) }
-                p.deduction?.let { rows.add("Potongan" to "- " + Format.rupiah(it)) }
-                p.components.forEach { (name, amount) ->
-                    rows.add(name to Format.rupiah(amount)) }
-                rows.add("Total diterima" to Format.rupiah(p.total))
+                p.period?.let { rows.add("Periode" to it) }
+                p.status?.let {
+                    rows.add("Status" to Format.statusLabel(it)) }
+                p.payDate?.let {
+                    rows.add("Tanggal bayar" to Format.dateShort(it)) }
+                rows.add("Rincian gaji" to "Wajah + PIN")
                 fillRows(rows)
             }
         }
@@ -181,6 +200,10 @@ import kotlinx.coroutines.launch
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null
+    }
+    companion object {
+        private const val ARG_PAYROLL = "initial_payroll"
+        private const val KEY_PAYROLL_MODE = "payroll_mode"
     }
 }
 

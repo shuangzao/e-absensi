@@ -8,15 +8,37 @@ import app.nezha.absensi.mobile.databinding.BottomSheetPickerBinding
 
 /** Sheet pilihan daftar (mis. pilih rekan tukar shift). */
 class PickerSheet : AppSheet() {
-    var sheetTitle: String = "Pilih"
-    var items: List<Pair<String, String>> = emptyList() // judul to subjudul
-    var emptyMessage: String = "Tidak ada pilihan tersedia."
+    var sheetTitle: String
+        get() = args().getString("title") ?: "Pilih"
+        set(v) { args().putString("title", v) }
+    /** Judul to subjudul, disimpan sebagai dua array di arguments. */
+    var items: List<Pair<String, String>>
+        get() {
+            val titles = args().getStringArrayList("item_titles") ?: return emptyList()
+            val subs = args().getStringArrayList("item_subs") ?: arrayListOf()
+            return titles.mapIndexed { i, t -> t to (subs.getOrNull(i) ?: "") }
+        }
+        set(v) {
+            args().putStringArrayList("item_titles",
+                ArrayList(v.map { it.first }))
+            args().putStringArrayList("item_subs",
+                ArrayList(v.map { it.second }))
+        }
+    var emptyMessage: String
+        get() = args().getString("empty") ?: "Tidak ada pilihan tersedia."
+        set(v) { args().putString("empty", v) }
     var onPick: ((Int) -> Unit)? = null
-    var icons: List<Int> = emptyList()
+    var icons: List<Int>
+        get() = args().getIntArray("icons")?.toList() ?: emptyList()
+        set(v) { args().putIntArray("icons", v.toIntArray()) }
     /** Indeks terpilih: ditandai radio Threads teranimasi; -1 = tanpa tanda. */
-    var selectedIndex: Int = -1
+    var selectedIndex: Int
+        get() = args().getInt("selected", -1)
+        set(v) { args().putInt("selected", v) }
     /** Sheet ringkas: ikon kecil, padding rapat (mis. Mode Tampilan). */
-    var compact: Boolean = false
+    var compact: Boolean
+        get() = args().getBoolean("compact")
+        set(v) { args().putBoolean("compact", v) }
     private var _binding: BottomSheetPickerBinding? = null
     private val binding get() = _binding!!
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -36,7 +58,7 @@ class PickerSheet : AppSheet() {
                 onClick = {
                     // Klik ganda / klik setelah detach tidak boleh jalan
                     // dua kali atau menyentuh fragment yang sudah lepas.
-                    val callback = onPick ?: return@add
+                    val callback = onPick ?: run { callbackLost(); return@add }
                     onPick = null
                     // Tutup tuntas dulu sebelum callback: ganti theme
                     // me-recreate activity, sheet yang belum ter-dismiss
