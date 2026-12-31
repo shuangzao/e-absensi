@@ -34,12 +34,19 @@ class PickerSheet : AppSheet() {
         items.forEachIndexed { index, (title, subtitle) ->
             ActionRows.add(binding.rows, icons.getOrElse(index) { R.drawable.ic3d_person }, title, subtitle,
                 onClick = {
-                    // Tutup tuntas dulu sebelum onPick: ganti theme me-recreate
-                    // activity, sheet yang belum ter-dismiss akan ter-restore
-                    // dan muncul lagi sesudah theme berubah.
+                    // Klik ganda / klik setelah detach tidak boleh jalan
+                    // dua kali atau menyentuh fragment yang sudah lepas.
+                    val callback = onPick ?: return@add
+                    onPick = null
+                    // Tutup tuntas dulu sebelum callback: ganti theme
+                    // me-recreate activity, sheet yang belum ter-dismiss
+                    // akan ter-restore dan muncul lagi sesudah theme
+                    // berubah. Callback wajib memakai context yang
+                    // ditangkap pemanggil sebelum sheet ditutup, bukan
+                    // requireContext() sheet ini (sudah detach).
                     dismiss()
                     parentFragmentManager.executePendingTransactions()
-                    onPick?.invoke(index)
+                    callback.invoke(index)
                 },
                 selected = if (selectedIndex >= 0) index == selectedIndex else null,
                 compact = compact)
