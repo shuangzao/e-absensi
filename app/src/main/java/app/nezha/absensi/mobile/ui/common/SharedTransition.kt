@@ -5,7 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.SharedElementCallback
+import androidx.core.app.SharedElementCallback
 import androidx.transition.Fade
 import androidx.transition.Transition
 import app.nezha.absensi.mobile.core.animation.Anim
