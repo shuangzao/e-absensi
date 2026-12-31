@@ -264,6 +264,9 @@ binding.breakSlide.setSlideLoading(false)
         }
         val canApprove = user?.canApprove == true
         binding.quickApproval.setVisibleIfChanged(canApprove)
+        // Spacer memusatkan 3 menu baris kedua; hilang saat Persetujuan tampil (4 menu).
+        binding.quickSpacerStart.setVisibleIfChanged(!canApprove)
+        binding.quickSpacerEnd.setVisibleIfChanged(!canApprove)
         binding.approvalCard.setVisibleIfChanged(canApprove && dash.pendingApprovals > 0)
         if (dash.pendingApprovals > 0) binding.approvalText.setTextIfChanged(
             "${dash.pendingApprovals} pengajuan menunggu keputusanmu")
@@ -578,3 +581,4 @@ binding.breakSlide.setSlideLoading(true)
         super.onDestroyView(); _binding = null
     }
 }
+
