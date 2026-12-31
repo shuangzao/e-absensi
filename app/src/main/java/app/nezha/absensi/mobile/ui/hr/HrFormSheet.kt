@@ -179,7 +179,7 @@ class HrFormSheet : AppSheet() {
                             rangeStart = start; rangeEnd = end
                             row.text = "${Format.dateShort(Format.dateIso(start))}" +
                                 " – ${Format.dateShort(Format.dateIso(end))}"
-                            row.setTextColor(themeColor(R.color.text))
+                            row.setTextColor(row.themeColor(R.color.text))
                         }
                     }.show(parentFragmentManager, "wfh-range")
                 }
@@ -230,14 +230,14 @@ class HrFormSheet : AppSheet() {
                 startTimeValue = pickerRow("Pilih jam mulai") { row ->
                     pickTime("Jam Mulai", 17) {
                         startTime = it; row.text = it
-                        row.setTextColor(themeColor(R.color.text))
+                        row.setTextColor(row.themeColor(R.color.text))
                     }
                 }
                 label("Jam selesai")
                 endTimeValue = pickerRow("Pilih jam selesai") { row ->
                     pickTime("Jam Selesai", 20) {
                         endTime = it; row.text = it
-                        row.setTextColor(themeColor(R.color.text))
+                        row.setTextColor(row.themeColor(R.color.text))
                     }
                 }
                 label("Alasan lembur")
@@ -273,7 +273,7 @@ class HrFormSheet : AppSheet() {
             onPick = { picked ->
                 onPicked(picked)
                 row.text = Format.dateShort(Format.dateIso(picked))
-                row.setTextColor(themeColor(R.color.text))
+                row.setTextColor(row.themeColor(R.color.text))
             }
         }.show(parentFragmentManager, "hr-date")
     }
