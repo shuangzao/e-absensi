@@ -268,6 +268,7 @@ import kotlinx.coroutines.launch
             Anim.press(it)
             PickerSheet().apply {
                 sheetTitle = "Mode Tampilan"
+                compact = true
                 selectedIndex = listOf("light", "dark", "system")
                     .indexOf(AppPrefs.themeMode(requireContext()))
                 items = listOf(
