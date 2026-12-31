@@ -12,8 +12,10 @@ use crate::services::{auth as authsvc, db, face, geo};
 // ---------- Absensi: geofence + anti fake GPS + selfie ----------
 
 const MAX_SELFIE_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ACCURACY_M: f64 = 100.0;
-const MAX_LOCATION_AGE_MS: i64 = 5 * 60 * 1000;
+const MAX_ACCURACY_M: f64 = 50.0;
+const MAX_LOCATION_AGE_MS: i64 = 2 * 60 * 1000;
+/// Kecepatan mustahil antar dua absensi (teleport/fake GPS lompat).
+const MAX_SPEED_KMH: f64 = 300.0;
 
 pub(crate) struct LocationCheck {
     pub(crate) lat: f64,
@@ -29,6 +31,7 @@ pub(crate) fn validate_location(
     user: &Value,
     body: &Value,
     reference_unix: i64,
+    reference_local: &str,
 ) -> Result<LocationCheck, ApiError> {
     let lat = body["latitude"].as_f64().or_else(|| body["lat"].as_f64());
     let lng = body["longitude"].as_f64().or_else(|| body["lng"].as_f64());
@@ -38,29 +41,48 @@ pub(crate) fn validate_location(
     if !geo::valid_coord(lat, lng) {
         return Err(api_resp(422, json!({"message":"Koordinat tidak valid."})));
     }
-    // Anti fake GPS: lokasi mock dari Android (isMock) ditolak mentah.
-    let is_mock = body["is_mock"].as_bool()
-        .or_else(|| body["isMock"].as_bool())
-        .unwrap_or(false);
+    // Anti fake GPS: flag mock WAJIB dikirim (hilang = klien
+    // dimodifikasi / replay payload lama) dan mock ditolak mentah.
+    let Some(is_mock) = body["is_mock"].as_bool()
+        .or_else(|| body["isMock"].as_bool()) else {
+        return Err(api_resp(422, json!({
+            "message":"Data lokasi tidak lengkap (flag mock GPS wajib). Perbarui aplikasi lalu coba lagi.",
+            "code":"location_incomplete","reason":"location_incomplete"
+        })));
+    };
     if is_mock {
         return Err(api_resp(422, json!({
             "message":"Lokasi palsu (mock GPS) terdeteksi. Matikan aplikasi fake GPS lalu coba lagi.",
             "code":"mock_location","reason":"mock_location"
         })));
     }
-    // Akurasi terlalu buruk = posisi tidak bisa dipercaya untuk geofence.
-    if let Some(acc) = body["accuracy_m"].as_f64().or_else(|| body["accuracy"].as_f64()) {
-        if !acc.is_finite() || acc < 0.0 || acc > MAX_ACCURACY_M {
+    // Akurasi wajib + tidak terlalu buruk: posisi tidak bisa
+    // dipercaya untuk geofence bila akurasinya longgar.
+    let Some(acc) = body["accuracy_m"].as_f64().or_else(|| body["accuracy"].as_f64()) else {
+        return Err(api_resp(422, json!({
+            "message":"Data lokasi tidak lengkap (akurasi GPS wajib). Perbarui aplikasi lalu coba lagi.",
+            "code":"location_incomplete","reason":"location_incomplete"
+        })));
+    };
+    {
+        if !acc.is_finite() || acc <= 0.0 || acc > MAX_ACCURACY_M {
             return Err(api_resp(422, json!({
                 "message":format!("Akurasi GPS terlalu buruk ({acc:.0} m). Tunggu sinyal GPS stabil lalu coba lagi."),
                 "code":"poor_accuracy","reason":"poor_accuracy","accuracy_m":acc,"max_accuracy_m":MAX_ACCURACY_M
             })));
         }
     }
-    // Timestamp lokasi basi / dari masa depan = kemungkinan replay.
-    if let Some(ts) = body["timestamp_ms"].as_i64()
-        .or_else(|| body["location_timestamp_ms"].as_i64())
-        .or_else(|| body["timestamp"].as_i64())
+    // Timestamp fix GPS wajib (epoch ms): basi/masa depan = replay.
+    // String ISO di field timestamp tidak diterima sebagai bukti
+    // kesegaran lokasi.
+    let Some(ts) = body["location_timestamp_ms"].as_i64()
+        .or_else(|| body["timestamp_ms"].as_i64())
+        .or_else(|| body["timestamp"].as_i64()) else {
+        return Err(api_resp(422, json!({
+            "message":"Data lokasi tidak lengkap (timestamp GPS wajib). Perbarui aplikasi lalu coba lagi.",
+            "code":"location_incomplete","reason":"location_incomplete"
+        })));
+    };
     {
         // Klien dapat mengirim detik atau milidetik.
         let ts = if ts < 100_000_000_000 { ts * 1000 } else { ts };
@@ -72,8 +94,21 @@ pub(crate) fn validate_location(
             })));
         }
     }
-    let office_id = body["office_id"].as_i64()
-        .or_else(|| user["office_id"].as_i64())
+    // Kantor karyawan yang sudah ditetapkan admin tidak bisa
+    // diganti klien (memilih kantor jauh yang kebetulan dekat
+    // posisi palsu). Belum ditetapkan: boleh memilih.
+    if let (Some(assigned), Some(requested)) =
+        (user["office_id"].as_i64(), body["office_id"].as_i64())
+    {
+        if assigned != requested {
+            return Err(api_resp(422, json!({
+                "message":"Kantor absensi tidak sesuai penugasan admin.",
+                "code":"office_mismatch","reason":"office_mismatch"
+            })));
+        }
+    }
+    let office_id = user["office_id"].as_i64()
+        .or_else(|| body["office_id"].as_i64())
         .or_else(|| c.query_row("SELECT id FROM offices ORDER BY id LIMIT 1", [], |r| r.get(0)).ok());
     let Some(office_id) = office_id else {
         return Err(api_resp(503, json!({"message":"Kantor belum dikonfigurasi admin."})));
@@ -93,6 +128,34 @@ pub(crate) fn validate_location(
             "code":"outside_geofence","reason":"outside_geofence",
             "distance_m":distance.round(),"radius_m":radius,"office_id":office_id
         })));
+    }
+    // Anti teleport: jarak dari absensi terakhir dibagi selisih
+    // waktu tidak boleh mustahil (>300 km/jam sejauh >1 km).
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let last: Option<(f64, f64, f64)> = c.query_row(
+        "SELECT lat,lng,secs FROM (
+           SELECT check_in_lat AS lat,check_in_lng AS lng,
+                  (julianday(?2)-julianday(check_in_at))*86400 AS secs,
+                  check_in_at AS at FROM attendances
+            WHERE user_id=?1 AND check_in_lat IS NOT NULL
+           UNION ALL
+           SELECT check_out_lat,check_out_lng,
+                  (julianday(?2)-julianday(check_out_at))*86400,check_out_at
+             FROM attendances
+            WHERE user_id=?1 AND check_out_lat IS NOT NULL)
+         WHERE secs > 0 ORDER BY at DESC LIMIT 1",
+        params![user_id, reference_local],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
+    if let Some((plat, plng, secs)) = last {
+        let moved = geo::haversine_m(lat, lng, plat, plng);
+        let kmh = moved / secs * 3.6;
+        if moved > 1000.0 && kmh > MAX_SPEED_KMH {
+            return Err(api_resp(422, json!({
+                "message":"Lokasi berpindah tidak wajar dari absensi terakhir. Absensi ditolak; matikan fake GPS lalu coba lagi.",
+                "code":"impossible_travel","reason":"impossible_travel",
+                "distance_m":moved.round(),"speed_kmh":kmh.round()
+            })));
+        }
     }
     Ok(LocationCheck { lat, lng, office_id, distance_m: distance })
 }
@@ -271,19 +334,26 @@ pub async fn face_enroll(request: Request) -> Response {
     if let Err(message) = face::validate(&template) {
         return err_code(422, "face_template_invalid", message);
     }
+    // Liveness kedip + foto terkunci wajib: pendaftaran dari foto
+    // orang lain / payload replay tanpa kamera ditolak.
+    if body["liveness"].as_str() != Some("blink") {
+        return err_code(422, "liveness_required",
+            "Verifikasi kedip mata wajib untuk pendaftaran wajah. Perbarui aplikasi lalu coba lagi.");
+    }
     let selfie_hash = match selfie_hash_from(&body) {
-        Ok(v) => v,
+        Ok(Some(v)) => Some(v),
+        Ok(None) => return err_code(422, "selfie_required",
+            "Foto wajah terkunci wajib dikirim saat pendaftaran wajah."),
         Err(r) => return r.into_response(),
     };
     let c = db::conn();
-    // Pendaftaran wajah juga mengikat perangkat bila belum terikat;
-    // dari perangkat asing ditolak agar wajah orang lain tidak didaftarkan.
-    if let Some(device) = device_id_from(&body) {
-        if let Err(r) = check_device(&c, user_id, &body) {
-            return r.into_response();
-        }
-        bind_or_flag_device(&c, user_id, Some(&device));
-    }
+    // Perangkat wajib + terikat: dari perangkat asing ditolak agar
+    // wajah orang lain tidak didaftarkan ke akun ini.
+    let device = match check_device(&c, user_id, &body) {
+        Ok(d) => d,
+        Err(r) => return r.into_response(),
+    };
+    bind_or_flag_device(&c, user_id, Some(&device));
     let mode = face::mode_of(&template);
     let template_json = serde_json::to_string(&template).unwrap_or_default();
     let template_hash = authsvc::sha256_hex(&template_json);
@@ -389,11 +459,26 @@ pub async fn face_enroll(request: Request) -> Response {
 
 /// Selfie wajib untuk absensi masuk/pulang (bukti kehadiran orangnya,
 /// bukan hanya perangkatnya).
-pub(crate) fn require_selfie(body: &Value, user_id: i64, date: &str, kind: &str)
+pub(crate) fn require_selfie(c: &rusqlite::Connection, body: &Value, user_id: i64, date: &str, kind: &str)
     -> Result<(String, String), ApiError>
 {
     match save_selfie(body, user_id, date, kind)? {
-        Some(v) => Ok(v),
+        Some(v) => {
+            // Anti replay: foto persis sama pernah dipakai absensi
+            // siapa pun (termasuk masuk vs pulang hari yang sama)
+            // = foto lama dipakai ulang, ditolak + file dihapus.
+            let reused: bool = c.query_row(
+                "SELECT COUNT(*) FROM attendances
+                  WHERE selfie_in_hash=?1 OR selfie_out_hash=?1",
+                params![v.1], |r| r.get::<_, i64>(0))
+                .map(|n| n > 0).unwrap_or(false);
+            if reused {
+                let _ = std::fs::remove_file(db::selfie_dir().join(&v.0));
+                return Err(api_err_code(422, "selfie_replay",
+                    "Foto selfie ini sudah pernah dipakai. Ambil selfie baru langsung dari kamera."));
+            }
+            Ok(v)
+        }
         None => Err(api_err_code(422, "selfie_required",
             "Selfie wajib untuk absensi. Ambil foto wajah lalu coba lagi.")),
     }
@@ -402,9 +487,16 @@ pub(crate) fn require_selfie(body: &Value, user_id: i64, date: &str, kind: &str)
 /// Gerbang wajah absensi. Belum terdaftar -> face_not_enrolled;
 /// template absen hilang -> face_template_required; skor di bawah
 /// ambang -> face_mismatch. Mengembalikan skor kemiripan.
-pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value) -> Result<f64, ApiError> {
+pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
+    -> Result<(f64, String), ApiError>
+{
     if !face::face_required() {
-        return Ok(1.0);
+        return Ok((1.0, String::new()));
+    }
+    // Liveness kedip wajib tiap selfie absen (foto tidak berkedip).
+    if body["liveness"].as_str() != Some("blink") {
+        return Err(api_err_code(422, "liveness_required",
+            "Verifikasi kedip mata wajib untuk absensi. Perbarui aplikasi lalu coba lagi."));
     }
     let enrolled = c.query_row(
         "SELECT template,mode FROM face_templates WHERE user_id=?1",
@@ -422,10 +514,33 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value) 
     if let Err(message) = face::validate(&candidate) {
         return Err(api_err_code(422, "face_template_invalid", message));
     }
+    // Template landmark harus benar-benar landmark ternormalisasi;
+    // vektor bebas (embedding rekayasa) tidak diterima di mode ini.
+    if mode == "landmark" && face::mode_of(&candidate) != "landmark" {
+        return Err(api_err_code(422, "face_template_invalid",
+            "Template wajah tidak valid."));
+    }
+    // Anti replay template: vektor persis sama dengan pendaftaran
+    // atau absensi sebelumnya = payload lama dikirim ulang.
+    let candidate_hash = authsvc::sha256_hex(
+        &serde_json::to_string(&candidate).unwrap_or_default());
+    let enrolled_hash = authsvc::sha256_hex(
+        &serde_json::to_string(
+            &serde_json::from_str::<Vec<f64>>(&template_json).unwrap_or_default())
+            .unwrap_or_default());
+    let replayed: bool = c.query_row(
+        "SELECT COUNT(*) FROM attendances WHERE user_id=?1 AND
+           (face_template_hash_in=?2 OR face_template_hash_out=?2)",
+        params![user_id, candidate_hash], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0).unwrap_or(false);
+    if candidate_hash == enrolled_hash || replayed {
+        return Err(api_err_code(422, "face_replay",
+            "Data wajah ini sudah pernah dipakai. Ambil selfie baru langsung dari kamera."));
+    }
     let enrolled_template: Vec<f64> = serde_json::from_str(&template_json).unwrap_or_default();
     let threshold = face::threshold_for(&mode);
     match face::similarity(&enrolled_template, &candidate, &mode) {
-        Some(score) if score >= threshold => Ok(score),
+        Some(score) if score >= threshold => Ok((score, candidate_hash)),
         Some(score) => Err(api_resp(422, json!({
             "message": "Wajah tidak cocok dengan wajah terdaftar. Absensi ditolak.",
             "code": "face_mismatch", "reason": "face_mismatch",

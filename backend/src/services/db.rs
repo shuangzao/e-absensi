@@ -345,6 +345,10 @@ pub fn init() {
         ("attendances", "device_id", "TEXT"),
         ("attendances", "face_score", "REAL"),
         ("attendances", "face_verified", "INTEGER NOT NULL DEFAULT 0"),
+        // Hash template absen masuk/pulang: template persis sama
+        // dipakai ulang = replay, ditolak server.
+        ("attendances", "face_template_hash_in", "TEXT"),
+        ("attendances", "face_template_hash_out", "TEXT"),
         ("leave_requests", "reviewed_by", "INTEGER"),
         ("leave_requests", "reviewed_at", "TEXT"),
         ("leave_requests", "review_note", "TEXT"),

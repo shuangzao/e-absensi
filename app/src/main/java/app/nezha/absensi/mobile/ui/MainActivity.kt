@@ -469,14 +469,48 @@ import retrofit2.HttpException
             else -> HomeFragment()
         }, animate = true)
     }
+    private var pillAnimator: android.animation.ValueAnimator? = null
+    private var pillPlaced = false
+
+    /**
+     * Liquid glass: kapsul kaca mengalir ke menu aktif seperti air —
+     * memanjang (squash-stretch) di tengah perjalanan lalu menyusut
+     * dengan overshoot lembut saat tiba, bukan geser kaku.
+     */
     private fun movePill(target: View) {
         target.post {
-            val center = target.x + target.width / 2f
-            binding.navPill.animate()
-                .x(center - binding.navPill.width / 2f)
-                .setDuration(320)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .start()
+            val pill = binding.navPill
+            val endX = target.x + target.width / 2f - pill.width / 2f
+            if (!pillPlaced) {
+                pillPlaced = true
+                pill.x = endX
+                return@post
+            }
+            val startX = pill.x
+            val distance = kotlin.math.abs(endX - startX)
+            if (distance < 1f) return@post
+            pillAnimator?.cancel()
+            // Makin jauh lompatannya, makin terasa melarnya (dibatasi).
+            val stretch = (distance / pill.width * 0.16f).coerceIn(0.10f, 0.42f)
+            pillAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 420
+                interpolator = android.view.animation.OvershootInterpolator(0.9f)
+                addUpdateListener { anim ->
+                    val f = anim.animatedValue as Float
+                    pill.x = startX + (endX - startX) * f
+                    // Melar maksimal di tengah, kembali utuh saat tiba.
+                    val wave = kotlin.math.sin(
+                        f.coerceIn(0f, 1f) * Math.PI).toFloat()
+                    pill.scaleX = 1f + stretch * wave
+                    pill.scaleY = 1f - stretch * 0.45f * wave
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: android.animation.Animator) {
+                        pill.x = endX; pill.scaleX = 1f; pill.scaleY = 1f
+                    }
+                })
+                start()
+            }
         }
     }
     companion object {

@@ -22,6 +22,7 @@ import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.Dashboard
 import app.nezha.absensi.mobile.databinding.FragmentHomeBinding
 import app.nezha.absensi.mobile.ui.MainActivity
+import app.nezha.absensi.mobile.ui.detail.DetailFragment
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.QueueSheet
 import app.nezha.absensi.mobile.ui.common.UiState
@@ -104,6 +105,8 @@ import kotlinx.coroutines.launch
             Anim.press(it); (activity as? MainActivity)?.selectTabPublic(1) }
         binding.approvalCard.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
+        binding.approvalBox.setOnClickListener {
+            Anim.press(it); openApprovalDetail(it) }
         binding.holidayBanner.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         binding.queueCard.setOnClickListener {
@@ -276,6 +279,49 @@ binding.breakSlide.setSlideLoading(true)
     private fun breakButtonEnabled(): Boolean {
         val today = dashboard?.today
         return !today?.checkIn.isNullOrBlank() && today?.checkOut.isNullOrBlank()
+    }
+    /**
+     * Ketuk status persetujuan -> halaman detail lengkap dengan
+     * shared element transition (kartu membesar jadi halaman detail,
+     * menyusut lagi saat back), sama seperti detail riwayat.
+     */
+    private fun openApprovalDetail(source: View) {
+        val dash = dashboard ?: return
+        val today = dash.today ?: return
+        val badge = Format.approvalBadge(today.approvalStatus) ?: return
+        val transition = "detail_approval_today"
+        val breakMinutes = today.breakMinutes
+            ?: Format.minutesBetween(today.breakStart, today.breakEnd)
+        val detail = DetailFragment.newInstance(
+            transitionName = transition,
+            kind = "DETAIL PERSETUJUAN",
+            icon = R.drawable.ic3d_approval,
+            title = badge,
+            subtitle = Format.dateLong(today.date ?: today.checkIn),
+            badge = badge,
+            explain = Format.approvalExplain(
+                today.approvalStatus, today.outsideReason),
+            rows = listOf(
+                "Status absen" to Format.statusLabel(today.status),
+                "Absen masuk" to today.checkIn?.let {
+                    "${Format.dateShort(it)} · ${Format.timeOf(it)}" },
+                "Absen pulang" to today.checkOut?.let {
+                    "${Format.dateShort(it)} · ${Format.timeOf(it)}" },
+                "Durasi kerja" to today.workMinutes?.let { Format.duration(it) },
+                "Keterlambatan" to today.lateMinutes?.takeIf { it > 0 }
+                    ?.let { "$it menit" },
+                "Istirahat" to if (today.breakStart.isNullOrBlank()) null else
+                    "${Format.timeOf(today.breakStart)}–" +
+                        "${Format.timeOf(today.breakEnd)} · " +
+                        Format.breakDurationText(breakMinutes,
+                            today.breakStart, today.breakEnd),
+                "Kantor" to (today.officeName ?: dash.office?.name),
+                "Validasi luar jam" to badge,
+                "Alasan luar jam" to today.outsideReason,
+                "Catatan" to today.note
+            )
+        )
+        (activity as? MainActivity)?.openDetail(detail, source, transition)
     }
     /** Kartu istirahat mengikuti status server: belum masuk / sedang
      *  istirahat (timer jalan) / selesai (durasi) / sudah pulang. */

@@ -37,6 +37,10 @@
         <androidx.camera.view.PreviewView android:id="@+id/preview"
             android:layout_width="match_parent" android:layout_height="match_parent"
             app:scaleType="fillCenter" app:implementationMode="compatible"/>
+        <ImageView android:id="@+id/lockedImage"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:visibility="gone"
+            android:contentDescription="Foto wajah terkunci"/>
         <View android:id="@+id/ring" android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@drawable/bg_face_ring"/>
@@ -98,6 +102,11 @@
         android:textAllCaps="false" android:enabled="false"
         app:backgroundTint="#000000" android:textColor="#FFFFFF"/>
 
+    <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/retake"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal" android:layout_marginTop="10dp"
+        android:padding="8dp" android:text="Ambil ulang"
+        android:textColor="#000000" android:visibility="gone"/>
     <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/logout"
         android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal" android:layout_marginTop="10dp"

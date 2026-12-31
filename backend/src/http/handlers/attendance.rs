@@ -84,7 +84,8 @@ pub(crate) fn do_check_in(
     moment: &Moment,
 ) -> Result<Value, ApiError> {
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let loc = validate_location(c, user, body, moment.unix)?;
+    let loc = validate_location(c, user, body, moment.unix,
+        &format!("{} {}", moment.date, moment.hms))?;
     let existing: Option<(i64, Option<String>)> = c.query_row(
         "SELECT id,check_in_at FROM attendances WHERE user_id=?1 AND date=?2",
         params![user_id, moment.date],
@@ -95,7 +96,7 @@ pub(crate) fn do_check_in(
     }
     // Anti titip absen berlapis: perangkat terikat + wajah cocok + selfie.
     let device = check_device(c, user_id, body)?;
-    let face_score = verify_face(c, user_id, body)?;
+    let (face_score, face_hash) = verify_face(c, user_id, body)?;
     // Shift efektif tanggal ini (assignment tukar shift bila ada).
     let shift_id = shift_swaps::effective_shift_id(c, user_id, &moment.date);
     let shift = shift_info(c, shift_id);
@@ -112,7 +113,7 @@ pub(crate) fn do_check_in(
             return Err(outside_reason_required(kind));
         }
     }
-    let selfie = require_selfie(body, user_id, &moment.date, "in")?;
+    let selfie = require_selfie(c, body, user_id, &moment.date, "in")?;
     bind_or_flag_device(c, user_id, Some(&device));
     // Telat dari jam mulai shift + toleransi; libur/weekend tidak telat.
     let (mut status, mut late_minutes) = ("hadir".to_string(), 0i64);
@@ -131,9 +132,10 @@ pub(crate) fn do_check_in(
         "INSERT INTO attendances(user_id,office_id,shift_id,date,check_in_at,
            check_in_lat,check_in_lng,check_in_distance_m,status,late_minutes,
            selfie_in_path,selfie_in_hash,device_id,face_score,face_verified,
+           face_template_hash_in,
            note,outside_reason,outside_kind,is_outside_hours,approval_status,
            created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,1,?15,?16,?17,?18,?19,
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,1,?20,?15,?16,?17,?18,?19,
            datetime('now'),datetime('now'))",
         params![user_id, loc.office_id, shift_id, moment.date,
                 format!("{} {}", moment.date, moment.hms),
@@ -144,7 +146,8 @@ pub(crate) fn do_check_in(
                 outside_kind,
                 if outside_kind.is_some() { 1 } else { 0 },
                 // Luar jam tidak final: menunggu keputusan atasan/admin.
-                if outside_kind.is_some() { "pending" } else { "approved" }],
+                if outside_kind.is_some() { "pending" } else { "approved" },
+                face_hash],
     );
     match result {
         Ok(_) => {
@@ -262,9 +265,10 @@ pub(crate) fn do_check_out(
         return Err(api_err_code(409, "still_on_break",
             "Kamu masih istirahat. Akhiri istirahat dulu sebelum absen pulang."));
     }
-    let loc = validate_location(c, user, body, moment.unix)?;
+    let loc = validate_location(c, user, body, moment.unix,
+        &format!("{} {}", moment.date, moment.hms))?;
     check_device(c, user_id, body)?;
-    verify_face(c, user_id, body)?;
+    let (_, face_hash_out) = verify_face(c, user_id, body)?;
     // Jendela shift absensi ini (assignment tanggal absensi bila ada).
     let shift_id = row.shift_id
         .or_else(|| shift_swaps::effective_shift_id(c, user_id, &row.date));
@@ -280,7 +284,7 @@ pub(crate) fn do_check_out(
     if checkout_outside && reason.is_empty() {
         return Err(outside_reason_required("late_checkout"));
     }
-    let selfie = require_selfie(body, user_id, &row.date, "out")?;
+    let selfie = require_selfie(c, body, user_id, &row.date, "out")?;
     // Jam kerja bersih = total di kantor dikurangi istirahat.
     let gross = (out_abs - in_minutes).max(0);
     let work = (gross - row.break_minutes).max(0);
@@ -321,11 +325,13 @@ pub(crate) fn do_check_out(
            check_out_distance_m=?4,work_minutes=?5,selfie_out_path=?6,selfie_out_hash=?7,
            outside_reason=?8,outside_kind=?9,outside_minutes=?10,is_outside_hours=?11,
            approval_status=?12,reviewed_by=?13,reviewed_at=?14,review_note=?15,
+           face_template_hash_out=?17,
            updated_at=datetime('now') WHERE id=?16",
         params![format!("{} {}", moment.date, moment.hms), loc.lat, loc.lng, loc.distance_m,
                 work, selfie.0.clone(), selfie.1.clone(), outside_reason, outside_kind, outside_minutes,
                 if outside_minutes > 0 || outside_kind.is_some() { 1 } else { 0 },
-                approval_status, reviewed_by, reviewed_at, review_note, row.id],
+                approval_status, reviewed_by, reviewed_at, review_note, row.id,
+                face_hash_out],
     );
     db::notify(c, user_id,
         if approval_status == "pending" { "Absen pulang menunggu persetujuan" } else { "Absen pulang berhasil" },

@@ -98,7 +98,8 @@
                         <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/officeName" android:layout_width="match_parent" android:layout_height="wrap_content"
                             android:text="Kantor" android:textColor="@color/text" android:maxLines="1" android:ellipsize="end"/>
                         <TextView style="@style/Text.Absensi.Caption" android:id="@+id/geofenceLine" android:layout_width="match_parent" android:layout_height="wrap_content"
-                            android:text="Memeriksa lokasi…" android:textColor="@color/muted"/>
+                            android:text="Memeriksa lokasi…" android:textColor="@color/muted"
+                            android:maxLines="1" android:ellipsize="end"/>
                     </LinearLayout>
                     <TextView style="@style/Text.Absensi.CaptionStrong" android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:text="Peta" android:textColor="@color/text"/>
@@ -125,23 +126,35 @@
                         android:layout_height="wrap_content" android:layout_weight="1"
                         android:layout_marginStart="12dp" android:textColor="@color/text"/>
                 </LinearLayout>
-                <!-- Validasi absen luar jam: satu baris ringkas -->
+                <!-- Validasi absen luar jam: rapi, ketuk -> detail shared element -->
                 <LinearLayout android:id="@+id/approvalBox" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:orientation="horizontal" android:gravity="center_vertical"
                     android:background="@drawable/bg_card"
+                    android:foreground="?attr/selectableItemBackground"
                     android:paddingStart="12dp" android:paddingEnd="12dp"
-                    android:paddingTop="10dp" android:paddingBottom="10dp"
+                    android:paddingTop="12dp" android:paddingBottom="12dp"
+                    android:contentDescription="Lihat detail persetujuan absen"
                     android:visibility="gone">
-                    <TextView style="@style/Text.Absensi.MicroStrong" android:id="@+id/approvalBadge" android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" android:background="@drawable/bg_chip"
-                        android:paddingStart="10dp" android:paddingEnd="10dp"
-                        android:paddingTop="4dp" android:paddingBottom="4dp"
-                        android:maxLines="1" android:textColor="@color/text"/>
-                    <TextView style="@style/Text.Absensi.Caption" android:id="@+id/approvalExplain" android:layout_width="0dp"
-                        android:layout_height="wrap_content" android:layout_weight="1"
-                        android:layout_marginStart="10dp" android:maxLines="2"
-                        android:ellipsize="end" android:textColor="@color/muted"/>
+                    <ImageView android:layout_width="36dp" android:layout_height="36dp"
+                        android:src="@drawable/ic3d_approval" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:layout_marginStart="12dp"
+                        android:orientation="vertical">
+                        <TextView style="@style/Text.Absensi.MicroStrong" android:id="@+id/approvalBadge" android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:background="@drawable/bg_chip"
+                            android:paddingStart="10dp" android:paddingEnd="10dp"
+                            android:paddingTop="4dp" android:paddingBottom="4dp"
+                            android:maxLines="1" android:textColor="@color/text"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:id="@+id/approvalExplain" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                            android:maxLines="2" android:ellipsize="end"
+                            android:lineSpacingMultiplier="1.15" android:textColor="@color/muted"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp"
+                        android:layout_marginStart="8dp"
+                        android:src="@drawable/ic_chevron_right" android:contentDescription="@null"
+                        app:tint="@color/faint"/>
                 </LinearLayout>
 
                 <!-- Indikator antrean offline -->

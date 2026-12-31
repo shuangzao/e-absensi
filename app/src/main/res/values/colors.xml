@@ -29,4 +29,8 @@
     <color name="hero_card">#000000</color>
     <color name="on_hero">#FFFFFF</color>
     <color name="on_hero_muted">#A8A8A8</color>
+    <color name="glass_top">#F2FFFFFF</color>
+    <color name="glass_bottom">#D9EDEDED</color>
+    <color name="glass_stroke">#B3FFFFFF</color>
+    <color name="glass_shadow">#33000000</color>
 </resources>
