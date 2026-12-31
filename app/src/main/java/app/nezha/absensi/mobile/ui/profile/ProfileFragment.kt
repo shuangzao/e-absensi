@@ -314,9 +314,10 @@ import kotlinx.coroutines.launch
     }
     private fun updateReminderSub() {
         val context = context ?: return
-        binding.menuReminderSub.setTextIfChanged(if (AppPrefs.reminderEnabled(context)))
-            "Aktif · ${AppPrefs.shiftText(context)}"
-        else "Nonaktif"
+        binding.menuReminderSub.setTextIfChanged(
+            if (AppPrefs.reminderEnabled(context))
+                "Aktif · ${AppPrefs.shiftText(context)}"
+            else "Nonaktif")
     }
     override fun onDestroyView() {
         shimmer?.cancel(); super.onDestroyView(); _binding = null
