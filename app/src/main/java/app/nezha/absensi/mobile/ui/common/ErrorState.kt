@@ -13,6 +13,7 @@ fun ComponentEmptyBinding.showEmptyState(
     onRetry: (() -> Unit)? = null
 ) {
     root.isVisible = true
+    emptyRetry.applyThreadsButton()
     emptyTitle.text = title
     emptySub.text = sub
     emptyRetry.isVisible = isError && onRetry != null
