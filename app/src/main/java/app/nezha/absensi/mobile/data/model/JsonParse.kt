@@ -16,7 +16,8 @@ object JsonParse {
         if (this == null) return null
         for (k in keys) {
             val v = get(k) ?: continue
-            if (v.isJsonPrimitive && !v.asString.isNullOrBlank()) return v.asString
+            if (v.isJsonPrimitive && !v.asString.isNullOrBlank() &&
+                v.asString != "null") return v.asString
             if (v.isJsonObject) v.asJsonObject.str("name")?.let { return it }
         }
         return null
@@ -291,7 +292,9 @@ object JsonParse {
         id = o.long("id", "employee_id", "user_id") ?: 0,
         name = o.str("name", "full_name") ?: "",
         position = o.str("position", "jabatan", "job_title"),
-        shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift")
+        shiftName = o.child("shift")?.str("name") ?: o.str("shift_name", "shift"),
+        division = o.child("division", "divisi", "department")?.str("name")
+            ?: o.str("division", "division_name", "divisi", "department")
     )
     fun shiftSwap(o: JsonObject, myId: Long): ShiftSwap {
         val requesterId = o.long("requester_id", "employee_id", "user_id", "from_id")
@@ -321,7 +324,9 @@ object JsonParse {
             ?: item.child("employee", "user", "requester")?.str("name") ?: "Karyawan"
         array(data, "leave", "leaves", "leave_requests").forEach { item ->
             val range = listOfNotNull(item.str("start_date", "date"),
-                item.str("end_date")).distinct().joinToString(" – ")
+                item.str("end_date")).distinct()
+                .joinToString(" – ") {
+                    app.nezha.absensi.mobile.core.util.Format.dateShort(it) }
             items += ApprovalItem("leave", item.long("id") ?: 0, nameOf(item),
                 "Izin / Cuti",
                 listOf(range, item.str("reason", "alasan"),
@@ -332,9 +337,12 @@ object JsonParse {
         array(data, "overtime", "overtimes", "overtime_requests").forEach { item ->
             items += ApprovalItem("overtime", item.long("id") ?: 0, nameOf(item),
                 "Lembur",
-                listOf(item.str("date", "tanggal"),
+                listOf(item.str("date", "tanggal")?.let {
+                        app.nezha.absensi.mobile.core.util.Format.dateShort(it) },
                     listOfNotNull(item.str("start_time"), item.str("end_time"))
-                        .joinToString("–").ifBlank { null },
+                        .joinToString("–") {
+                            app.nezha.absensi.mobile.core.util.Format.timeOf(it) }
+                        .ifBlank { null },
                     item.str("reason", "alasan"),
                     item.str("attachment_name")?.let { "Bukti: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
@@ -344,7 +352,8 @@ object JsonParse {
             val target = item.str("target_name", "colleague_name")
             items += ApprovalItem("shift-swap", item.long("id") ?: 0, nameOf(item),
                 "Tukar Shift",
-                listOf(item.str("date", "swap_date", "tanggal"),
+                listOf(item.str("date", "swap_date", "tanggal")?.let {
+                        app.nezha.absensi.mobile.core.util.Format.dateShort(it) },
                     target?.let { "dengan $it" }, item.str("reason", "alasan"))
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
                 item.str("status"))
@@ -352,9 +361,12 @@ object JsonParse {
         array(data, "attendance", "attendances", "attendance_validations",
             "outside_hours", "validations").forEach { item ->
             val times = listOfNotNull(
-                item.str("date", "tanggal"),
-                item.str("check_in", "checked_in_at")?.let { "masuk $it" },
-                item.str("check_out", "checked_out_at")?.let { "pulang $it" })
+                item.str("date", "tanggal")?.let {
+                    app.nezha.absensi.mobile.core.util.Format.dateShort(it) },
+                item.str("check_in", "checked_in_at")?.let {
+                    "masuk ${app.nezha.absensi.mobile.core.util.Format.timeOf(it)}" },
+                item.str("check_out", "checked_out_at")?.let {
+                    "pulang ${app.nezha.absensi.mobile.core.util.Format.timeOf(it)}" })
                 .joinToString(" · ")
             items += ApprovalItem("attendance", item.long("id") ?: 0, nameOf(item),
                 "Validasi Absen Luar Jam",
@@ -367,7 +379,8 @@ object JsonParse {
         array(data, "face_changes", "face-changes", "face").forEach { item ->
             items += ApprovalItem("face-change", item.long("id") ?: 0, nameOf(item),
                 "Ganti Wajah",
-                item.str("created_at")?.let { "Diajukan $it" }
+                item.str("created_at")?.let {
+                    "Diajukan ${app.nezha.absensi.mobile.core.util.Format.dateTimeShort(it)}" }
                     ?: "Permintaan ganti wajah terdaftar",
                 item.str("status"))
         }
@@ -396,9 +409,10 @@ object JsonParse {
      * hanya item pending milik orang lain dan role supervisor ke atas.
      */
     fun hrItem(o: JsonObject, myId: Long = 0, canApproveRole: Boolean = false): HrItem {
+        val fmt = app.nezha.absensi.mobile.core.util.Format
         val status = o.str("status", "approval_status")
         val employeeId = o.long("employee_id", "user_id", "requester_id", "owner_id")
-            ?: o.child("employee", "user", "requester")?.long("id")
+            ?: o.child("employee", "user", "requester", "owner")?.long("id")
         val approver = o.child("approver", "approved_by_user", "decided_by_user")
         val approverName = o.str("approver_name", "approved_by_name", "decided_by_name", "reviewer_name")
             ?: approver?.str("name")
@@ -407,46 +421,134 @@ object JsonParse {
             "approver_jabatan", "reviewer_position") ?: approver?.str("position", "jabatan", "job_title")
         val trail = o.str("decision_label", "approved_by_label", "paid_by_label")
             ?: approvalTrail(status, approverName, approverPosition,
-                o.str("approved_at", "decided_at", "approval_at", "reviewed_at"))
+                o.str("approved_at", "decided_at", "approval_at", "reviewed_at")
+                    ?.let { fmt.dateTimeShort(it) })
+        val attachmentUrl = o.str("attachment_url", "evidence_url")
+        val attachmentName = o.str("attachment_name", "evidence_name")
+        val attachmentMime = o.str("attachment_mime", "evidence_mime")
+        val attachmentSize = o.long("attachment_size", "evidence_size", "size_bytes")
+        val paymentProofUrl = o.str("payment_proof_url")
+        val paymentProofName = o.str("payment_proof_name")
+        val paymentProofSize = o.long("payment_proof_size")
+        val returnAttachmentUrl = o.str("return_attachment_url")
+        val returnAttachmentName = o.str("return_attachment_name")
+        val returnAttachmentSize = o.long("return_attachment_size")
+        val questions = surveyQuestions(o)
         val fields = mutableListOf<Pair<String, String>>()
         fun add(label: String, value: String?) {
-            if (!value.isNullOrBlank()) fields += label to value
+            if (!value.isNullOrBlank() && value != "null" && value != "–")
+                fields += label to value
         }
-        add("Karyawan", o.str("employee_name", "requester_name")
-            ?: o.child("employee", "user", "requester")?.str("name"))
-        add("Tanggal", o.str("date", "tanggal", "work_date", "expense_date"))
-        val range = listOfNotNull(o.str("start_date", "from_date", "tanggal_mulai"),
-            o.str("end_date", "to_date", "tanggal_selesai"))
-            .distinct().joinToString(" – ").ifBlank { null }
+        fun addDate(label: String, vararg keys: String) =
+            add(label, o.str(*keys)?.let { fmt.dateShort(it) })
+        fun addDateTime(label: String, vararg keys: String) =
+            add(label, o.str(*keys)?.let { fmt.dateTimeShort(it) })
+        add("Karyawan", o.str("employee_name", "requester_name", "owner_name")
+            ?: o.child("employee", "user", "requester", "owner")?.str("name"))
+        add("Jabatan", o.str("employee_position", "position", "jabatan")
+            ?: o.child("employee", "user")?.str("position", "jabatan"))
+        addDate("Tanggal", "date", "tanggal", "work_date", "expense_date")
+        val range = listOfNotNull(o.str("start_date", "from_date", "tanggal_mulai", "starts_at"),
+            o.str("end_date", "to_date", "tanggal_selesai", "ends_at"))
+            .distinct().joinToString(" – ") { fmt.dateShort(it) }.ifBlank { null }
         add("Rentang tanggal", range)
         val timeRange = listOfNotNull(o.str("start_time", "jam_mulai", "started_at"),
             o.str("end_time", "jam_selesai", "finished_at"))
-            .joinToString("–").ifBlank { null }
+            .joinToString("–") { fmt.timeOf(it) }.ifBlank { null }
         add("Jam", timeRange)
-        add("Kategori", o.str("category", "kategori", "type", "jenis"))
+        add("Kategori", o.str("category_label")
+            ?: o.str("category", "kategori")?.let { fmt.categoryLabel(it) })
         o.double("amount", "nominal", "total_amount")?.let {
-            add("Nominal", app.nezha.absensi.mobile.core.util.Format.rupiah(it))
+            add("Nominal", fmt.rupiah(it))
         }
         o.double("progress_percent", "progress", "percent", "persen")?.let {
             add("Progress", "${it.toInt()}%")
         }
+        add("Prioritas", o.str("priority", "prioritas")?.let { fmt.priorityLabel(it) })
+        add("Audiens", o.str("audience_name")
+            ?: o.str("audience_label")
+            ?: o.str("audience", "audience_type", "audiens")
+                ?.let { fmt.audienceLabel(it) })
         add("Divisi", o.child("division", "divisi", "department")?.str("name")
-            ?: o.str("division", "division_name", "divisi", "department"))
-        add("Penanggung jawab", o.str("assignee_name", "assigned_to_name")
+            ?: o.str("division_name", "divisi", "department")
+            ?: o.str("division")?.takeIf { it.any { c -> c.isLetter() } })
+        add("Kantor", o.child("office", "kantor")?.str("name")
+            ?: o.str("office_name", "kantor"))
+        add("Ditujukan ke", o.str("assignee_name", "assigned_to_name", "target_name")
             ?: o.child("assignee", "assigned_to")?.str("name"))
-        add("Batas waktu", o.str("due_date", "deadline", "tenggat"))
+        add("Peminjam", o.str("borrower_name", "holder_name", "current_holder_name")
+            ?: o.child("borrower", "holder", "current_holder")?.str("name"))
+        add("Tugas terkait", o.str("task_title", "task_name")
+            ?: o.child("task")?.str("title", "name"))
+        addDateTime("Batas waktu", "deadline", "due_at", "due_date", "tenggat")
+        addDateTime("Jadwal tampil", "publish_at", "scheduled_at",
+            "published_at")
+        addDate("Berlaku mulai", "valid_from", "effective_at",
+            "effective_date", "berlaku_mulai")
+        addDate("Kedaluwarsa", "expires_at", "expiry_date", "kedaluwarsa")
+        addDate("Tanggal pinjam", "borrowed_at", "loan_date", "tanggal_pinjam")
+        // due_at aset = batas kembali; pada tugas sudah tampil
+        // sebagai Batas waktu di atas (nilai sama, satu baris).
+        if (o.str("asset_name", "asset_code") != null ||
+            o.long("asset_id") != null) {
+            addDate("Batas kembali", "due_at", "return_date")
+        }
+        addDate("Tanggal kembali", "returned_at", "tanggal_kembali")
+        addDate("Rencana lembur", "planned_date")
+        val plannedRange = listOfNotNull(
+            o.str("planned_start_time"), o.str("planned_end_time"))
+            .joinToString("–") { fmt.timeOf(it) }.ifBlank { null }
+        add("Jam rencana", plannedRange)
+        addDate("Tanggal bayar", "pay_date", "paid_at")
         add("Lokasi", o.str("location", "lokasi", "place"))
-        add("Kondisi", o.str("condition", "kondisi"))
+        add("Catatan lokasi", o.str("location_note", "catatan_lokasi"))
+        add("Kondisi saat pinjam", o.str("condition_out")
+            ?.let { fmt.statusLabel(it) })
+        add("Kondisi saat kembali", o.str("condition_in")
+            ?.let { fmt.statusLabel(it) })
+        if (o.str("condition_out", "condition_in") == null) {
+            add("Kondisi", o.str("condition", "kondisi")
+                ?.let { fmt.statusLabel(it) })
+        }
+        if (o.bool("overdue") == true) add("Keterlambatan",
+            "Terlambat dikembalikan")
         add("Kode aset", o.str("asset_code", "code", "kode"))
         add("Nomor seri", o.str("serial_number"))
-        add("Catatan lokasi", o.str("location_note"))
+        add("Visibilitas", o.str("visibility_label")
+            ?: o.str("visibility", "visibilitas")
+                ?.let { fmt.visibilityLabel(it) })
+        add("Metode pembayaran", o.str("payment_method_label")
+            ?: o.str("payment_method", "metode_pembayaran",
+                "payout_method")?.let { fmt.paymentMethodLabel(it) })
+        o.bool("anonymous", "anonim")?.let {
+            add("Anonim", if (it) "Ya, tanpa identitas" else "Tidak")
+        }
+        o.bool("pinned", "disematkan")?.let {
+            if (it) add("Disematkan", "Ya")
+        }
+        if (questions.isNotEmpty())
+            add("Pertanyaan", "${questions.size} pertanyaan")
+        add("Lampiran", listOfNotNull(attachmentName,
+            fmt.fileSize(attachmentSize).ifBlank { null })
+            .joinToString(" · ").ifBlank { null }
+            ?: if (attachmentUrl != null) "Ada lampiran" else null)
+        add("Bukti pembayaran", listOfNotNull(paymentProofName,
+            fmt.fileSize(paymentProofSize).ifBlank { null })
+            .joinToString(" · ").ifBlank { null }
+            ?: if (paymentProofUrl != null) "Ada bukti pembayaran"
+            else null)
+        add("Bukti pengembalian", listOfNotNull(returnAttachmentName,
+            fmt.fileSize(returnAttachmentSize).ifBlank { null })
+            .joinToString(" · ").ifBlank { null }
+            ?: if (returnAttachmentUrl != null)
+                "Ada bukti pengembalian" else null)
         add("Keterangan", o.str("description", "deskripsi", "reason", "alasan",
             "note", "notes", "catatan", "body", "isi", "content", "detail"))
         add("Catatan persetujuan", o.str("approval_note", "decision_note",
             "review_note", "reject_reason", "alasan_penolakan"))
-        add("Diajukan", o.str("created_at"))
+        addDateTime("Diajukan", "created_at")
         val pending = status?.lowercase() in
-            setOf("pending", "menunggu", "waiting", "pending_approval")
+            setOf("pending", "menunggu", "waiting", "pending_approval", "submitted")
         val serverCanApprove = o.bool("can_approve", "can_decide", "approvable")
         return HrItem(
             id = o.long("id") ?: 0,
@@ -455,20 +557,89 @@ object JsonParse {
                 ?: o.str("description", "deskripsi", "reason", "alasan", "body", "isi"),
             status = status,
             employeeId = employeeId,
-            employeeName = o.str("employee_name", "requester_name")
-                ?: o.child("employee", "user", "requester")?.str("name"),
+            employeeName = o.str("employee_name", "requester_name", "owner_name")
+                ?: o.child("employee", "user", "requester", "owner")?.str("name"),
             approverName = approverName,
             approverPosition = approverPosition,
             approvalTrail = trail,
             createdAt = o.str("created_at"),
-            fileUrl = o.str("file_url", "document_url", "attachment_url",
-                "evidence_url", "url", "link", "path"),
-            fileName = o.str("file_name", "document_name", "attachment_name",
-                "evidence_name", "filename"),
+            fileUrl = attachmentUrl
+                ?: o.str("file_url", "document_url", "url", "link"),
+            fileName = attachmentName
+                ?: o.str("file_name", "document_name", "filename"),
+            attachmentUrl = attachmentUrl,
+            attachmentName = attachmentName,
+            attachmentMime = attachmentMime,
+            attachmentSize = attachmentSize,
             canApprove = serverCanApprove
                 ?: (pending && canApproveRole && employeeId != null && employeeId != myId),
+            holderId = o.long("borrower_id", "holder_id", "current_holder_id")
+                ?: o.child("borrower", "holder", "current_holder")?.long("id"),
+            holderName = o.str("borrower_name", "holder_name", "current_holder_name")
+                ?: o.child("borrower", "holder", "current_holder")?.str("name"),
+            loanId = o.long("loan_id", "active_loan_id", "asset_loan_id")
+                ?: o.child("active_loan", "loan")?.long("id"),
+            assetId = o.long("asset_id")
+                ?: o.child("asset")?.long("id"),
+            borrowedAt = o.str("borrowed_at"),
+            dueAt = o.str("due_at", "return_date"),
+            returnedAt = o.str("returned_at"),
+            conditionOut = o.str("condition_out"),
+            conditionIn = o.str("condition_in"),
+            paymentProofUrl = paymentProofUrl,
+            paymentProofName = paymentProofName,
+            paymentProofSize = paymentProofSize,
+            returnAttachmentUrl = returnAttachmentUrl,
+            returnAttachmentName = returnAttachmentName,
+            returnAttachmentSize = returnAttachmentSize,
+            questions = questions,
+            anonymous = o.bool("anonymous", "anonim") ?: false,
             fields = fields
         )
+    }
+
+    /** Pertanyaan survei: array objek {text/question,type,options/choices}
+     *  atau string JSON; toleran bentuk lama. */
+    fun surveyQuestions(o: JsonObject): List<SurveyQuestion> {
+        val raw = o.get("questions") ?: o.get("pertanyaan") ?: return emptyList()
+        val array = when {
+            raw.isJsonArray -> raw.asJsonArray
+            raw.isJsonPrimitive && raw.asString.isNotBlank() -> runCatching {
+                com.google.gson.JsonParser.parseString(raw.asString)
+                    .takeIf { it.isJsonArray }?.asJsonArray
+            }.getOrNull() ?: return emptyList()
+            else -> return emptyList()
+        }
+        return array.mapNotNull { el ->
+            when {
+                el.isJsonPrimitive -> el.asString.takeIf { it.isNotBlank() }
+                    ?.let { SurveyQuestion(text = it) }
+                el.isJsonObject -> {
+                    val q = el.asJsonObject
+                    val text = q.str("text", "question", "label", "pertanyaan")
+                        ?: return@mapNotNull null
+                    val options = listOf("options", "choices", "opsi")
+                        .firstNotNullOfOrNull { key ->
+                            q.get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+                                ?.mapNotNull { opt ->
+                                    when {
+                                        opt.isJsonPrimitive -> opt.asString
+                                        opt.isJsonObject ->
+                                            opt.asJsonObject.str("label", "text", "value")
+                                        else -> null
+                                    }?.takeIf { it.isNotBlank() }
+                                }
+                        } ?: emptyList()
+                    SurveyQuestion(text = text,
+                        type = q.str("type", "kind", "tipe") ?: "text",
+                        options = options,
+                        id = q.str("id", "question_id")
+                            ?: q.long("id", "question_id")?.toString(),
+                        required = q.bool("required", "wajib") ?: true)
+                }
+                else -> null
+            }
+        }
     }
 
     /** Jejak keputusan atasan: "Disetujui oleh Nama (Jabatan) · tanggal". */
@@ -492,6 +663,10 @@ object JsonParse {
         return Payslip(
             id = o.long("id") ?: 0,
             period = o.str("period", "periode", "month", "bulan"),
+            employeeName = o.str("employee_name", "user_name")
+                ?: o.child("employee", "user")?.str("name"),
+            attachmentUrl = o.str("attachment_url"),
+            attachmentName = o.str("attachment_name"),
             status = o.str("status"),
             payDate = o.str("pay_date", "paid_at", "tanggal_bayar"),
             total = base?.total,
@@ -499,6 +674,105 @@ object JsonParse {
                 ?: (base?.total == null),
             pdfUrl = o.str("pdf_url", "download_url", "file_url", "url"),
             components = base?.components ?: emptyList()
+        )
+    }
+
+
+    /** Hasil POST /api/uploads: {url,name,mime,size} / terbungkus data/file. */
+    fun uploadedFile(root: JsonElement?): UploadedFile? {
+        val o = obj(root) ?: return null
+        val data = o.child("data", "file", "upload", "attachment") ?: o
+        val url = data.str("url", "attachment_url", "file_url", "path")
+            ?: o.str("url", "attachment_url", "file_url") ?: return null
+        return UploadedFile(
+            url = url,
+            name = data.str("name", "attachment_name", "file_name", "filename"),
+            mime = data.str("mime", "attachment_mime", "content_type"),
+            sizeBytes = data.long("size", "attachment_size", "size_bytes", "bytes")
+        )
+    }
+
+    /**
+     * GET /api/hr/options -> opsi picker. Toleran: root/data terbungkus,
+     * item objek {id,value,label/name,title,subtitle,position,division,...}
+     * atau string polos; categories/statuses boleh map per-resource.
+     */
+    fun hrOptions(root: JsonElement?): HrOptions {
+        val o = obj(root) ?: return HrOptions()
+        val data = o.child("data", "options") ?: o
+        fun optionList(el: JsonElement?): List<HrOption> {
+            if (el == null || !el.isJsonArray) return emptyList()
+            return el.asJsonArray.mapNotNull { item ->
+                when {
+                    item.isJsonPrimitive -> item.asString
+                        .takeIf { it.isNotBlank() && it != "null" }?.let { v ->
+                            HrOption(value = v,
+                                label = app.nezha.absensi.mobile.core.util.Format
+                                    .categoryLabel(v))
+                        }
+                    item.isJsonObject -> {
+                        val obj = item.asJsonObject
+                        val id = obj.long("id", "employee_id", "user_id",
+                            "division_id", "office_id", "asset_id", "task_id")
+                        val value = obj.str("value", "key", "code", "slug")
+                            ?: id?.toString() ?: ""
+                        val label = obj.str("label", "name", "title", "text")
+                            ?: return@mapNotNull null
+                        val subtitle = obj.str("subtitle", "description", "detail")
+                            ?: listOfNotNull(
+                                obj.str("position", "jabatan", "job_title"),
+                                obj.child("division", "divisi")?.str("name")
+                                    ?: obj.str("division_name", "divisi"),
+                                obj.child("office", "kantor")?.str("name")
+                                    ?: obj.str("office_name"),
+                                obj.str("asset_code", "code")
+                                    ?.takeIf { it != value },
+                                obj.str("status")?.let {
+                                    app.nezha.absensi.mobile.core.util.Format
+                                        .statusLabel(it) },
+                                obj.str("deadline", "due_date")?.let {
+                                    "Batas " + app.nezha.absensi.mobile.core.util
+                                        .Format.dateShort(it) }
+                            ).filter { it.isNotBlank() && it != "–" }
+                                .distinct().joinToString(" · ")
+                                .ifBlank { null }
+                        HrOption(id = id, value = value, label = label,
+                            subtitle = subtitle)
+                    }
+                    else -> null
+                }
+            }.distinctBy { it.key + "|" + it.label }
+        }
+        fun optionMap(el: JsonElement?): Map<String, List<HrOption>> = when {
+            el == null -> emptyMap()
+            el.isJsonArray -> mapOf("" to optionList(el))
+            el.isJsonObject -> el.asJsonObject.entrySet()
+                .associate { (key, value) -> key to optionList(value) }
+                .filterValues { it.isNotEmpty() }
+            else -> emptyMap()
+        }
+        return HrOptions(
+            employees = optionList(data.get("employees")
+                ?: data.get("karyawan") ?: data.get("users")),
+            divisions = optionList(data.get("divisions") ?: data.get("divisi")),
+            offices = optionList(data.get("offices") ?: data.get("kantor")),
+            assets = optionList(data.get("assets") ?: data.get("aset")),
+            tasks = optionList(data.get("tasks") ?: data.get("tugas")),
+            categories = optionMap(data.get("categories") ?: data.get("kategori")),
+            statuses = optionMap(data.get("statuses") ?: data.get("status")),
+            priorities = optionList(data.get("priorities")
+                ?: data.get("prioritas")),
+            audiences = optionList(data.get("audiences") ?: data.get("audiens")),
+            paymentMethods = optionList(data.get("payment_methods")
+                ?: data.get("paymentMethods")),
+            documentVisibilities = optionList(
+                data.get("document_visibilities")
+                    ?: data.get("visibilities")),
+            assetConditions = optionList(data.get("asset_conditions")
+                ?: data.get("conditions")),
+            surveyQuestionTypes = optionList(
+                data.get("survey_question_types")
+                    ?: data.get("question_types"))
         )
     }
 

@@ -15,16 +15,20 @@ class AuditFixTest {
         val manager = User(role = "manager")
         val hr = User(role = "admin")
         val owner = User(role = "owner")
-        // Karyawan/manajer: hanya Layanan Karyawan, 11 menu haknya.
+        // Dedup v0.2.3: satu grid layanan untuk semua role (9 kartu;
+        // Progress di Laporan, Slip Gaji di menu cepat/Profil).
         assertEquals(listOf("Layanan Karyawan"),
             HrFeature.sectionsFor(employee).map { it.first })
-        assertEquals(11, HrFeature.visibleFor(employee).size)
+        assertEquals(9, HrFeature.visibleFor(employee).size)
         assertEquals("Layanan Karyawan", HrFeature.hubTitle(manager))
-        // Owner/HR: Menu HR + Layanan Karyawan, judul Menu HR.
-        assertEquals(listOf("Menu HR", "Layanan Karyawan"),
+        // Owner/HR: judul Menu HR, kartu sama tanpa duplikat,
+        // fitur kelola ditandai hrManaged.
+        assertEquals(listOf("Layanan Karyawan"),
             HrFeature.sectionsFor(hr).map { it.first })
         assertEquals("Menu HR", HrFeature.hubTitle(owner))
-        assertTrue(HrFeature.hrManagement.isNotEmpty())
+        assertTrue(HrFeature.hrManaged.isNotEmpty())
+        assertTrue(HrFeature.PROGRESS !in HrFeature.visibleFor(employee))
+        assertTrue(HrFeature.PAYSLIPS !in HrFeature.visibleFor(employee))
     }
 
     @Test fun slipUnlockFieldBackend() {
@@ -56,8 +60,10 @@ class AuditFixTest {
                "finished_at":"2026-12-20 20:00"}""").asJsonObject
         val item = JsonParse.hrItem(root, myId = 2, canApproveRole = false)
         assertEquals("Disetujui oleh Sari (HR)", item.approvalTrail)
+        // Tanggal tampil manusiawi, bukan metadata mentah ISO.
         assertTrue(item.fields.any {
-            it.first == "Tanggal" && it.second == "2026-12-20" })
+            it.first == "Tanggal" && it.second.contains("2026") &&
+                !it.second.contains("2026-12-20") })
         assertTrue(item.fields.any { it.first == "Nomor seri" })
         assertTrue(item.fields.any { it.first == "Catatan lokasi" })
         assertEquals("/uploads/bukti.jpg", item.fileUrl)

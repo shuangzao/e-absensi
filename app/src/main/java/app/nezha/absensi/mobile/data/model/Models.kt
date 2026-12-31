@@ -132,7 +132,8 @@ data class Holiday(
 )
 data class Colleague(
     val id: Long = 0, val name: String = "",
-    val position: String? = null, val shiftName: String? = null
+    val position: String? = null, val shiftName: String? = null,
+    val division: String? = null
 )
 data class ShiftSwap(
     val id: Long = 0, val requesterId: Long? = null,
@@ -153,9 +154,74 @@ data class Recap(
     val overtimePay: Double? = null, val breakMinutes: Long? = null
 )
 
-/** Bukti pengajuan siap kirim (base64 di body JSON sesuai kontrak). */
+/** Bukti pengajuan siap kirim: hanya URI + metadata, TANPA
+ *  Base64 besar di memori/SavedState. Jalur v0.2.3: unggah
+ *  multipart ke POST /api/uploads (berkas dibaca dari URI saat
+ *  unggah) lalu kirim attachment_url hasil unggahan. URI dari
+ *  OpenDocument diambil izin persistable-nya agar tetap bisa
+ *  dibaca sesudah recreation/process death. */
 data class Attachment(
-    val name: String, val mime: String, val base64: String, val sizeBytes: Long = 0
+    val name: String, val mime: String, val uri: String,
+    val sizeBytes: Long = 0
+)
+
+/** Hasil unggah generik POST /api/uploads {url,name,mime,size}. */
+data class UploadedFile(
+    val url: String, val name: String? = null,
+    val mime: String? = null, val sizeBytes: Long? = null
+)
+
+/**
+ * Satu pilihan picker dari GET /api/hr/options. [id] untuk entitas
+ * (karyawan/divisi/kantor/aset/tugas), [value] untuk enum
+ * (kategori/status/prioritas/audiens). Label selalu manusiawi;
+ * pengguna tidak pernah mengetik ID manual.
+ */
+data class HrOption(
+    val id: Long? = null,
+    val value: String = "",
+    val label: String = "",
+    val subtitle: String? = null
+) {
+    val key: String get() = id?.toString() ?: value
+}
+
+/** Opsi picker HR; kategori/status boleh per-resource (map) atau umum. */
+data class HrOptions(
+    val employees: List<HrOption> = emptyList(),
+    val divisions: List<HrOption> = emptyList(),
+    val offices: List<HrOption> = emptyList(),
+    val assets: List<HrOption> = emptyList(),
+    val tasks: List<HrOption> = emptyList(),
+    val categories: Map<String, List<HrOption>> = emptyMap(),
+    val statuses: Map<String, List<HrOption>> = emptyMap(),
+    val priorities: List<HrOption> = emptyList(),
+    val audiences: List<HrOption> = emptyList(),
+    val paymentMethods: List<HrOption> = emptyList(),
+    val documentVisibilities: List<HrOption> = emptyList(),
+    val assetConditions: List<HrOption> = emptyList(),
+    val surveyQuestionTypes: List<HrOption> = emptyList()
+) {
+    fun categoriesFor(resource: String): List<HrOption> =
+        categories[resource] ?: categories[""] ?: emptyList()
+    fun statusesFor(resource: String): List<HrOption> =
+        statuses[resource] ?: statuses[""] ?: emptyList()
+    val isEmpty: Boolean get() = employees.isEmpty() && divisions.isEmpty() &&
+        offices.isEmpty() && assets.isEmpty() && tasks.isEmpty() &&
+        categories.isEmpty() && statuses.isEmpty() &&
+        priorities.isEmpty() && audiences.isEmpty()
+}
+
+/** Satu pertanyaan survei terstruktur dari server. [id] stabil
+ *  bila server/klien pembuat menyediakannya; jawaban dikunci
+ *  index/id, bukan teks (teks panjang/duplikat tetap aman).
+ *  [required] default true untuk survei lama tanpa field itu. */
+data class SurveyQuestion(
+    val text: String = "",
+    val type: String = "text",
+    val options: List<String> = emptyList(),
+    val id: String? = null,
+    val required: Boolean = true
 )
 
 
@@ -179,7 +245,36 @@ data class HrItem(
     val createdAt: String? = null,
     val fileUrl: String? = null,
     val fileName: String? = null,
+    /** Lampiran generik v0.2.3 (attachment_url/name/mime/size). */
+    val attachmentUrl: String? = null,
+    val attachmentName: String? = null,
+    val attachmentMime: String? = null,
+    val attachmentSize: Long? = null,
     val canApprove: Boolean = false,
+    /** Aset: peminjam saat ini + id peminjaman aktif (untuk kembali).
+     *  Pencocokan peminjaman HANYA lewat loanId/assetId stabil,
+     *  tidak pernah heuristik judul+status. */
+    val holderId: Long? = null,
+    val holderName: String? = null,
+    val loanId: Long? = null,
+    /** Peminjaman: aset terkait + jadwal/kondisi serah terima. */
+    val assetId: Long? = null,
+    val borrowedAt: String? = null,
+    val dueAt: String? = null,
+    val returnedAt: String? = null,
+    val conditionOut: String? = null,
+    val conditionIn: String? = null,
+    /** Bukti pembayaran reimbursement (terpisah dari bukti klaim). */
+    val paymentProofUrl: String? = null,
+    val paymentProofName: String? = null,
+    val paymentProofSize: Long? = null,
+    /** Bukti pengembalian aset (terpisah dari bukti serah terima). */
+    val returnAttachmentUrl: String? = null,
+    val returnAttachmentName: String? = null,
+    val returnAttachmentSize: Long? = null,
+    /** Survei: pertanyaan terstruktur + anonim. */
+    val questions: List<SurveyQuestion> = emptyList(),
+    val anonymous: Boolean = false,
     val fields: List<Pair<String, String>> = emptyList()
 )
 
@@ -188,6 +283,9 @@ data class HrItem(
 data class Payslip(
     val id: Long = 0,
     val period: String? = null,
+    val employeeName: String? = null,
+    val attachmentUrl: String? = null,
+    val attachmentName: String? = null,
     val status: String? = null,
     val payDate: String? = null,
     val total: Double? = null,

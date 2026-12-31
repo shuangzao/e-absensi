@@ -6,6 +6,7 @@ use laravel::db::{self, col, values};
 use serde_json::{json, Value};
 
 use super::now_string;
+use crate::domain::hr_contract::{clean_item, status_label};
 use crate::models::LeaveRequest;
 use crate::services::files;
 
@@ -13,11 +14,13 @@ fn attachment_fields(
     name: Option<String>,
     path: Option<String>,
     mime: Option<String>,
-) -> (Value, Value, Value) {
+    size: Option<i64>,
+) -> (Value, Value, Value, Value) {
     (
         json!(name),
-        json!(files::url_of("attachments", path.as_deref())),
+        json!(files::attachment_url_for_path(path.as_deref())),
         json!(mime),
+        json!(size),
     )
 }
 
@@ -40,17 +43,21 @@ struct LeaveRow {
     attachment_name: Option<String>,
     attachment_path: Option<String>,
     attachment_mime: Option<String>,
+    attachment_size: Option<i64>,
     employee_name: String,
 }
 
 impl LeaveRow {
     fn into_json(self) -> Value {
-        let (attachment_name, attachment_url, attachment_mime) = attachment_fields(
-            self.attachment_name,
-            self.attachment_path,
-            self.attachment_mime,
-        );
-        json!({
+        let (attachment_name, attachment_url, attachment_mime, attachment_size) =
+            attachment_fields(
+                self.attachment_name,
+                self.attachment_path,
+                self.attachment_mime,
+                self.attachment_size,
+            );
+        let status = self.status.clone();
+        clean_item(json!({
             "id": self.id, "type": self.kind,
             "start_date": self.start_date, "end_date": self.end_date,
             "reason": self.reason, "status": self.status,
@@ -62,8 +69,13 @@ impl LeaveRow {
             "attachment_name": attachment_name,
             "attachment_url": attachment_url,
             "attachment_mime": attachment_mime,
+            "attachment_size": attachment_size,
+            "has_attachment": !attachment_url.is_null(),
+            "status_label": status_label(&status),
+            "owner_id": self.user_id,
+            "owner_name": self.employee_name.clone(),
             "employee_name": self.employee_name
-        })
+        }))
     }
 }
 
@@ -85,6 +97,7 @@ pub fn leave_query() -> db::Builder {
             "l.attachment_name as attachment_name",
             "l.attachment_path as attachment_path",
             "l.attachment_mime as attachment_mime",
+            "l.attachment_size as attachment_size",
             "u.name as employee_name",
         ])
         .join("users as u", col("u.id").eq(col("l.user_id")))
@@ -150,6 +163,47 @@ pub async fn overlapping_leave_count(user_id: i64, start: &str, end: &str) -> i6
         .unwrap_or(0) as i64
 }
 
+/// Tumpang tindih izin selain baris `exclude_id` (update).
+pub async fn overlapping_leave_count_excluding(
+    user_id: i64,
+    start: &str,
+    end: &str,
+    exclude_id: i64,
+) -> i64 {
+    LeaveRequest::query()
+        .filter(
+            LeaveRequest::user_id.eq(user_id)
+                & LeaveRequest::id.ne(exclude_id)
+                & LeaveRequest::status.ne("ditolak")
+                & LeaveRequest::start_date.le(end)
+                & LeaveRequest::end_date.ge(start),
+        )
+        .count()
+        .await
+        .unwrap_or(0) as i64
+}
+
+/// Ubah pengajuan izin/cuti tanpa mengubah status review.
+pub async fn update_leave_fields(
+    id: i64,
+    kind: &str,
+    start_date: &str,
+    end_date: &str,
+    reason: &str,
+) -> u64 {
+    db::table("leave_requests")
+        .filter(col("id").eq(id))
+        .update(values! {
+            "type": kind,
+            start_date: start_date,
+            end_date: end_date,
+            reason: reason,
+            updated_at: now_string(),
+        })
+        .await
+        .unwrap_or(0)
+}
+
 pub struct NewLeave<'a> {
     pub user_id: i64,
     pub kind: &'a str,
@@ -204,8 +258,10 @@ struct OvertimeRow {
     source: String,
     attendance_id: Option<i64>,
     minutes: i64,
-    evidence_selfie_path: Option<String>,
-    evidence_selfie_hash: Option<String>,
+    #[db(rename = "evidence_selfie_path")]
+    _evidence_selfie_path: Option<String>,
+    #[db(rename = "evidence_selfie_hash")]
+    _evidence_selfie_hash: Option<String>,
     evidence_lat: Option<f64>,
     evidence_lng: Option<f64>,
     base_salary_snapshot: i64,
@@ -220,6 +276,7 @@ struct OvertimeRow {
     attachment_name: Option<String>,
     attachment_path: Option<String>,
     attachment_mime: Option<String>,
+    attachment_size: Option<i64>,
     employee_name: String,
 }
 
@@ -228,12 +285,15 @@ impl OvertimeRow {
         let amount = self.amount;
         let first_amount = self.first_amount;
         let next_amount = self.next_amount;
-        let (attachment_name, attachment_url, attachment_mime) = attachment_fields(
-            self.attachment_name,
-            self.attachment_path,
-            self.attachment_mime,
-        );
-        json!({
+        let (attachment_name, attachment_url, attachment_mime, attachment_size) =
+            attachment_fields(
+                self.attachment_name,
+                self.attachment_path,
+                self.attachment_mime,
+                self.attachment_size,
+            );
+        let status = self.status.clone();
+        clean_item(json!({
             "id": self.id, "date": self.date,
             "start_time": self.start_time, "end_time": self.end_time,
             "hours": self.hours, "reason": self.reason,
@@ -246,16 +306,14 @@ impl OvertimeRow {
             "source": self.source,
             "attendance_id": self.attendance_id,
             "minutes": self.minutes,
+            // Path/hash selfie internal tidak dikirim; lokasi
+            // bukti tetap untuk penilai.
             "evidence": {
-                "selfie_path": self.evidence_selfie_path,
-                "selfie_hash": self.evidence_selfie_hash,
                 "latitude": self.evidence_lat,
                 "longitude": self.evidence_lng,
                 "lat": self.evidence_lat,
                 "lng": self.evidence_lng
             },
-            "evidence_selfie_path": self.evidence_selfie_path,
-            "evidence_selfie_hash": self.evidence_selfie_hash,
             "evidence_lat": self.evidence_lat,
             "evidence_lng": self.evidence_lng,
             "breakdown": {
@@ -274,8 +332,13 @@ impl OvertimeRow {
             "attachment_name": attachment_name,
             "attachment_url": attachment_url,
             "attachment_mime": attachment_mime,
+            "attachment_size": attachment_size,
+            "has_attachment": !attachment_url.is_null(),
+            "status_label": status_label(&status),
+            "owner_id": self.user_id,
+            "owner_name": self.employee_name.clone(),
             "employee_name": self.employee_name
-        })
+        }))
     }
 }
 
@@ -315,6 +378,7 @@ pub fn overtime_query() -> db::Builder {
             "o.attachment_name as attachment_name",
             "o.attachment_path as attachment_path",
             "o.attachment_mime as attachment_mime",
+            "o.attachment_size as attachment_size",
             "u.name as employee_name",
         ])
         .join("users as u", col("u.id").eq(col("o.user_id")))

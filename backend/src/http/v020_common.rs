@@ -246,6 +246,15 @@ pub async fn can_decide_for(actor: &Value, owner_id: i64) -> bool {
     if owner["supervisor_id"].as_i64() == Some(uid(actor)) {
         return true;
     }
+    // Manager memutuskan anggota divisinya sendiri (bukan hanya
+    // divisi yang ia pimpin formal); supervisor tetap bawahan
+    // langsung + divisi yang dipimpin di bawah.
+    if role == crate::domain::rbac::Role::Manager
+        && actor["division_id"].as_i64().is_some()
+        && actor["division_id"].as_i64() == owner["division_id"].as_i64()
+    {
+        return true;
+    }
     match owner["division_id"].as_i64() {
         Some(division_id) => repo::division_supervisor_id(division_id).await == Some(uid(actor)),
         None => false,

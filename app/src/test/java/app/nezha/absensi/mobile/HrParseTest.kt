@@ -32,8 +32,14 @@ class HrParseTest {
         assertFalse(HrFeature.ANNOUNCEMENTS.canCreate(employee))
         assertTrue(HrFeature.ANNOUNCEMENTS.canCreate(hr))
         assertTrue(HrFeature.TASKS.canCreate(supervisor))
-        assertFalse(HrFeature.TASKS.canCreate(employee))
-        assertEquals(11, HrFeature.visibleFor(employee).size)
+        // Karyawan biasa boleh buat tugas untuk diri sendiri.
+        assertTrue(HrFeature.TASKS.canCreate(employee))
+        // Dokumen sendiri boleh; survei hanya owner/HR (backend).
+        assertTrue(HrFeature.DOCUMENTS.canCreate(employee))
+        assertFalse(HrFeature.SURVEYS.canCreate(
+            User(role = "manager")))
+        assertTrue(HrFeature.SURVEYS.canCreate(hr))
+        assertEquals(9, HrFeature.visibleFor(employee).size)
     }
 
     @Test fun hrItemApprovalTrail() {

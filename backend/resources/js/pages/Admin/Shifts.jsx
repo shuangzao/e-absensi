@@ -1,7 +1,14 @@
 import { router, useForm } from '@inertiajs/react';
+import { Button } from '@astryxdesign/core/Button';
+import { Dialog } from '@astryxdesign/core/Dialog';
+import { Slider } from '@astryxdesign/core/Slider';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { TimeInput } from '@astryxdesign/core/TimeInput';
 import { useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout.jsx';
 
+// Shift: jam masuk/pulang & jendela istirahat lewat TimeInput
+// Astryx, toleransi/durasi lewat Slider. Error server per field.
 function ShiftForm({ shift, onDone }) {
     const form = useForm({
         name: shift?.name ?? '',
@@ -19,29 +26,60 @@ function ShiftForm({ shift, onDone }) {
             late_tolerance_minutes: Number(data.late_tolerance_minutes),
             break_duration_minutes: Number(data.break_duration_minutes),
         }));
-        form.post(shift ? `/admin/shifts/${shift.id}` : '/admin/shifts', { onSuccess: onDone });
+        form.post(shift ? `/admin/shifts/${shift.id}` : '/admin/shifts',
+            { onSuccess: onDone });
     };
-    const field = (label, key, props = {}) => (
+    const status = (key) => (form.errors[key]
+        ? { type: 'error', message: form.errors[key] } : undefined);
+    const timeField = (label, key) => (
         <div className="field">
-            <label>{label}</label>
-            <input value={form.data[key]} onChange={(e) => form.setData(key, e.target.value)} {...props} />
+            <TimeInput label={label} isRequired hasClear hourFormat="24h"
+                value={form.data[key] ? String(form.data[key]).slice(0, 5) : undefined}
+                placeholder="Pilih jam…" presentation="adaptive-bottom-sheet"
+                status={status(key)} width="100%"
+                onChange={(v) => form.setData(key, v ?? '')} />
         </div>
     );
     return (
-        <form className="grid" onSubmit={submit}>
-            {field('Nama shift', 'name', { required: true })}
-            {field('Jam masuk', 'start_time', { required: true, type: 'time' })}
-            {field('Jam pulang', 'end_time', { required: true, type: 'time' })}
-            {field('Toleransi telat (menit)', 'late_tolerance_minutes', { min: 0, type: 'number' })}
-            {field('Istirahat mulai', 'break_start_time', { required: true, type: 'time' })}
-            {field('Istirahat selesai', 'break_end_time', { required: true, type: 'time' })}
-            {field('Durasi istirahat baku (menit)', 'break_duration_minutes', { min: 0, type: 'number' })}
+        <form className="grid" onSubmit={submit} noValidate>
+            <div className="field">
+                <TextInput label="Nama shift" isRequired hasClear
+                    value={form.data.name} status={status('name')} width="100%"
+                    placeholder="mis. Shift Pagi"
+                    onChange={(v) => form.setData('name', v)} />
+            </div>
+            {timeField('Jam masuk', 'start_time')}
+            {timeField('Jam pulang', 'end_time')}
+            <div className="field">
+                <Slider label="Toleransi telat"
+                    value={Number(form.data.late_tolerance_minutes) || 0}
+                    min={0} max={120} step={1} valueDisplay="text"
+                    formatValue={(v) => `${v} menit`} width="100%"
+                    status={status('late_tolerance_minutes')}
+                    onChange={(v) => form.setData('late_tolerance_minutes', v)} />
+            </div>
+            {timeField('Istirahat mulai', 'break_start_time')}
+            {timeField('Istirahat selesai', 'break_end_time')}
+            <div className="field">
+                <Slider label="Durasi istirahat baku"
+                    value={Number(form.data.break_duration_minutes) || 0}
+                    min={0} max={240} step={5} valueDisplay="text"
+                    formatValue={(v) => `${v} menit`} width="100%"
+                    status={status('break_duration_minutes')}
+                    onChange={(v) => form.setData('break_duration_minutes', v)} />
+            </div>
+            {Object.keys(form.errors).length > 0 ? (
+                <div className="error" role="alert">
+                    {Object.values(form.errors).join(' ')}
+                </div>
+            ) : null}
             <div className="row-actions">
-                <button type="submit" className="btn small" disabled={form.processing}>
-                    {shift ? 'Simpan' : 'Tambah shift'}
-                </button>
+                <Button label={form.processing ? 'Menyimpan...'
+                    : shift ? 'Simpan' : 'Tambah shift'}
+                    variant="primary" type="submit" isLoading={form.processing} />
                 {onDone ? (
-                    <button type="button" className="btn ghost small" onClick={onDone}>Batal</button>
+                    <Button label="Batal" variant="ghost" isDisabled={form.processing}
+                        onClick={onDone} />
                 ) : null}
             </div>
         </form>
@@ -50,40 +88,55 @@ function ShiftForm({ shift, onDone }) {
 
 export default function Shifts({ shifts }) {
     const [editing, setEditing] = useState(null);
+    const [deleting, setDeleting] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const remove = () => {
+        if (!deleting || busy) return;
+        setBusy(true);
+        setError('');
+        router.post(`/admin/shifts/${deleting.id}/delete`, {}, {
+            onSuccess: () => setDeleting(null),
+            onError: (errors) => setError(
+                Object.values(errors).join(' ') || 'Gagal menghapus shift.'),
+            onFinish: () => setBusy(false),
+        });
+    };
     return (
         <AdminLayout title="Shift & Istirahat" sub="Jam kerja, toleransi telat, dan jendela jam istirahat per shift.">
             <div className="panel">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Shift</th><th>Jam kerja</th><th>Toleransi</th>
-                            <th>Jam istirahat</th><th>Durasi baku</th><th>Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {shifts.map((shift) => (
-                            <tr key={shift.id}>
-                                <td><strong>{shift.name}</strong></td>
-                                <td>{shift.start_time} - {shift.end_time}</td>
-                                <td>{shift.late_tolerance_minutes} mnt</td>
-                                <td>{shift.break_start_time} - {shift.break_end_time}</td>
-                                <td>{shift.break_duration_minutes} mnt</td>
-                                <td>
-                                    <div className="row-actions">
-                                        <button type="button" className="btn ghost small"
-                                            onClick={() => setEditing(editing === shift.id ? null : shift.id)}>
-                                            Ubah
-                                        </button>
-                                        <button type="button" className="btn danger small"
-                                            onClick={() => router.post(`/admin/shifts/${shift.id}/delete`)}>
-                                            Hapus
-                                        </button>
-                                    </div>
-                                </td>
+                {shifts.length === 0 ? (
+                    <p className="empty">Belum ada shift. Tambahkan shift pertama di bawah.</p>
+                ) : (
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Shift</th><th>Jam kerja</th><th>Toleransi</th>
+                                <th>Jam istirahat</th><th>Durasi baku</th><th>Aksi</th>
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            {shifts.map((shift) => (
+                                <tr key={shift.id}>
+                                    <td><strong>{shift.name}</strong></td>
+                                    <td>{shift.start_time} - {shift.end_time}</td>
+                                    <td>{shift.late_tolerance_minutes} mnt</td>
+                                    <td>{shift.break_start_time} - {shift.break_end_time}</td>
+                                    <td>{shift.break_duration_minutes} mnt</td>
+                                    <td>
+                                        <div className="row-actions">
+                                            <Button label="Ubah" variant="ghost"
+                                                onClick={() => setEditing(
+                                                    editing === shift.id ? null : shift.id)} />
+                                            <Button label="Hapus" variant="destructive"
+                                                onClick={() => { setError(''); setDeleting(shift); }} />
+                                        </div>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
             </div>
             <div className="panel">
                 <h2>{editing ? 'Ubah shift' : 'Tambah shift'}</h2>
@@ -93,6 +146,24 @@ export default function Shifts({ shifts }) {
                     onDone={() => setEditing(null)}
                 />
             </div>
+            <Dialog isOpen={deleting !== null}
+                onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
+                purpose="form" width="min(440px, 92vw)">
+                {deleting ? (
+                    <div className="hr-confirm">
+                        <h2>Hapus shift ini?</h2>
+                        <p><strong>{deleting.name}</strong> dihapus. Karyawan pada
+                            shift ini mungkin perlu dipindah dulu.</p>
+                        {error ? <div className="error" role="alert">{error}</div> : null}
+                        <div className="row-actions hr-confirm-actions">
+                            <Button label="Batal" variant="ghost" isDisabled={busy}
+                                onClick={() => setDeleting(null)} />
+                            <Button label={busy ? 'Menghapus...' : 'Ya, hapus'}
+                                variant="destructive" isLoading={busy} onClick={remove} />
+                        </div>
+                    </div>
+                ) : null}
+            </Dialog>
         </AdminLayout>
     );
 }

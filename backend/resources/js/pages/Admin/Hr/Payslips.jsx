@@ -1,15 +1,11 @@
 import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
 
-// Status backend: draft/published/paid. Daftar admin memetakan
-// published -> "issued" (hr_list), jadi filter memakai issued dan
-// labelnya "Terbit"; kiriman form issued diterima backend sebagai
-// published. Netto dihitung server dari bruto - potongan, panel
-// tidak mengirim net_amount. Edit mengirim id baris (path + payload)
-// agar server memperbarui slip itu, bukan menebak user+periode.
+// Slip gaji (payroll) satu menu ini saja — tidak ada menu payroll
+// terpisah. Status: draft/issued(Terbit)/paid. Netto dihitung
+// server dari bruto - potongan; panel tidak mengirim net_amount.
+// Edit mengirim id baris agar server memperbarui slip itu.
 const STATUSES = [['draft', 'Draf'], ['issued', 'Terbit'], ['paid', 'Sudah dibayar']];
 const ADMIN = ['owner', 'hr'];
-// Periode awal form buat = bulan berjalan; dipilih lewat Selector
-// bulan/tahun (field type 'period'), bukan ketik manual.
 const now = new Date();
 const CURRENT_PERIOD = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
@@ -17,29 +13,36 @@ export default function Payslips() {
     return (
         <HrResourcePage
             resource="payslips"
-            title="Slip Gaji"
-            sub="Slip gaji per periode: bruto, potongan, netto, dan tanggal bayar. Hanya owner/HR."
+            title="Slip Gaji (Payroll)"
+            sub="Payroll per periode: komponen, bruto, potongan, netto dari server, tanggal bayar, dan lampiran HR. Hanya owner/HR."
             statuses={STATUSES}
             createRoles={ADMIN}
             editRoles={ADMIN}
             deleteRoles={ADMIN}
+            filters={[
+                { param: 'user_id', label: 'Karyawan', type: 'employee' },
+                { param: 'period', label: 'Periode', type: 'period' },
+            ]}
             columns={[
-                { key: 'employee_name', label: 'Karyawan',
+                { key: ['employee_name', 'owner_name'], label: 'Karyawan',
                   render: (row, v) => [v, row.position].filter(Boolean).join(' · ') || '-' },
                 { key: 'period', label: 'Periode', type: 'period' },
                 { key: 'gross_amount', label: 'Bruto', type: 'money' },
                 { key: 'deduction_amount', label: 'Potongan', type: 'money' },
-                { key: 'net_amount', label: 'Netto', type: 'money' },
+                { key: 'net_amount', label: 'Netto (server)', type: 'money' },
                 { key: 'pay_date', label: 'Tanggal bayar', type: 'date' },
-                { key: 'published_at', label: 'Diterbitkan', type: 'datetime' },
+                { key: 'attachment', label: 'Lampiran HR', type: 'attachment' },
                 { key: 'status', label: 'Status', type: 'status' },
             ]}
             fields={[
                 { name: 'user_id', label: 'Karyawan', type: 'employee', required: true,
-                  emptyLabel: '— pilih karyawan —' },
+                  source: ['user_id', 'employee_id'],
+                  legacyLabelKeys: ['employee_name', 'owner_name'] },
                 { name: 'period', label: 'Periode', type: 'period', required: true,
                   default: CURRENT_PERIOD, pattern: /^\d{4}-(0[1-9]|1[0-2])$/,
                   patternMsg: 'Pilih bulan dan tahun periode terlebih dahulu.' },
+                { name: 'components', label: 'Komponen gaji', type: 'components',
+                  hint: 'Rincian pendapatan/potongan. Bruto & potongan di bawah yang dipakai server.' },
                 { name: 'gross_amount', label: 'Bruto (Rp)', type: 'money', min: 0, required: true,
                   validate: (v) => (v !== null && v <= 0 ? 'Bruto harus lebih dari 0.' : null) },
                 { name: 'deduction_amount', label: 'Potongan (Rp)', type: 'money',
@@ -49,7 +52,16 @@ export default function Payslips() {
                       && v > Number(values.gross_amount)
                       ? 'Potongan tidak boleh melebihi bruto.' : null) },
                 { name: 'pay_date', label: 'Tanggal bayar', type: 'date' },
-                { name: 'status', label: 'Status', type: 'select', options: STATUSES, default: 'draft' },
+                { name: 'status', label: 'Status', type: 'select', segmented: true,
+                  options: [['draft', 'Draf'], ['published', 'Terbit'],
+                            ['paid', 'Sudah dibayar']],
+                  optionsKey: 'statuses', optionsGroup: 'payslips',
+                  default: 'draft',
+                  source: (row) => (row?.status === 'issued'
+                      ? 'published' : row?.status) },
+                { name: 'attachment', label: 'Lampiran HR (berkas slip)', type: 'file',
+                  purpose: 'payslip',
+                  accept: '.pdf,.jpg,.jpeg,.png,.webp' },
             ]}
             extraActions={[
                 { action: 'issue', label: 'Terbitkan', variant: 'primary', roles: ADMIN,
@@ -59,7 +71,10 @@ export default function Payslips() {
                 { action: 'pay', label: 'Tandai dibayar', roles: ADMIN,
                   when: (row) => row.status === 'issued' || row.status === 'published',
                   confirm: 'Slip ditandai sudah dibayar. Pastikan transfer benar-benar sudah dilakukan.',
-                  confirmTitle: 'Tandai sudah dibayar?', success: 'Slip ditandai dibayar.' },
+                  confirmTitle: 'Tandai sudah dibayar?', success: 'Slip ditandai dibayar.',
+                  actionFields: [
+                      { name: 'pay_date', label: 'Tanggal bayar', type: 'date' },
+                  ] },
             ]}
             detailExtra={(row) => {
                 let comps = row.components;

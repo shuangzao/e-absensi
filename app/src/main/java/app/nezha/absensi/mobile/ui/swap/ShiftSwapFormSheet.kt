@@ -15,6 +15,10 @@ import androidx.core.view.isVisible
 import app.nezha.absensi.mobile.ui.common.DatePickerSheet
 import app.nezha.absensi.mobile.ui.common.PickerSheet
 import app.nezha.absensi.mobile.ui.common.Validate
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import app.nezha.absensi.mobile.data.model.Attachment
+import app.nezha.absensi.mobile.ui.common.AttachmentField
 import app.nezha.absensi.mobile.ui.common.check
 import app.nezha.absensi.mobile.ui.common.clearErrorOnType
 import java.util.Calendar
@@ -29,11 +33,16 @@ class ShiftSwapFormSheet : AppSheet() {
         }.getOrDefault(emptyList())
         set(v) { args().putString("colleagues",
             com.google.gson.Gson().toJson(v)) }
-    var onSubmit: ((colleagueId: Long, date: String, reason: String) -> Unit)? = null
+    var onSubmit: ((colleagueId: Long, date: String, reason: String, attachment: Attachment?) -> Unit)? = null
     private var _binding: BottomSheetShiftSwapBinding? = null
     private val binding get() = _binding!!
     private var selected: Colleague? = null
     private var date: Calendar? = null
+    private lateinit var attachmentField: AttachmentField
+    private val picker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && _binding != null) attachmentField.attach(uri)
+    }
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
         _binding = BottomSheetShiftSwapBinding.inflate(inflater, container, false)
@@ -42,12 +51,31 @@ class ShiftSwapFormSheet : AppSheet() {
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
         binding.reason.clearErrorOnType()
+        attachmentField = AttachmentField(requireContext()).apply {
+            bindScope(viewLifecycleOwner.lifecycleScope)
+            fieldLabel = "Lampiran pendukung"
+            onPickRequested = { picker.launch(pickerMimes()) }
+            setOnLongClickListener { clear(); true }
+        }
+        binding.attachmentBox.addView(attachmentField)
+        attachmentField.restoreState(state)
+        state?.let {
+            val colleagueId = it.getLong("swap_colleague", -1)
+            selected = colleagues.firstOrNull { c -> c.id == colleagueId }
+            selected?.let { c -> binding.colleagueValue.text = c.name }
+            date = it.getLong("swap_date", -1).takeIf { v -> v > 0 }
+                ?.let { ms -> Calendar.getInstance()
+                    .apply { timeInMillis = ms } }
+            date?.let { cal -> binding.dateValue.text =
+                Format.dateShort(Format.dateIso(cal)) }
+        }
         binding.colleague.setOnClickListener {
             Anim.press(it)
             PickerSheet().apply {
                 sheetTitle = "Pilih Rekan"
                 items = colleagues.map { colleague ->
-                    colleague.name to listOf(colleague.position, colleague.shiftName)
+                    colleague.name to listOf(colleague.position,
+                        colleague.division, colleague.shiftName)
                         .filter { !it.isNullOrBlank() }.joinToString(" · ")
                 }
                 emptyMessage = "Daftar rekan belum tersedia dari server."
@@ -85,18 +113,36 @@ class ShiftSwapFormSheet : AppSheet() {
                         "Tanggal tukar shift sudah lewat", success = false)
                 !binding.reason.check(
                     Validate.reason(reason, "Alasan tukar shift")) -> Unit
+                attachmentField.preparing ->
+                    AppToast.show(binding.root,
+                        "Tunggu lampiran selesai diperiksa dulu ya",
+                        success = false)
+                attachmentField.hasLostAttachment ->
+                    AppToast.show(binding.root,
+                        "Lampiran tidak bisa diakses lagi. Pilih ulang " +
+                            "file-nya atau tekan lama untuk menghapus.",
+                        success = false)
                 else -> {
                     if (onSubmit == null) { callbackLost(); return@setOnClickListener }
                     if (onSubmit == null) { callbackLost(); return@setOnClickListener }
                     setSubmitting(true)
-                    onSubmit?.invoke(selected!!.id, Format.dateIso(date!!), reason)
+                    onSubmit?.invoke(selected!!.id, Format.dateIso(date!!), reason, attachmentField.attachment)
                 }
             }
         }
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong("swap_colleague", selected?.id ?: -1)
+        outState.putLong("swap_date", date?.timeInMillis ?: -1)
+        if (::attachmentField.isInitialized)
+            attachmentField.saveState(outState)
+    }
     fun setSubmitting(submitting: Boolean) {
         isCancelable = !submitting
         _binding?.submit?.setLoading(submitting)
+        if (::attachmentField.isInitialized)
+            attachmentField.setSending(submitting)
         if (!submitting) _binding?.submit?.text = "Kirim Permintaan"
     }
     fun showError(message: String) {

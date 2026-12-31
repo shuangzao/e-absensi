@@ -56,6 +56,13 @@ import kotlinx.coroutines.launch
         binding.swipe.setOnRefreshListener {
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
         }
+        binding.overtimeAttendanceButton.setOnClickListener {
+            Anim.press(it)
+            (activity as? app.nezha.absensi.mobile.ui.MainActivity)
+                ?.openHrList(
+                    app.nezha.absensi.mobile.ui.hr.HrFeature
+                        .OVERTIME_ATTENDANCE, it)
+        }
         binding.segmentLeft.setOnClickListener { showSegment(true) }
         binding.segmentRight.setOnClickListener { showSegment(false) }
         binding.addButton.setOnClickListener {
@@ -87,6 +94,9 @@ import kotlinx.coroutines.launch
         Segment.select(binding.segmentLeft, binding.segmentRight, leaveMode)
         binding.addButton.text =
             if (leaveMode) "Ajukan Izin / Cuti" else "Ajukan Lembur"
+        // Pengajuan lembur (rencana) vs absen lembur (sesi):
+        // ditautkan, bukan menu ganda yang membingungkan.
+        binding.overtimeAttendanceButton.isVisible = !leaveMode
     }
     private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {

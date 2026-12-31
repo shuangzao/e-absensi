@@ -93,18 +93,19 @@ import kotlinx.coroutines.launch
             Anim.press(it); (activity as? MainActivity)?.openRequest(leave = true) }
         binding.quickOvertime.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openRequest(leave = false) }
+        // Payroll = Slip Gaji: satu layar terkunci wajah+PIN,
+        // tidak lagi lewat segment Payroll di Laporan.
         binding.quickPayroll.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openReport(payroll = true) }
+            Anim.press(it); (activity as? MainActivity)?.openPayslips(it) }
         binding.quickReport.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openReport(payroll = false) }
         binding.quickSwap.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openShiftSwaps(it) }
         binding.quickHoliday.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
-        binding.quickApproval.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
-        binding.quickHistory.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.selectTabPublic(1) }
+        // Riwayat sudah ada di bottom nav; menu cepat ini Chat.
+        binding.quickChat.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openChatList(it) }
         binding.quickHr.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openHrHub(it) }
         binding.approvalCard.setOnClickListener {
@@ -269,14 +270,16 @@ binding.breakSlide.setSlideLoading(false)
                 Format.approvalExplain(today?.approvalStatus, today?.outsideReason))
         }
         val canApprove = user?.canApprove == true
-        binding.quickApproval.setVisibleIfChanged(canApprove)
-        // Baris kedua kini 4 menu (5 untuk atasan) sejak Menu HR masuk;
-        // spacer pemusat lama tidak dipakai lagi.
+        // Persetujuan satu pintu: kartu di bawah (selalu tampil
+        // untuk atasan), bukan kartu + menu cepat yang sama.
+        binding.quickApproval.setVisibleIfChanged(false, animateIn = false)
         binding.quickSpacerStart.setVisibleIfChanged(false, animateIn = false)
         binding.quickSpacerEnd.setVisibleIfChanged(false, animateIn = false)
-        binding.approvalCard.setVisibleIfChanged(canApprove && dash.pendingApprovals > 0)
-        if (dash.pendingApprovals > 0) binding.approvalText.setTextIfChanged(
-            "${dash.pendingApprovals} pengajuan menunggu keputusanmu")
+        binding.approvalCard.setVisibleIfChanged(canApprove)
+        binding.approvalText.setTextIfChanged(
+            if (dash.pendingApprovals > 0)
+                "${dash.pendingApprovals} pengajuan menunggu keputusanmu"
+            else "Tidak ada yang menunggu keputusanmu")
         binding.statPresent.setTextIfChanged(dash.summary.present.toString())
         binding.statLate.setTextIfChanged(dash.summary.late.toString())
         binding.statLeave.setTextIfChanged(dash.summary.leave.toString())

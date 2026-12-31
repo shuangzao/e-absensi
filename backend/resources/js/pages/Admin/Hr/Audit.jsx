@@ -1,15 +1,26 @@
 import HrResourcePage, { detailEntries } from '../../../components/hr/HrResourcePage.jsx';
 
-// Nilai aksi nyata dari audit() backend: "approval.wfh" dst. Filter
-// backend mencocokkan awalan, jadi opsi grup di bawah menyaring semua
-// aksi berawalan sama.
+// Filter aksi mencocokkan awalan di server. Filter tambahan:
+// aktor (picker karyawan), jenis data, rentang tanggal — semua
+// terkirim ke server. Detail manusiawi: nama pendamping tampil,
+// *_id/metadata_json mentah tidak pernah tampil.
 const ACTIONS = [
     ['approval', 'Persetujuan'], ['division', 'Divisi'],
     ['announcement', 'Pengumuman'], ['document', 'Dokumen'],
     ['reimbursement', 'Reimbursement'], ['asset', 'Aset'],
     ['survey', 'Survei'], ['payslip', 'Slip gaji'],
-    ['task', 'Tugas'], ['employee', 'Karyawan'],
+    ['task', 'Tugas'], ['progress', 'Progress tugas'],
+    ['employee', 'Karyawan'], ['wfh', 'WFH'],
     ['scheduler', 'Scheduler'], ['system', 'Sistem'],
+];
+const ENTITIES = [
+    ['task', 'Tugas'], ['progress', 'Progress tugas'],
+    ['division', 'Divisi'], ['announcement', 'Pengumuman'],
+    ['document', 'Dokumen'], ['reimbursement', 'Reimbursement'],
+    ['asset', 'Aset'], ['survey', 'Survei'], ['payslip', 'Slip gaji'],
+    ['employee', 'Karyawan'], ['wfh', 'WFH'], ['office', 'Kantor'],
+    ['shift', 'Shift'], ['holiday', 'Hari libur'],
+    ['leave', 'Cuti/izin'], ['overtime', 'Lembur'],
 ];
 
 export default function Audit() {
@@ -17,7 +28,7 @@ export default function Audit() {
         <HrResourcePage
             resource="audit"
             title="Audit"
-            sub="Jejak audit hanya-baca: siapa melakukan apa, pada data mana, dan kapan."
+            sub="Jejak audit hanya-baca: siapa melakukan apa, pada data mana, dan kapan. Saring per aktor, aksi, jenis data, dan tanggal."
             readOnly
             canCreate={false}
             canEdit={false}
@@ -25,6 +36,12 @@ export default function Audit() {
             statuses={ACTIONS}
             filterParam="action"
             filterLabel="Aksi"
+            filters={[
+                { param: 'actor_id', label: 'Aktor', type: 'employee' },
+                { param: 'entity_type', label: 'Jenis data', type: 'select', options: ENTITIES },
+                { param: 'date_range', label: 'Rentang tanggal', type: 'daterange',
+                  startParam: 'date_from', endParam: 'date_to' },
+            ]}
             columns={[
                 { key: 'created_at', label: 'Waktu', type: 'datetime' },
                 { key: ['actor_name', 'user_name'], label: 'Pelaku' },
@@ -37,9 +54,8 @@ export default function Audit() {
             detailExtra={(row) => {
                 // Metadata dirender manusiawi, bukan JSON mentah:
                 // detailEntries melewati null/kosong/false, semua
-                // *_id (nama pasangannya yang tampil, mis.
-                // assignee_name/division_name dari backend), *_json,
-                // dan menerjemahkan label + nilai peran/status.
+                // *_id (nama pasangannya yang tampil), *_json, dan
+                // menerjemahkan label + nilai peran/status.
                 let meta = row.metadata;
                 if (!meta && typeof row.metadata_json === 'string') {
                     try { meta = JSON.parse(row.metadata_json); } catch { meta = null; }

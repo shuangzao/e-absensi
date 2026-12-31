@@ -32,6 +32,10 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.launch
+import androidx.activity.result.contract.ActivityResultContracts
+import app.nezha.absensi.mobile.ui.common.AttachmentField
+import app.nezha.absensi.mobile.ui.common.resolveServerUrl
+import app.nezha.absensi.mobile.ui.common.userMessage
 
 /**
  * Ruang chat 1-1 / grup via XMPP WebSocket. Status koneksi jujur,
@@ -48,6 +52,13 @@ import kotlinx.coroutines.launch
     private val groupChat: Boolean
         get() = arguments?.getBoolean(ARG_GROUP) == true
     private var renderedCount = -1
+    private var sendingAttachment = false
+    private var sendingText = false
+    private var attachmentHelper: AttachmentField? = null
+    private val attachmentPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) prepareAndSendAttachment(uri)
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
@@ -75,6 +86,21 @@ import kotlinx.coroutines.launch
         })
         binding.send.setOnClickListener {
             Anim.press(it); send()
+        }
+        binding.attach.setOnClickListener {
+            Anim.press(it)
+            if (sendingAttachment) return@setOnClickListener
+            if (session.state.value != XmppClient.State.CONNECTED) {
+                session.ensureConnected()
+                AppToast.show(binding.root,
+                    "Belum terhubung. Lampiran belum bisa dikirim.",
+                    success = false)
+                return@setOnClickListener
+            }
+            // Chat: dokumen/gambar + audio/video pendek maks 5 MB.
+            attachmentPicker.launch(
+                app.nezha.absensi.mobile.data.model.AttachmentRules
+                    .pickerMimes(chat = true))
         }
         updateSendAlpha()
         if (groupChat) session.joinRoom(jid) else session.ensureConnected()
@@ -184,6 +210,37 @@ import kotlinx.coroutines.launch
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT)
         })
+        if (!message.attachmentUrl.isNullOrBlank()) {
+            wrap.addView(TextView(ctx).apply {
+                text = "Lampiran: ${message.attachmentName ?: "berkas"} · Ketuk untuk membuka"
+                setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+                setTextColor(themeColor(R.color.accent))
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                isClickable = true; isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4)
+                }
+                setOnClickListener {
+                    Anim.press(it)
+                    val url = resolveServerUrl(message.attachmentUrl)
+                    if (url == null) {
+                        AppToast.show(binding.root,
+                            "Alamat lampiran tidak valid", success = false)
+                    } else runCatching {
+                        startActivity(android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(url)))
+                    }.onFailure {
+                        AppToast.show(binding.root,
+                            "Tidak ada aplikasi untuk membuka lampiran ini",
+                            success = false)
+                    }
+                }
+            })
+        }
         wrap.addView(TextView(ctx).apply {
             text = SimpleDateFormat("HH:mm", Locale.US)
                 .format(Date(message.atMillis))
@@ -199,24 +256,90 @@ import kotlinx.coroutines.launch
         return wrap
     }
 
+    /** Baca berkas (progres di AttachmentField tersembunyi dipakai
+     *  sebagai mesin baca), unggah generik, lalu kirim stanza. */
+    private fun prepareAndSendAttachment(uri: android.net.Uri) {
+        val helper = AttachmentField(requireContext()).apply {
+            bindScope(viewLifecycleOwner.lifecycleScope)
+            chatMode = true
+            fieldLabel = "Lampiran chat"
+        }
+        attachmentHelper = helper
+        sendingAttachment = true
+        binding.attach.alpha = 0.45f
+        AppToast.show(binding.root, "Menyiapkan lampiran…")
+        helper.attach(uri)
+        viewLifecycleOwner.lifecycleScope.launch {
+            // Tunggu pembacaan selesai (maks ~30 detik).
+            var waited = 0
+            while (helper.preparing && waited < 300) {
+                kotlinx.coroutines.delay(100)
+                waited++
+            }
+            val attachment = helper.attachment
+            if (attachment == null) {
+                sendingAttachment = false
+                if (_binding != null) {
+                    binding.attach.alpha = 1f
+                    AppToast.show(binding.root,
+                        helper.lastError
+                            ?: "Lampiran tidak bisa dibaca. Pakai PDF, " +
+                                "DOCX, JPG, PNG, WEBP, audio, atau " +
+                                "video MP4 maks 5 MB.", success = false)
+                }
+                return@launch
+            }
+            val caption = binding.input.text.toString().trim()
+            runCatching {
+                session.sendAttachment(jid, groupChat, caption, attachment)
+            }.onSuccess { sent ->
+                sendingAttachment = false
+                if (_binding == null) return@onSuccess
+                binding.attach.alpha = 1f
+                if (sent) {
+                    binding.input.setText("")
+                    saveDraft("")
+                } else AppToast.show(binding.root,
+                    "Lampiran terunggah tetapi pesan belum terkirim. " +
+                        "Periksa koneksi chat.", success = false)
+            }.onFailure { e ->
+                sendingAttachment = false
+                if (_binding != null) {
+                    binding.attach.alpha = 1f
+                    AppToast.show(binding.root,
+                        "Lampiran belum terkirim: ${e.userMessage()}",
+                        success = false)
+                }
+            }
+        }
+    }
+
     private fun send() {
+        if (sendingText || sendingAttachment) return
         val body = binding.input.text.toString().trim()
         if (body.isBlank()) return
-        if (session.state.value != XmppClient.State.CONNECTED) {
-            // Jujur: belum terhubung, draft tetap tersimpan lokal.
-            session.ensureConnected()
-            AppToast.show(binding.root,
-                "Belum terhubung. Pesan tersimpan sebagai draft.",
-                success = false)
-            return
-        }
-        if (session.send(jid, body, groupChat)) {
-            binding.input.setText("")
-            saveDraft("")
-        } else {
-            AppToast.show(binding.root,
-                "Pesan belum terkirim. Draft tetap tersimpan.",
-                success = false)
+        sendingText = true
+        binding.send.isEnabled = false
+        try {
+            if (session.state.value != XmppClient.State.CONNECTED) {
+                // Jujur: belum terhubung, draft tetap tersimpan lokal.
+                session.ensureConnected()
+                AppToast.show(binding.root,
+                    "Belum terhubung. Pesan tersimpan sebagai draft.",
+                    success = false)
+                return
+            }
+            if (session.send(jid, body, groupChat)) {
+                binding.input.setText("")
+                saveDraft("")
+            } else {
+                AppToast.show(binding.root,
+                    "Pesan belum terkirim. Draft tetap tersimpan.",
+                    success = false)
+            }
+        } finally {
+            sendingText = false
+            if (_binding != null) binding.send.isEnabled = true
         }
     }
 

@@ -1,5 +1,6 @@
 package app.nezha.absensi.mobile.ui.chat
 
+import app.nezha.absensi.mobile.core.xmpp.ChatDedup
 import app.nezha.absensi.mobile.core.xmpp.XmppClient
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.XmppToken
@@ -18,7 +19,10 @@ data class ChatMessage(
     val fromMe: Boolean,
     val body: String,
     val senderName: String? = null,
-    val atMillis: Long = System.currentTimeMillis()
+    val atMillis: Long = System.currentTimeMillis(),
+    val stanzaId: String? = null,
+    val attachmentUrl: String? = null,
+    val attachmentName: String? = null
 )
 
 /**
@@ -58,9 +62,24 @@ data class ChatMessage(
         }
         client.onMessage = { incoming ->
             scope.launch {
+                val now = System.currentTimeMillis()
+                if (dedup.isDuplicate(
+                        incoming.stanzaId, incoming.originId,
+                        incoming.fromJid, incoming.body,
+                        incoming.attachmentUrl, incoming.groupChat,
+                        incoming.fromMe, now)) return@launch
+                dedup.recordShown(
+                    incoming.stanzaId, incoming.originId,
+                    incoming.fromJid, incoming.body,
+                    incoming.attachmentUrl, incoming.fromMe, now)
                 append(incoming.fromJid, ChatMessage(
-                    fromMe = false, body = incoming.body,
-                    senderName = incoming.senderName))
+                    fromMe = incoming.fromMe, body = incoming.body,
+                    senderName = if (incoming.fromMe) null
+                        else incoming.senderName,
+                    atMillis = incoming.sentAtMillis ?: now,
+                    stanzaId = incoming.originId ?: incoming.stanzaId,
+                    attachmentUrl = incoming.attachmentUrl,
+                    attachmentName = incoming.attachmentName))
             }
         }
     }
@@ -95,11 +114,38 @@ data class ChatMessage(
         // status CONNECTED diamati layar ruang chat.
     }
 
+    /** Dedup echo/carbon/MAM/pantulan MUC (lihat ChatDedup). */
+    private val dedup = ChatDedup()
+
     /** Kirim; true bila stanza terkirim ke socket. */
-    fun send(toJid: String, body: String, groupChat: Boolean): Boolean {
-        val sent = client.sendMessage(toJid, body, groupChat)
-        if (sent) append(toJid, ChatMessage(fromMe = true, body = body))
-        return sent
+    fun send(toJid: String, body: String, groupChat: Boolean,
+             attachmentUrl: String? = null,
+             attachmentName: String? = null): Boolean {
+        val stanzaId = client.sendMessage(toJid, body, groupChat,
+            attachmentUrl, attachmentName) ?: return false
+        dedup.recordShown(stanzaId, stanzaId, toJid, body,
+            attachmentUrl, fromMe = true,
+            nowMillis = System.currentTimeMillis())
+        append(toJid, ChatMessage(fromMe = true, body = body,
+            stanzaId = stanzaId, attachmentUrl = attachmentUrl,
+            attachmentName = attachmentName))
+        return true
+    }
+
+    /**
+     * Kirim lampiran chat: unggah generik POST /api/uploads dulu,
+     * lalu stanza membawa URL-nya. Gagal unggah = error jujur,
+     * pesan tidak dikirim setengah.
+     */
+    suspend fun sendAttachment(
+        toJid: String, groupChat: Boolean, caption: String,
+        attachment: app.nezha.absensi.mobile.data.model.Attachment
+    ): Boolean {
+        val uploaded = repo.uploadAttachment(attachment, purpose = "chat")
+        val body = caption.ifBlank { "Lampiran: ${attachment.name}" }
+        return send(toJid, body, groupChat,
+            attachmentUrl = uploaded.url,
+            attachmentName = uploaded.name ?: attachment.name)
     }
 
     fun messagesFor(jid: String): List<ChatMessage> =

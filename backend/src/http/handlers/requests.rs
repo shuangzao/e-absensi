@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 use super::common::*;
 use crate::application::overtime as overtime_app;
 use crate::infrastructure::notifications;
+use crate::http::v023::{
+    discard_resolved, reject_foreign_owner, resolve_attachment, store_resolved,
+};
 use crate::repositories::leave_overtime;
 use crate::services::{clock, db, files};
 
@@ -16,6 +19,7 @@ pub(crate) struct SavedAttachment {
     pub(crate) name: String,
     pub(crate) path: String,
     pub(crate) mime: String,
+    pub(crate) size: i64,
 }
 
 /// Lampiran opsional dari body `{attachment_name, attachment_mime,
@@ -70,6 +74,7 @@ pub(crate) fn attachment_from_body(
         name: display_name,
         path,
         mime: decoded.mime.to_string(),
+        size: decoded.bytes.len() as i64,
     }))
 }
 
@@ -85,6 +90,9 @@ pub async fn create_leave(request: Request) -> Response {
     };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
+    if let Err(r) = reject_foreign_owner(&body, &user) {
+        return r;
+    }
     let kind = body["type"]
         .as_str()
         .unwrap_or_default()
@@ -124,7 +132,7 @@ pub async fn create_leave(request: Request) -> Response {
             json!({"message":"Sudah ada pengajuan izin/cuti pada tanggal tersebut."}),
         );
     }
-    let attachment = match attachment_from_body(&body, user_id) {
+    let attachment = match resolve_attachment(&body, &user, "leave").await {
         Ok(v) => v,
         Err(r) => return r,
     };
@@ -149,6 +157,7 @@ pub async fn create_leave(request: Request) -> Response {
     .await
     {
         Some(id) => {
+            store_resolved("leave_requests", id, &attachment).await;
             db::notify(
                 user_id,
                 "Pengajuan terkirim",
@@ -173,9 +182,7 @@ pub async fn create_leave(request: Request) -> Response {
             )
         }
         None => {
-            if let Some(a) = &attachment {
-                files::delete_upload("attachments", &a.path);
-            }
+            discard_resolved(&attachment);
             resp(500, json!({"message":"Pengajuan gagal disimpan."}))
         }
     }
@@ -212,6 +219,9 @@ pub async fn create_overtime(request: Request) -> Response {
     };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
+    if let Err(r) = reject_foreign_owner(&body, &user) {
+        return r;
+    }
     let date = body["date"].as_str().unwrap_or_default().trim().to_string();
     let start = body["start_time"]
         .as_str()
@@ -251,7 +261,7 @@ pub async fn create_overtime(request: Request) -> Response {
             json!({"message":"Alasan lembur wajib diisi (maks 1000 karakter)."}),
         );
     }
-    let attachment = match attachment_from_body(&body, user_id) {
+    let attachment = match resolve_attachment(&body, &user, "overtime").await {
         Ok(v) => v,
         Err(r) => return r,
     };
@@ -275,6 +285,7 @@ pub async fn create_overtime(request: Request) -> Response {
     .await
     {
         Some(id) => {
+            store_resolved("overtimes", id, &attachment).await;
             let hours = (minutes as f64 / 60.0 * 100.0).round() / 100.0;
             db::notify(
                 user_id,
@@ -300,9 +311,7 @@ pub async fn create_overtime(request: Request) -> Response {
             )
         }
         None => {
-            if let Some(a) = &attachment {
-                files::delete_upload("attachments", &a.path);
-            }
+            discard_resolved(&attachment);
             resp(500, json!({"message":"Pengajuan lembur gagal disimpan."}))
         }
     }

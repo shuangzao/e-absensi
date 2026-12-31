@@ -425,10 +425,12 @@ import retrofit2.HttpException
         selectTab(2, force = true,
             fragmentOverride = RequestFragment().apply { initialLeave = leave })
     }
+    /** Payroll lama = Slip Gaji; Laporan hanya rekap + progress. */
     fun openReport(payroll: Boolean) {
         if (!authenticated) { showAuth(); return }
-        selectTab(3, force = true,
-            fragmentOverride = ReportFragment().apply { initialPayroll = payroll })
+        if (payroll) openPayslips()
+        else selectTab(3, force = true,
+            fragmentOverride = ReportFragment())
     }
     fun openNotifications(shared: View? = null) =
         openSecondary(NotificationFragment(), shared, "bell")

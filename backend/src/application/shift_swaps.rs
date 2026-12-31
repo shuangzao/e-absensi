@@ -13,7 +13,10 @@ use crate::services::{clock, db};
 pub type AppResult = Result<Value, (u16, Value)>;
 
 pub fn err(status: u16, code: &str, message: &str) -> (u16, Value) {
-    (status, json!({"message": message, "code": code, "reason": code}))
+    (
+        status,
+        json!({"message": message, "code": code, "reason": code}),
+    )
 }
 
 /// Shift efektif pengguna pada tanggal: assignment tukar shift
@@ -35,38 +38,98 @@ pub async fn shift_swaps_for_user(user_id: i64) -> Vec<Value> {
 }
 
 pub async fn create(requester_id: i64, body: &Value) -> AppResult {
-    let target_id = body["target_user_id"]
-        .as_i64()
-        .or_else(|| body["coworker_id"].as_i64())
-        .or_else(|| body["target_id"].as_i64());
-    let Some(target_id) = target_id else {
-        return Err(err(422, "validation", "Rekan tujuan tukar shift wajib dipilih."));
+    // Alias tujuan Android/dashboard wajib konsisten.
+    let targets: Vec<i64> = ["target_user_id", "coworker_id", "target_id", "colleague_id"]
+        .iter()
+        .filter_map(|key| body[key].as_i64())
+        .collect();
+    if targets.iter().any(|id| *id != targets[0]) {
+        return Err(err(
+            422,
+            "validation",
+            "Rekan tujuan dikirim dengan nilai berbeda di field alias.",
+        ));
+    }
+    let Some(target_id) = targets.first().copied() else {
+        return Err(err(
+            422,
+            "validation",
+            "Rekan tujuan tukar shift wajib dipilih.",
+        ));
     };
-    let date = body["date"].as_str().unwrap_or_default().trim().to_string();
-    let reason = body["reason"].as_str().unwrap_or_default().trim().to_string();
+    let dates: Vec<&str> = ["date", "swap_date"]
+        .iter()
+        .filter_map(|key| body[key].as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect();
+    if dates.iter().any(|value| *value != dates[0]) {
+        return Err(err(
+            422,
+            "validation",
+            "Tanggal tukar shift dikirim dengan nilai berbeda di field alias.",
+        ));
+    }
+    let date = dates.first().copied().unwrap_or_default().to_string();
+    let reason = body["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if reason.chars().count() < 3 || reason.chars().count() > 1000 {
+        return Err(err(
+            422,
+            "validation",
+            "Alasan tukar shift wajib diisi (3-1000 karakter).",
+        ));
+    }
     if target_id == requester_id {
-        return Err(err(422, "validation", "Tidak bisa tukar shift dengan diri sendiri."));
+        return Err(err(
+            422,
+            "validation",
+            "Tidak bisa tukar shift dengan diri sendiri.",
+        ));
     }
     if !clock::valid_date(&date) {
         return Err(err(422, "validation", "Tanggal tukar shift tidak valid."));
     }
     let (today, _, _) = clock::now_wib();
     if date < today {
-        return Err(err(422, "validation", "Tanggal tukar shift tidak boleh sudah lewat."));
+        return Err(err(
+            422,
+            "validation",
+            "Tanggal tukar shift tidak boleh sudah lewat.",
+        ));
     }
-    if !users::user_exists(target_id).await {
-        return Err(err(404, "not_found", "Rekan tujuan tidak ditemukan."));
+    if !repo::target_approved(target_id).await {
+        return Err(err(
+            422,
+            "validation",
+            "Rekan tujuan tidak ditemukan atau akunnya belum disetujui.",
+        ));
     }
     let requester_shift = effective_shift_id(requester_id, &date).await;
     let target_shift = effective_shift_id(target_id, &date).await;
     let (Some(requester_shift), Some(target_shift)) = (requester_shift, target_shift) else {
-        return Err(err(422, "validation", "Kedua pihak harus punya shift untuk bertukar."));
+        return Err(err(
+            422,
+            "validation",
+            "Kedua pihak harus punya shift untuk bertukar.",
+        ));
     };
     if requester_shift == target_shift {
-        return Err(err(422, "validation", "Shift kalian sama pada tanggal itu, tidak perlu ditukar."));
+        return Err(err(
+            422,
+            "validation",
+            "Shift kalian sama pada tanggal itu, tidak perlu ditukar.",
+        ));
     }
     if repo::pending_pair_exists(requester_id, target_id, &date).await {
-        return Err(err(409, "duplicate", "Sudah ada pengajuan tukar shift kalian pada tanggal itu."));
+        return Err(err(
+            409,
+            "duplicate",
+            "Sudah ada pengajuan tukar shift kalian pada tanggal itu.",
+        ));
     }
     match repo::insert_shift_swap(&repo::NewShiftSwap {
         requester_id,
@@ -85,36 +148,70 @@ pub async fn create(requester_id: i64, body: &Value) -> AppResult {
                 "shift_swap").await;
             Ok(shift_swap_json(id).await)
         }
-        None => Err(err(500, "server_error", "Pengajuan tukar shift gagal disimpan.")),
+        None => Err(err(
+            500,
+            "server_error",
+            "Pengajuan tukar shift gagal disimpan.",
+        )),
     }
 }
 
 pub async fn respond(actor_id: i64, id: i64, accept: bool) -> AppResult {
-    let Some((requester_id, target_id, date, status)) =
-        repo::shift_swap_parties(id).await
-    else {
-        return Err(err(404, "not_found", "Pengajuan tukar shift tidak ditemukan."));
+    let Some((requester_id, target_id, date, status)) = repo::shift_swap_parties(id).await else {
+        return Err(err(
+            404,
+            "not_found",
+            "Pengajuan tukar shift tidak ditemukan.",
+        ));
     };
     if actor_id != target_id {
-        return Err(err(403, "forbidden", "Hanya rekan tujuan yang boleh menanggapi tukar shift ini."));
+        return Err(err(
+            403,
+            "forbidden",
+            "Hanya rekan tujuan yang boleh menanggapi tukar shift ini.",
+        ));
     }
     if status != "pending_target" {
-        return Err(err(409, "already_responded", "Pengajuan tukar shift ini sudah ditanggapi."));
+        return Err(err(
+            409,
+            "already_responded",
+            "Pengajuan tukar shift ini sudah ditanggapi.",
+        ));
     }
-    let new_status = if accept { "pending_approval" } else { "ditolak" };
+    let new_status = if accept {
+        "pending_approval"
+    } else {
+        "ditolak"
+    };
     repo::respond_shift_swap(id, new_status).await;
     if accept {
-        db::notify(requester_id, "Tukar shift diterima rekan",
+        db::notify(
+            requester_id,
+            "Tukar shift diterima rekan",
             &format!("Rekan menerima tukar shift {date}. Menunggu persetujuan atasan/admin."),
-            "shift_swap").await;
-        notifications::notify_approvers(requester_id, "Tukar shift menunggu persetujuan",
-            &format!("{} dan {} bertukar shift pada {date}; rekan sudah menerima.",
+            "shift_swap",
+        )
+        .await;
+        notifications::notify_approvers(
+            requester_id,
+            "Tukar shift menunggu persetujuan",
+            &format!(
+                "{} dan {} bertukar shift pada {date}; rekan sudah menerima.",
                 users::user_name(requester_id).await,
-                users::user_name(target_id).await),
-            "shift_swap", false).await;
+                users::user_name(target_id).await
+            ),
+            "shift_swap",
+            false,
+        )
+        .await;
     } else {
-        db::notify(requester_id, "Tukar shift ditolak rekan",
-            &format!("Rekan menolak permintaan tukar shift pada {date}."), "shift_swap").await;
+        db::notify(
+            requester_id,
+            "Tukar shift ditolak rekan",
+            &format!("Rekan menolak permintaan tukar shift pada {date}."),
+            "shift_swap",
+        )
+        .await;
     }
     Ok(shift_swap_json(id).await)
 }
@@ -133,8 +230,14 @@ pub async fn apply_approved(id: i64) {
         }
     }
     for user_id in [requester_id, target_id] {
-        db::notify(user_id, "Tukar shift disetujui",
-            &format!("Tukar shift pada {date} disetujui. Shift kamu hari itu mengikuti hasil tukar."),
-            "shift_swap").await;
+        db::notify(
+            user_id,
+            "Tukar shift disetujui",
+            &format!(
+                "Tukar shift pada {date} disetujui. Shift kamu hari itu mengikuti hasil tukar."
+            ),
+            "shift_swap",
+        )
+        .await;
     }
 }

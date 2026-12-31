@@ -49,6 +49,12 @@ pub fn mime_for_ext(ext: &str) -> &'static str {
         "webp" => "image/webp",
         "pdf" => "application/pdf",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "mp4" => "video/mp4",
+        "txt" => "text/plain",
         _ => "application/octet-stream",
     }
 }
@@ -179,6 +185,23 @@ pub fn detect_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         Some(("webp", "image/webp"))
     } else if bytes.starts_with(b"%PDF-") {
         Some(("pdf", "application/pdf"))
+    } else if bytes.starts_with(b"ID3")
+        || bytes.starts_with(&[0xFF, 0xFB])
+        || bytes.starts_with(&[0xFF, 0xF3])
+        || bytes.starts_with(&[0xFF, 0xF2])
+    {
+        Some(("mp3", "audio/mpeg"))
+    } else if bytes.starts_with(b"OggS") {
+        Some(("ogg", "audio/ogg"))
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        Some(("wav", "audio/wav"))
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        // Kontainer MP4/M4A: brand M4A* = audio, selain itu video.
+        if bytes[8..12].starts_with(b"M4A") {
+            Some(("m4a", "audio/mp4"))
+        } else {
+            Some(("mp4", "video/mp4"))
+        }
     } else if bytes.starts_with(&[0x50, 0x4B, 0x03, 0x04]) {
         // DOCX adalah ZIP; ekstensi/mime yang diklaim tetap dicek
         // pemanggil agar ZIP biasa tidak lolos sebagai dokumen.
@@ -291,6 +314,103 @@ pub fn sanitize_attachment_name(name: Option<&str>, ext: &str) -> Result<String,
     }
 }
 
+
+// ---------- Unggahan terproteksi v0.2.3 (`POST /api/uploads`) ----------
+
+/// Penanda kolom lampiran yang menunjuk baris tabel `uploads`:
+/// `upload:{id}`. Berkasnya sendiri privat
+/// (`private/uploads/...`), tidak dilayani rute publik /files.
+pub fn upload_marker(upload_id: i64) -> String {
+    format!("upload:{upload_id}")
+}
+
+pub fn parse_upload_marker(path: &str) -> Option<i64> {
+    path.strip_prefix("upload:")?.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
+/// URL unduh unggahan tanpa tanda tangan (wajib auth pemilik/
+/// HR, atau purpose publik-terbatas; lihat handler unduh).
+pub fn upload_download_url(upload_id: i64) -> String {
+    format!("/api/uploads/{upload_id}/download")
+}
+
+fn upload_signing_secret() -> Option<Vec<u8>> {
+    for key in ["APP_KEY", "XMPP_JWT_SECRET"] {
+        if let Ok(value) = std::env::var(key) {
+            let value = value.trim().to_string();
+            if value.len() >= 16 {
+                return Some(value.into_bytes());
+            }
+        }
+    }
+    None
+}
+
+fn upload_signature(upload_id: i64, expires: i64, secret: &[u8]) -> String {
+    authsvc::hmac_sha256_hex(
+        secret,
+        format!("upload-download:{upload_id}:{expires}").as_bytes(),
+    )
+}
+
+/// URL unduh bertanda tangan + kedaluwarsa. Presenter resource
+/// HR menerbitkan URL ini hanya di dalam respons yang sudah
+/// lolos RBAC resource-nya, jadi penerima tugas/audiens
+/// pengumuman/kontak chat bisa mengunduh lampiran tanpa token
+/// pemilik, tetapi URL tidak bisa ditebak/dienumerasi dan
+/// berhenti bekerja sesudah `ttl_seconds`. Tanpa secret server
+/// (APP_KEY/XMPP_JWT_SECRET kosong) kembali URL polos yang
+/// tetap wajib auth di handler unduh.
+pub fn signed_upload_url(upload_id: i64, ttl_seconds: i64) -> String {
+    let base = upload_download_url(upload_id);
+    let Some(secret) = upload_signing_secret() else {
+        return base;
+    };
+    let expires = crate::services::clock::now_unix() + ttl_seconds.max(60);
+    let signature = upload_signature(upload_id, expires, &secret);
+    format!("{base}?expires={expires}&signature={signature}")
+}
+
+/// Verifikasi tanda tangan URL unduh (konstan-waktu, belum
+/// kedaluwarsa). Tanda tangan terikat id unggahan + expires.
+pub fn verify_upload_signature(upload_id: i64, expires: i64, signature: &str) -> bool {
+    if expires <= crate::services::clock::now_unix() {
+        return false;
+    }
+    let Some(secret) = upload_signing_secret() else {
+        return false;
+    };
+    let expected = upload_signature(upload_id, expires, &secret);
+    authsvc::constant_time_eq(expected.as_bytes(), signature.trim().as_bytes())
+}
+
+/// URL lampiran untuk presenter dari nilai kolom path:
+/// penanda `upload:{id}` -> URL bertanda tangan 7 hari;
+/// nama berkas lama alur base64 -> `/files/attachments/...`
+/// (kompatibilitas lampiran lama; berkas baru lewat
+/// `/api/uploads` selalu privat + bertanda tangan).
+pub fn attachment_url_for_path(path: Option<&str>) -> Option<String> {
+    let path = path.map(str::trim).filter(|v| !v.is_empty())?;
+    if let Some(upload_id) = parse_upload_marker(path) {
+        return Some(signed_upload_url(upload_id, 7 * 24 * 3600));
+    }
+    if safe_filename(path) {
+        return Some(file_url("attachments", path));
+    }
+    None
+}
+
+/// Ukuran berkas lampiran lama di disk (untuk validasi
+/// `attachment_url` legacy milik aktor).
+pub fn upload_file_size(kind: &str, filename: &str) -> Option<i64> {
+    if !valid_kind(kind) || !safe_filename(filename) {
+        return None;
+    }
+    std::fs::metadata(upload_dir().join(kind).join(filename))
+        .ok()
+        .map(|meta| meta.len() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +453,31 @@ mod tests {
         // ZIP tanpa word/document.xml bukan DOCX.
         let zip = "UEsDBA=="; // "PK\x03\x04"
         assert!(decode_upload(zip, None, 1024, &["docx"]).is_err());
+    }
+
+    #[test]
+    fn deteksi_audio_video_chat() {
+        assert_eq!(detect_type(b"ID3\x03\x00").unwrap().0, "mp3");
+        assert_eq!(detect_type(b"OggS\x00").unwrap().0, "ogg");
+        assert_eq!(detect_type(b"RIFF\x00\x00\x00\x00WAVE").unwrap().0, "wav");
+        assert_eq!(detect_type(b"\x00\x00\x00\x18ftypM4A ").unwrap().0, "m4a");
+        assert_eq!(detect_type(b"\x00\x00\x00\x18ftypisom").unwrap().0, "mp4");
+    }
+
+    #[test]
+    fn penanda_dan_url_unggahan() {
+        assert_eq!(upload_marker(7), "upload:7");
+        assert_eq!(parse_upload_marker("upload:7"), Some(7));
+        assert_eq!(parse_upload_marker("user-1_x.pdf"), None);
+        assert_eq!(
+            attachment_url_for_path(Some("user-1_x.pdf")).as_deref(),
+            Some("/files/attachments/user-1_x.pdf")
+        );
+        assert_eq!(attachment_url_for_path(Some("../rahasia")), None);
+        assert_eq!(attachment_url_for_path(None), None);
+        // Tanpa secret di lingkungan tes, URL unggahan polos
+        // (tetap wajib auth); dengan secret, bertanda tangan.
+        let url = attachment_url_for_path(Some("upload:7")).unwrap();
+        assert!(url.starts_with("/api/uploads/7/download"));
     }
 }

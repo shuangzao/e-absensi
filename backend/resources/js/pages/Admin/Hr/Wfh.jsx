@@ -1,7 +1,8 @@
 import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
 
-// Status backend: pending/disetujui/ditolak. Pengajuan dibuat
-// karyawan dari aplikasi (atas nama sendiri); panel memutuskan.
+// Status: pending/disetujui/ditolak. Pengajuan karyawan dari
+// aplikasi; owner/HR juga bisa membuat/mengubah atas nama karyawan
+// (picker + rentang tanggal), atasan menyetujui/menolak.
 const STATUSES = [
     ['pending', 'Menunggu'], ['disetujui', 'Disetujui'], ['ditolak', 'Ditolak'],
 ];
@@ -12,31 +13,51 @@ export default function Wfh() {
         <HrResourcePage
             resource="wfh"
             title="WFH"
-            sub="Pengajuan kerja dari rumah: tanggal, alasan, lokasi, dan persetujuan."
+            sub="Pengajuan kerja dari rumah: karyawan, rentang tanggal, alasan, lokasi, lampiran, dan persetujuan."
             statuses={STATUSES}
             approval
             bulkApproval
             approvalRoles={APPROVER}
-            canCreate={false}
+            createRoles={['owner', 'hr']}
             editRoles={['owner', 'hr']}
             deleteRoles={['owner', 'hr']}
+            filters={[
+                { param: 'user_id', label: 'Karyawan', type: 'employee' },
+                { param: 'office_id', label: 'Kantor', type: 'office' },
+                { param: 'date_range', label: 'Rentang tanggal', type: 'daterange',
+                  startParam: 'date_from', endParam: 'date_to' },
+            ]}
             columns={[
-                { key: 'employee_name', label: 'Karyawan' },
+                { key: ['employee_name', 'owner_name'], label: 'Karyawan' },
                 { key: 'start_date', label: 'Mulai', type: 'date' },
                 { key: 'end_date', label: 'Sampai', type: 'date' },
                 { key: 'reason', label: 'Alasan' },
-                { key: 'location_note', label: 'Lokasi kerja' },
+                { key: ['location_note', 'location'], label: 'Lokasi kerja' },
+                { key: 'office_name', label: 'Kantor' },
+                { key: 'attachment', label: 'Lampiran', type: 'attachment' },
                 { key: 'decision_label', label: 'Keputusan' },
                 { key: 'status', label: 'Status', type: 'status' },
             ]}
             fields={[
-                { name: 'start_date', label: 'Tanggal mulai', type: 'date', required: true,
-                  validate: (v, values) => (v && values.end_date && v > values.end_date
-                      ? 'Tanggal mulai tidak boleh sesudah tanggal selesai.' : null) },
-                { name: 'end_date', label: 'Tanggal selesai', type: 'date' },
+                { name: 'user_id', label: 'Karyawan', type: 'employee', required: true,
+                  source: ['user_id', 'employee_id'],
+                  legacyLabelKeys: ['employee_name', 'owner_name'] },
+                { name: 'date_range', label: 'Tanggal WFH (rentang)', type: 'daterange',
+                  start: 'start_date', end: 'end_date', required: true,
+                  hint: 'Satu hari: pilih tanggal yang sama untuk mulai dan selesai.' },
                 { name: 'reason', label: 'Alasan', type: 'textarea', rows: 3, required: true },
-                { name: 'location_note', label: 'Catatan lokasi kerja',
+                { name: 'location_note', label: 'Lokasi kerja',
+                  source: ['location_note', 'location'],
                   placeholder: 'mis. Rumah, Sumedang Selatan' },
+                { name: 'office_id', label: 'Kantor', type: 'office',
+                  legacyLabelKeys: ['office_name'],
+                  hint: 'Kantor asal karyawan; kosongkan bila tidak terkait kantor tertentu.' },
+                { name: 'status', label: 'Status persetujuan', type: 'select',
+                  options: STATUSES, optionsKey: 'statuses',
+                  optionsGroup: 'wfh', default: 'pending', modes: ['edit'],
+                  hint: 'Keputusan sebaiknya lewat tombol Setujui/Tolak agar tercatat. Transisi yang tidak sah ditolak server dan alasannya tampil di sini.' },
+                { name: 'attachment', label: 'Lampiran pendukung', type: 'file',
+                  purpose: 'wfh' },
             ]}
         />
     );

@@ -51,11 +51,14 @@ check('mesin form parse questions array/questions_json',
     engine.includes('questionsToText') && engine.includes('textToQuestions')
     && engine.includes('questions_json'));
 
-// 5. Pengumuman: tidak ada audiens office, divisi wajib picker.
-check('panel pengumuman tanpa office, division_id null untuk all',
-    !page('Announcements').includes("'office'")
-    && page('Announcements').includes('division_id: payload.audience')
-    && page('Announcements').includes("type: 'division'"));
+// 5. Pengumuman: audiens semua/divisi/kantor, picker sesuai
+// audiens, relasi lain null eksplisit (tidak bocor).
+check('panel pengumuman audiens all/division/office + picker + null eksplisit',
+    page('Announcements').includes("['office', 'Kantor']")
+    && page('Announcements').includes("type: 'division'")
+    && page('Announcements').includes("type: 'office'")
+    && page('Announcements').includes("payload.audience === 'division'")
+    && page('Announcements').includes("payload.audience === 'office'"));
 
 // 6. Aset: pinjamkan memilih peminjam user_id.
 check('backend borrow membaca user_id', v020hr.includes('body["user_id"]'));
@@ -77,8 +80,8 @@ check('sheet tidak tutup saat gagal (serverError + tetap terbuka)',
 // 8. RBAC menu + role kanonik.
 check('menu panel per role owner/hr/manager/supervisor',
     layout.includes('normalizeRole') && layout.includes('role_canonical')
-    && layout.includes("['/admin/hr/payslips', 'Slip Gaji', ADMIN]")
-    && layout.includes("['/admin/hr/audit', 'Audit', ADMIN]"));
+    && layout.includes("['/admin/hr/payslips', 'Slip Gaji (Payroll)', ADMIN")
+    && layout.includes("['/admin/hr/audit', 'Audit', ADMIN"));
 
 // 9. CSRF mutasi cookie.
 check('panel kirim X-CSRF-TOKEN/X-XSRF-TOKEN bila tersedia',
@@ -90,9 +93,13 @@ check('label decision_label tampil di WFH/reimbursement/audit',
     ['Wfh', 'Reimbursements', 'Audit'].every((n) => page(n).includes('decision_label')));
 
 // 11. Field edit WFH/reimbursement/dokumen sesuai handler kanonik.
-check('panel edit WFH field start/end/reason/location_note',
-    ['start_date', 'end_date', 'reason', 'location_note']
-        .every((f) => page('Wfh').includes(`name: '${f}'`)));
+check('panel WFH karyawan picker + rentang tanggal + reason/location/status/lampiran',
+    page('Wfh').includes("name: 'user_id', label: 'Karyawan', type: 'employee'")
+    && page('Wfh').includes("type: 'daterange'")
+    && page('Wfh').includes("start: 'start_date', end: 'end_date'")
+    && ['reason', 'location_note', 'status']
+        .every((f) => page('Wfh').includes(`name: '${f}'`))
+    && page('Wfh').includes("type: 'file'"));
 check('panel edit reimbursement field title/category/amount/expense_date/description',
     ['title', 'category', 'amount', 'expense_date', 'description']
         .every((f) => page('Reimbursements').includes(`name: '${f}'`)));
@@ -117,13 +124,14 @@ check('mesin HR memakai Selector Astryx adaptive + hasSearch picker',
     && engine.includes('<Selector')
     && engine.includes('presentation="adaptive"')
     && engine.includes('hasSearch={pickerKind ? true')
-    && engine.includes('Pilih ${pickerNoun}…')
+    && engine.includes('Pilih ${noun}…')
     && engine.includes('emptySearchText')
-    && engine.includes('isLoading={pickerKind'));
-check('picker karyawan/divisi label nama + description, kosong null eksplisit',
-    engine.includes('label: c.name') && engine.includes('label: d.name')
-    && engine.includes('description:')
-    && engine.includes("f.type === 'select' && v === null"));
+    && engine.includes('isLoading={pickerKind ? picker.loading'));
+check('picker label nama pendamping + description, kosong null eksplisit',
+    engine.includes('item.label ?? item.name')
+    && engine.includes('description')
+    && engine.includes("f.type === 'select' && v === null")
+    && engine.includes('legacyLabelKeys'));
 check('detail menyembunyikan metadata_json/*_id/*_json/can_approve/decision',
     engine.includes("'metadata_json'") && engine.includes("'can_approve'")
     && engine.includes("'decision'")
@@ -162,6 +170,281 @@ check('progres tugas Slider Astryx, bukan input angka manual',
     page('Tasks').includes("name: 'progress_percent', label: 'Progres', type: 'slider'")
     && engine.includes("from '@astryxdesign/core/Slider'")
     && engine.includes('<Slider'));
+
+// 13. Kontrak paralel v0.2.3: options terpusat + uploads + lampiran.
+check('options GET /api/hr/options semua kunci picker/kategori/status/prioritas/audiens',
+    engine.includes("api('/api/hr/options')")
+    && ['employees', 'divisions', 'offices', 'assets', 'tasks']
+        .every((k) => engine.includes(`key: '${k}'`))
+    && engine.includes('optionsKey')
+    && ['categories', 'statuses', 'priorities', 'audiences']
+        .every((k) => allJs.some(([, src]) => src.includes(`optionsKey: '${k}'`))));
+check('options gagal: fallback daftar lama + error/retry jujur, tanpa ketik ID',
+    engine.includes('LEGACY_PICKERS')
+    && engine.includes('/api/chat/contacts')
+    && engine.includes('Coba lagi')
+    && engine.includes('dimuat\n                        dari data lama')
+    && !allJs.some(([, src]) => /placeholder="[^"]*(ID|id) karyawan/.test(src)));
+check('upload POST /api/uploads multipart file+purpose, progres XHR, hasil url/name/mime/size',
+    engine.includes("xhr.open('POST', '/api/uploads')")
+    && engine.includes("form.append('file', file)")
+    && engine.includes("form.append('purpose'")
+    && engine.includes('xhr.upload.onprogress')
+    && engine.includes('payload[`${prefix}_url`]')
+    && engine.includes('payload[`${prefix}_name`]')
+    && engine.includes('payload[`${prefix}_mime`]')
+    && engine.includes('payload[`${prefix}_size`]'));
+check('dropzone FileInput Astryx + pratinjau/hapus/ganti/coba lagi',
+    engine.includes("from '@astryxdesign/core/FileInput'")
+    && engine.includes('mode="dropzone"')
+    && engine.includes('Hapus lampiran')
+    && engine.includes('Coba unggah lagi')
+    && engine.includes('URL.createObjectURL'));
+check('lampiran list/detail nama/ukuran/tipe/unduh aman + pratinjau gambar',
+    engine.includes('AttachmentBlock')
+    && engine.includes('formatBytes')
+    && engine.includes('rel="noreferrer"')
+    && engine.includes("col.type === 'attachment'")
+    && ['Tasks', 'Progress', 'Announcements', 'Documents', 'Reimbursements',
+        'Assets', 'Surveys', 'Payslips', 'Wfh']
+        .every((n) => page(n).includes("type: 'attachment'")));
+check('nama pendamping kontrak dibaca (assignee/division/owner/borrower/audience/task/asset)',
+    ['assignee_name', 'division_name', 'owner_name', 'borrower_name',
+     'audience_name', 'task_title', 'asset_name']
+        .every((k) => engine.includes(k)
+            || allJs.some(([, src]) => src.includes(k))));
+
+// 14. Komponen interaktif Astryx lengkap, tanpa kontrol native.
+check('tidak ada input/select/textarea native di resources/js',
+    allJs.every(([, src]) => !/<(input|select|textarea)[\s>]/.test(src)),
+    allJs.filter(([, src]) => /<(input|select|textarea)[\s>]/.test(src))
+        .map(([f]) => f).join(', '));
+check('picker tanggal/rentang/datetime/waktu Astryx adaptive-bottom-sheet',
+    ['DateInput', 'DateRangeInput', 'DateTimeInput', 'TimeInput']
+        .every((c) => engine.includes(`from '@astryxdesign/core/${c}'`))
+    && engine.includes('presentation="adaptive-bottom-sheet"'));
+check('switch/segmented/slider/number/text Astryx di mesin form',
+    ['Switch', 'SegmentedControl', 'Slider', 'NumberInput', 'TextInput', 'TextArea']
+        .every((c) => engine.includes(`from '@astryxdesign/core/${c}'`)));
+check('sheet/dialog tidak tutup sebelum server jawab, error tampil',
+    engine.includes('if (result.ok) setSheet(null)')
+    && engine.includes('if (!open && !busy) setSheet(null)')
+    && engine.includes('Form tetap terbuka'));
+check('search/filter server + pagination + skeleton + toast + chip status',
+    engine.includes("qs.set('search'")
+    && engine.includes('filterValues')
+    && engine.includes('<Pagination')
+    && engine.includes('<Skeleton')
+    && engine.includes('hr-toast'));
+
+// 15. Kelengkapan field per halaman HR.
+const fieldChecks = {
+    Divisions: ['name', 'code', 'supervisor_id', 'description', 'status'],
+    Tasks: ['target_type', 'assignee_id', 'division_id', 'title', 'description',
+            'priority', 'deadline', 'progress_percent', 'status', 'attachment'],
+    Progress: ['task_id', 'user_id', 'progress_percent', 'note', 'report_date',
+               'status', 'attachment'],
+    Announcements: ['title', 'body', 'audience', 'division_id', 'office_id',
+                    'priority', 'publish_at', 'expires_at', 'pinned',
+                    'status', 'attachment'],
+    Documents: ['title', 'user_id', 'category', 'description', 'valid_from',
+                'expires_at', 'visibility', 'division_id', 'attachment'],
+    Reimbursements: ['user_id', 'title', 'category', 'expense_date', 'amount',
+                     'description', 'payment_method', 'status', 'attachment'],
+    Assets: ['name', 'code', 'category', 'serial_number', 'condition',
+             'location', 'notes', 'status', 'attachment'],
+    Surveys: ['title', 'description', 'questions', 'anonymous', 'starts_at',
+              'ends_at', 'status', 'attachment'],
+    Payslips: ['user_id', 'period', 'components', 'gross_amount',
+               'deduction_amount', 'pay_date', 'status', 'attachment'],
+    Wfh: ['user_id', 'date_range', 'reason', 'location_note', 'office_id',
+          'status', 'attachment'],
+};
+for (const [name, fields] of Object.entries(fieldChecks)) {
+    check(`field lengkap ${name}: ${fields.join('/')}`,
+        fields.every((f) => page(name).includes(`name: '${f}'`)),
+        fields.filter((f) => !page(name).includes(`name: '${f}'`)).join(', '));
+}
+check('tugas target karyawan/divisi segmented + showWhen picker',
+    page('Tasks').includes("options: [['employee', 'Karyawan'], ['division', 'Divisi']]")
+    && page('Tasks').includes('showWhen'));
+check('aset pinjamkan/kembali: peminjam picker, tanggal, kondisi, lampiran serah terima',
+    page('Assets').includes("name: 'borrowed_at'")
+    && page('Assets').includes("name: 'due_at'")
+    && page('Assets').includes("name: 'returned_at'")
+    && (page('Assets').match(/purpose: 'asset-loan'/g) ?? []).length >= 2
+    && page('Assets').includes("purpose: 'asset'")
+    && page('Assets').includes('Kondisi saat dipinjamkan')
+    && page('Assets').includes('Kondisi saat kembali'));
+check('survei editor pertanyaan/opsi interaktif + switch anonim',
+    engine.includes('QuestionsEditor')
+    && engine.includes('Tambah pertanyaan')
+    && engine.includes('Tambah opsi')
+    && page('Surveys').includes("name: 'anonymous', label: 'Respons anonim', type: 'switch'"));
+check('slip komponen editor + netto server (tanpa kirim net_amount)',
+    engine.includes('ComponentsEditor')
+    && page('Payslips').includes("type: 'components'")
+    && !page('Payslips').includes("name: 'net_amount'"));
+check('audit filter aktor/aksi/objek/tanggal server',
+    page('Audit').includes("param: 'actor_id', label: 'Aktor', type: 'employee'")
+    && page('Audit').includes("param: 'entity_type'")
+    && page('Audit').includes("type: 'daterange'")
+    && page('Audit').includes('filterParam="action"'));
+check('reimbursement approve/pay per role (pay owner/hr, approval approver)',
+    page('Reimbursements').includes('approvalRoles={APPROVER}')
+    && page('Reimbursements').includes("roles: ['owner', 'hr']"));
+check('progress halaman resource progress + tugas picker + slider persen',
+    page('Progress').includes('resource="progress"')
+    && page('Progress').includes("name: 'task_id', label: 'Tugas', type: 'task'")
+    && page('Progress').includes("type: 'slider'"));
+
+// 16. Dedup menu + RBAC label jelas.
+check('menu dedup: satu payroll, satu approval terpadu, progress terpisah, tanpa menu lembur ganda',
+    (layout.match(/Slip Gaji \(Payroll\)/g) ?? []).length === 1
+    && (layout.match(/Approval Terpadu/g) ?? []).length >= 1
+    && layout.includes("'/admin/hr/progress', 'Progress Tugas'")
+    && !layout.includes("'/admin/hr/payroll'")
+    && !layout.includes("'Lembur',")
+    && !layout.includes("'Absen Lembur',"));
+check('menu per role: payslip/audit/dokumen admin, tugas/wfh approver, divisi manager-up',
+    layout.includes("'/admin/hr/documents', 'Dokumen', ADMIN")
+    && layout.includes("'/admin/hr/tasks', 'Tugas', APPROVER")
+    && layout.includes("'/admin/hr/divisions', 'Divisi', MANAGER_UP")
+    && layout.includes('MenuIcon'));
+check('tidak ada emoji ikon di resources/js',
+    allJs.every(([, src]) => !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src)));
+check('detail tanpa ID utama mentah dan tanpa [object Object]',
+    !engine.includes('<dt>ID</dt>')
+    && engine.includes('detailEntries')
+    && !engine.includes('String(value) ==='));
+check('kantor/shift/libur/pengaturan input Astryx (slider/time/date/upload surat)',
+    read('resources/js/pages/Admin/Offices.jsx').includes('@astryxdesign/core/Slider')
+    && read('resources/js/pages/Admin/Shifts.jsx').includes('@astryxdesign/core/TimeInput')
+    && read('resources/js/pages/Admin/Holidays.jsx').includes('uploadFile')
+    && read('resources/js/pages/Admin/Holidays.jsx').includes('mode="dropzone"')
+    && read('resources/js/pages/Admin/Settings.jsx').includes('@astryxdesign/core/NumberInput'));
+check('approval terpadu segmented + konfirmasi + lampiran, tanpa hash mentah',
+    read('resources/js/pages/Admin/Approvals.jsx').includes('SegmentedControl')
+    && read('resources/js/pages/Admin/Approvals.jsx').includes('AttachmentBlock')
+    && !read('resources/js/pages/Admin/Approvals.jsx').includes('_hash'));
+
+
+// 17. Kontrak v0.2.3 lengkap: purpose kanonik backend, payload
+// prefix lampiran kedua, picker kantor/metode bayar/visibilitas.
+const hrContract = read('src/domain/hr_contract.rs');
+const canonicalPurposes = [...hrContract.matchAll(
+    /UPLOAD_PURPOSES[^=]*= \[([\s\S]*?)\];/g)]
+    .flatMap((m) => [...m[1].matchAll(/"([a-z-]+)"/g)].map((x) => x[1]));
+check('canonical UPLOAD_PURPOSES terbaca dari hr_contract.rs',
+    canonicalPurposes.length >= 11
+    && ['announcement', 'asset', 'asset-loan', 'document', 'payslip',
+        'progress', 'reimbursement', 'survey', 'task', 'wfh', 'attachment']
+        .every((x) => canonicalPurposes.includes(x)),
+    canonicalPurposes.join(','));
+const dashboardPurposes = allJs.flatMap(([, src]) => [
+    ...src.matchAll(/purpose: '([a-z-]+)'/g),
+    ...src.matchAll(/uploadFile\([^,]+, '([a-z-]+)'/g),
+    ...src.matchAll(/f\.purpose \?\? '([a-z-]+)'/g),
+    ...src.matchAll(/purpose \|\| '([a-z-]+)'/g),
+].map((m) => m[1]));
+check('setiap upload purpose dashboard ada di canonical list backend',
+    dashboardPurposes.length >= 11
+    && dashboardPurposes.every((x) => canonicalPurposes.includes(x)),
+    [...new Set(dashboardPurposes)].join(','));
+check('WFH office picker create/edit/filter + karyawan create-on-behalf + status edit',
+    page('Wfh').includes("name: 'office_id', label: 'Kantor', type: 'office'")
+    && page('Wfh').includes("param: 'office_id', label: 'Kantor', type: 'office'")
+    && page('Wfh').includes("key: 'office_name'")
+    && page('Wfh').includes("createRoles={['owner', 'hr']}")
+    && page('Wfh').includes("modes: ['edit']"));
+check('reimbursement payment_method options payment_methods + fallback label manusia',
+    page('Reimbursements').includes("optionsKey: 'payment_methods'")
+    && page('Reimbursements').includes("['transfer', 'Transfer bank']")
+    && page('Reimbursements').includes("['cash', 'Tunai']")
+    && page('Reimbursements').includes("['ewallet', 'Dompet digital']")
+    && page('Reimbursements').includes('payment_method_label')
+    && page('Reimbursements').includes("key: 'payer_name'"));
+check('pay reimbursement kirim paid_at + payment_method + payment_proof_* terpisah evidence',
+    page('Reimbursements').includes("name: 'paid_at'")
+    && page('Reimbursements').includes("name: 'payment_proof'")
+    && page('Reimbursements').includes("payloadPrefix: 'payment_proof'")
+    && page('Reimbursements').includes("attachmentPrefix: 'payment_proof'")
+    && engine.includes('payment_proof')
+    && !page('Reimbursements').includes("name: 'attachment', label: 'Bukti transfer"));
+check('aset location + return returned_at/condition/note + return_attachment_* purpose asset-loan',
+    page('Assets').includes("name: 'location'")
+    && page('Assets').includes("key: 'location'")
+    && page('Assets').includes("name: 'returned_at'")
+    && page('Assets').includes("name: 'note', label: 'Catatan pengembalian'")
+    && page('Assets').includes("name: 'return_attachment'")
+    && page('Assets').includes("payloadPrefix: 'return_attachment'")
+    && page('Assets').includes("attachmentPrefix: 'return_attachment'")
+    && page('Assets').includes("attachmentPrefix: 'handover'")
+    && page('Assets').includes('active_loan_id')
+    && page('Assets').includes('borrower_name')
+    && page('Assets').includes("key: 'due_at'"));
+check('aset RBAC manager-up konsisten menu/aksi (layout + halaman)',
+    layout.includes("'/admin/hr/assets', 'Aset', MANAGER_UP")
+    && page('Assets').includes('createRoles={MANAGER_UP}')
+    && page('Assets').includes('editRoles={MANAGER_UP}')
+    && (page('Assets').match(/roles: MANAGER_UP/g) ?? []).length >= 3);
+check('dokumen visibility Pribadi/Divisi/Perusahaan + division picker/name + valid_from + file wajib',
+    page('Documents').includes("['private', 'Pribadi']")
+    && page('Documents').includes("['division', 'Divisi']")
+    && page('Documents').includes("['company', 'Perusahaan']")
+    && page('Documents').includes("optionsKey: 'document_visibilities'")
+    && page('Documents').includes("name: 'division_id'")
+    && page('Documents').includes("values.visibility === 'division'")
+    && page('Documents').includes("payload.visibility === 'division'")
+    && page('Documents').includes("key: 'division_name'")
+    && page('Documents').includes("name: 'valid_from'")
+    && /name: 'attachment'[\s\S]{0,200}required: true/.test(page('Documents')));
+check('divisi status Aktif/Nonaktif create/edit/filter/list',
+    page('Divisions').includes("[['active', 'Aktif'], ['inactive', 'Nonaktif']]")
+    && page('Divisions').includes("name: 'status'")
+    && page('Divisions').includes("optionsGroup: 'divisions'")
+    && page('Divisions').includes('statuses={STATUSES}')
+    && page('Divisions').includes("key: 'status', label: 'Status', type: 'status'"));
+check('tugas deadline datetime + status/progress; progress reporter/status + approval submitted',
+    page('Tasks').includes("name: 'deadline'")
+    && page('Tasks').includes("type: 'datetime-local'")
+    && page('Tasks').includes("name: 'progress_percent'")
+    && page('Tasks').includes("['revision', 'Perlu revisi']")
+    && page('Progress').includes("name: 'user_id', label: 'Pelapor', type: 'employee'")
+    && page('Progress').includes("name: 'status'")
+    && page('Progress').includes("approvalStatuses={['submitted', 'pending']}")
+    && engine.includes('approvalStatuses.includes(row.status)'));
+check('pengumuman publish_at/expires_at datetime + audience picker divisi/kantor',
+    page('Announcements').includes("name: 'publish_at'")
+    && page('Announcements').includes("source: ['publish_at', 'published_at']")
+    && page('Announcements').includes("name: 'expires_at'")
+    && (page('Announcements').match(/type: 'datetime-local'/g) ?? []).length >= 2
+    && page('Announcements').includes("optionsKey: 'audiences'"));
+check('survei tipe kanonik multiple_choice/rating + options + respons lampiran anonim aman',
+    engine.includes("['multiple_choice', 'Pilihan ganda']")
+    && engine.includes("['rating', 'Rating']")
+    && engine.includes("clean.type = 'multiple_choice'")
+    && page('Surveys').includes("multiple_choice: 'Pilihan ganda'")
+    && page('Surveys').includes("rating: 'Rating'")
+    && page('Surveys').includes('/api/surveys/${row.id}/responses')
+    && page('Surveys').includes('AttachmentBlock row={resp}')
+    && page('Surveys').includes("'Anonim'")
+    && !page('Surveys').includes('resp.user_id'));
+check('detail/list tanpa raw ID/null/metadata/path/hash di halaman HR',
+    ['Wfh', 'Reimbursements', 'Assets', 'Documents', 'Divisions', 'Tasks',
+     'Progress', 'Announcements', 'Surveys', 'Payslips', 'Audit']
+        .every((n) => !/key: '(id|entity_id|actor_id)'/.test(page(n))
+            && !page(n).includes('_hash')
+            && !page(n).includes('_path'))
+    && engine.includes("key.endsWith('_url')")
+    && engine.includes("'payment_proof_url'")
+    && engine.includes("'return_attachment_url'"));
+check('tidak ada ketik manual ID di halaman HR (picker visual semua relasi)',
+    allJs.every(([, src]) => !/placeholder="[^"]*(ketik|masukkan)[^"]*\bID\b/i.test(src))
+    && ['Wfh', 'Reimbursements', 'Assets', 'Documents', 'Tasks', 'Progress',
+        'Announcements', 'Payslips']
+        .every((n) => /type: '(employee|division|office|task)'/.test(page(n))));
+
 
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

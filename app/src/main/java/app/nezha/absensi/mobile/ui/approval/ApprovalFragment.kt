@@ -96,9 +96,9 @@ import kotlinx.coroutines.launch
         binding.skeleton.root.isVisible = false
         binding.rows.isVisible = true
         // Granular: isi sama -> baris tidak dibangun ulang/bergerak.
-        if (Granular.unchanged(binding.rows, items.toString())) {
-            showEmpty(items.isEmpty(), "Tidak ada yang menunggu persetujuan",
-                "Pengajuan bawahan akan tampil di sini."); return
+        if (Granular.unchanged(binding.rows, items.toString()) &&
+            binding.rows.childCount > 0) {
+            showEmpty(false, "", ""); return
         }
         binding.rows.removeAllViews()
         val groups = listOf(
@@ -120,8 +120,27 @@ import kotlinx.coroutines.launch
                     onReject = { confirm(item, approve = false) })
             }
         }
-        showEmpty(items.isEmpty(), "Tidak ada yang menunggu persetujuan",
-            "Pengajuan bawahan akan tampil di sini.")
+        // Persetujuan terpusat juga menautkan antrean layanan HR;
+        // keputusan per item tetap di detail menu masing-masing
+        // (jejak "Disetujui oleh ..." tampil di sana).
+        ActionRows.sectionTitle(binding.rows, "Persetujuan Layanan")
+        val services = listOf(
+            app.nezha.absensi.mobile.ui.hr.HrFeature.WFH,
+            app.nezha.absensi.mobile.ui.hr.HrFeature.TASKS,
+            app.nezha.absensi.mobile.ui.hr.HrFeature.PROGRESS,
+            app.nezha.absensi.mobile.ui.hr.HrFeature.REIMBURSEMENTS,
+            app.nezha.absensi.mobile.ui.hr.HrFeature.OVERTIME_ATTENDANCE)
+        services.forEach { feature ->
+            ActionRows.add(binding.rows, feature.icon,
+                "Persetujuan ${feature.title}",
+                "Buka antrean ${feature.title.lowercase()} bawahan",
+                onClick = {
+                    (activity as?
+                        app.nezha.absensi.mobile.ui.MainActivity)
+                        ?.openHrList(feature)
+                })
+        }
+        showEmpty(false, "", "")
     }
     private fun confirm(item: ApprovalItem, approve: Boolean) {
         ApprovalNoteSheet().apply {

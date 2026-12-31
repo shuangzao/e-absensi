@@ -29,12 +29,40 @@ object Format {
     fun dateIso(cal: Calendar): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
     fun dateLong(iso: String?): String {
-        val cal = parseDate(iso) ?: return iso ?: "–"
+        // Nilai tak terbaca tidak ditampilkan mentah (metadata bocor).
+        val cal = parseDate(iso) ?: return "–"
         return SimpleDateFormat("EEEE, d MMM yyyy", idLocale).format(cal.time)
     }
     fun dateShort(iso: String?): String {
-        val cal = parseDate(iso) ?: return iso ?: "–"
+        val cal = parseDate(iso) ?: return "–"
         return SimpleDateFormat("d MMM yyyy", idLocale).format(cal.time)
+    }
+    /** "2026-12-31T10:00:00+07:00" -> "31 Des 2026 · 10:00". */
+    fun dateTimeShort(value: String?): String {
+        val cal = parseDate(value) ?: return "–"
+        val hasTime = value?.contains(':') == true
+        val date = SimpleDateFormat("d MMM yyyy", idLocale).format(cal.time)
+        return if (hasTime) "$date · ${timeOf(value)}" else date
+    }
+    /** Periode slip "2026-12" -> "Desember 2026"; teks bebas diteruskan. */
+    fun periodLabel(period: String?): String {
+        if (period.isNullOrBlank() || period == "null") return "–"
+        val m = Regex("^(\\d{4})-(\\d{1,2})$").find(period.trim())
+            ?: return period
+        val month = m.groupValues[2].toIntOrNull() ?: return period
+        if (month !in 1..12) return period
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, m.groupValues[1].toInt())
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        return SimpleDateFormat("MMMM yyyy", idLocale).format(cal.time)
+    }
+    fun fileSize(bytes: Long?): String = when {
+        bytes == null || bytes < 0 -> ""
+        bytes >= 1_000_000 -> String.format(idLocale, "%.1f MB", bytes / 1_000_000.0)
+        bytes >= 1_000 -> "${bytes / 1_000} KB"
+        else -> "$bytes B"
     }
     /** "2026-12-30 07:58:11" / ISO -> "07:58"; nilai jam polos diteruskan. */
     fun timeOf(value: String?): String {
@@ -184,9 +212,88 @@ object Format {
         "checked_out", "pulang", "completed", "selesai" -> "Selesai"
         "paid", "dibayar", "lunas" -> "Dibayar"
         "unpaid", "belum_dibayar" -> "Belum dibayar"
-        null, "" -> "–"
+        "todo", "belum_mulai", "open", "baru" -> "Belum mulai"
+        "in_progress", "berjalan", "doing" -> "Berjalan"
+        "submitted", "diajukan", "menunggu_review" -> "Menunggu review"
+        "revision", "revisi" -> "Perlu revisi"
+        "cancelled", "canceled", "dibatalkan", "batal" -> "Dibatalkan"
+        "draft", "draf" -> "Draf"
+        "published", "terbit", "issued" -> "Terbit"
+        "archived", "arsip" -> "Diarsipkan"
+        "active", "aktif" -> "Aktif"
+        "inactive", "nonaktif" -> "Nonaktif"
+        "done" -> "Selesai"
+        "closed", "ditutup", "berakhir" -> "Ditutup"
+        "available", "tersedia" -> "Tersedia"
+        "borrowed", "dipinjam", "loaned" -> "Dipinjam"
+        "returned", "dikembalikan", "kembali" -> "Dikembalikan"
+        "overdue", "terlambat_kembali" -> "Terlambat kembali"
+        "maintenance", "perawatan", "rusak" -> "Perawatan"
+        "baik", "good" -> "Baik"
+        "rusak_ringan" -> "Rusak ringan"
+        "rusak_berat" -> "Rusak berat"
+        "hilang", "lost" -> "Hilang"
+        null, "", "null" -> "–"
         else -> status.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
     }
+    fun priorityLabel(priority: String?): String = when (priority?.lowercase()) {
+        "low", "rendah" -> "Rendah"
+        "normal", "sedang", "medium" -> "Normal"
+        "high", "tinggi" -> "Tinggi"
+        "urgent", "mendesak", "critical" -> "Mendesak"
+        null, "", "null" -> "–"
+        else -> priority.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+    }
+    fun categoryLabel(category: String?): String = when (category?.lowercase()) {
+        "umum", "general" -> "Umum"
+        "lainnya", "other" -> "Lainnya"
+        "transport", "transportasi" -> "Transportasi"
+        "konsumsi", "makan", "food" -> "Makan"
+        "komunikasi" -> "Komunikasi"
+        "perlengkapan" -> "Perlengkapan"
+        "peralatan" -> "Peralatan"
+        "akomodasi", "penginapan" -> "Akomodasi"
+        "operasional", "operational" -> "Operasional"
+        "kesehatan", "medis", "health" -> "Kesehatan"
+        "elektronik", "electronic" -> "Elektronik"
+        "kendaraan", "vehicle" -> "Kendaraan"
+        "furnitur", "furniture", "mebel" -> "Furnitur"
+        "kontrak", "kontrak_kerja", "contract" -> "Kontrak Kerja"
+        "sertifikat", "certificate" -> "Sertifikat"
+        "identitas", "identity", "ktp" -> "Identitas"
+        "surat", "letter" -> "Surat"
+        "kebijakan", "policy" -> "Kebijakan Perusahaan"
+        null, "", "null" -> "–"
+        else -> category.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+    }
+    fun audienceLabel(audience: String?): String = when (audience?.lowercase()) {
+        "all", "semua", "company", "perusahaan" -> "Semua karyawan"
+        "division", "divisi" -> "Divisi"
+        "office", "kantor" -> "Kantor"
+        null, "", "null" -> "–"
+        else -> audience.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+    }
+    fun visibilityLabel(visibility: String?): String =
+        when (visibility?.lowercase()) {
+            "private", "pribadi", "owner", "pemilik" -> "Pribadi (pemilik + HR)"
+            "hr", "hr_only" -> "HR saja"
+            "division", "divisi" -> "Divisi (anggota divisi pemilik)"
+            "company", "perusahaan" -> "Perusahaan (semua karyawan)"
+            "office", "kantor" -> "Kantor"
+            "all", "semua", "public", "publik" -> "Semua karyawan"
+            null, "", "null" -> "–"
+            else -> visibility.replace('_', ' ')
+                .replaceFirstChar { it.uppercaseChar() }
+        }
+    fun paymentMethodLabel(method: String?): String =
+        when (method?.lowercase()) {
+            "transfer", "bank_transfer" -> "Transfer bank"
+            "cash", "tunai" -> "Tunai"
+            "payroll", "gaji" -> "Digabung gaji"
+            "ewallet", "e_wallet", "dompet_digital" -> "Dompet digital"
+            null, "", "null" -> "–"
+            else -> method.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+        }
     fun leaveTypeLabel(type: String?): String = when (type?.lowercase()) {
         "sick", "sakit" -> "Sakit"
         "annual", "cuti", "annual_leave" -> "Cuti"

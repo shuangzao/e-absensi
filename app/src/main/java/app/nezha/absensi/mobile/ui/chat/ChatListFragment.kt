@@ -227,10 +227,8 @@ import kotlinx.coroutines.launch
         }
         if (group) {
             card.addView(ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_message_circle)
-                setBackgroundResource(R.drawable.bg_circle)
-                setPadding(dp(11), dp(11), dp(11), dp(11))
-                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+                setImageResource(R.drawable.ic3d_chat)
+                layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
                 contentDescription = null
             })
         } else {

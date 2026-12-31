@@ -5,7 +5,23 @@ import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.data.model.User
 
 /**
- * Katalog menu HR v0.2.0 + aturan tampil/buat per role.
+ * Katalog menu layanan v0.2.3 + aturan tampil/buat per role.
+ *
+ * Dedup menu (tanpa menghilangkan fungsi):
+ * - Payroll = Slip Gaji: nama Payroll dihapus; satu layar Slip Gaji
+ *   dari menu cepat Home + Profil (terkunci wajah+PIN). Karena itu
+ *   PAYSLIPS tidak lagi diduplikat sebagai kartu di hub layanan.
+ * - Progress digabung ke tab Laporan (segment Progress Kerja),
+ *   tidak lagi kartu terpisah di hub layanan.
+ * - Hub layanan satu grid untuk semua role. Sebelumnya owner/HR
+ *   melihat kartu yang sama dua kali ("Menu HR" + "Layanan
+ *   Karyawan"); sekarang fitur kelola HR ditandai label "Kelola"
+ *   pada kartu yang sama.
+ * - Lembur (pengajuan, tab Pengajuan) vs Absen Lembur (sesi
+ *   selfie+GPS di hub) fungsi berbeda dan saling ditautkan dari
+ *   kedua layar, bukan dua menu yang membingungkan.
+ * - Persetujuan terpusat (tab/kartu Home) menautkan antrean
+ *   layanan HR; keputusan per item tetap di detail tiap menu.
  *
  * Role ternormalisasi: owner/hr/manager/supervisor/employee
  * (lihat User.normalizedRole). Server tetap penentu akhir akses;
@@ -28,41 +44,41 @@ enum class HrFeature(
     val emptySub: String = "Data akan tampil di sini."
 ) {
     CHAT("chat", "Chat", "Rekan dan grup perusahaan",
-        R.drawable.ic_message_circle, null, emptySet()),
+        R.drawable.ic3d_chat, null, emptySet()),
     WFH("wfh", "WFH", "Pengajuan kerja dari rumah",
-        R.drawable.ic_home, "wfh", setOf("owner","hr","manager","supervisor","employee"), "Ajukan WFH",
+        R.drawable.ic3d_wfh, "wfh", setOf("owner","hr","manager","supervisor","employee"), "Ajukan WFH",
         "Belum ada pengajuan WFH", "Pengajuan WFH kamu tampil di sini."),
-    TASKS("tasks", "Tugas", "Tugas dari atasan dan divisi",
-        R.drawable.ic_clipboard_list, "tasks",
-        setOf("owner", "hr", "manager", "supervisor"), "Buat Tugas",
+    TASKS("tasks", "Tugas", "Tugas saya, bawahan, dan divisi",
+        R.drawable.ic3d_tasks, "tasks",
+        setOf("owner", "hr", "manager", "supervisor", "employee"), "Buat Tugas",
         "Belum ada tugas", "Tugas yang diberikan tampil di sini."),
     PROGRESS("progress", "Progress", "Laporan progress pekerjaan",
-        R.drawable.ic_trending_up, "progress", setOf("owner","hr","manager","supervisor","employee"), "Kirim Progress",
+        R.drawable.ic3d_progress, "progress", setOf("owner","hr","manager","supervisor","employee"), "Kirim Progress",
         "Belum ada laporan progress", "Laporan progress tampil di sini."),
     ANNOUNCEMENTS("announcements", "Pengumuman", "Info resmi perusahaan",
-        R.drawable.ic_megaphone, "announcements",
+        R.drawable.ic3d_announcement, "announcements",
         setOf("owner", "hr", "manager"), "Buat Pengumuman",
         "Belum ada pengumuman", "Pengumuman perusahaan tampil di sini."),
     DOCUMENTS("documents", "Dokumen", "Dokumen dan surat perusahaan",
-        R.drawable.ic_folder, "documents",
-        setOf("owner", "hr"), "Tambah Dokumen",
+        R.drawable.ic3d_documents, "documents",
+        setOf("owner", "hr", "manager", "supervisor", "employee"), "Tambah Dokumen",
         "Belum ada dokumen", "Dokumen perusahaan tampil di sini."),
     PAYSLIPS("payslips", "Slip Gaji", "Terkunci wajah dan PIN",
-        R.drawable.ic_receipt, null, emptySet()),
+        R.drawable.ic3d_payslip, null, setOf("owner", "hr"), "Buat Slip Gaji"),
     REIMBURSEMENTS("reimbursements", "Reimbursement", "Klaim biaya operasional",
-        R.drawable.ic_wallet, "reimbursements", setOf("owner","hr","manager","supervisor","employee"), "Ajukan Klaim",
+        R.drawable.ic3d_reimbursement, "reimbursements", setOf("owner","hr","manager","supervisor","employee"), "Ajukan Klaim",
         "Belum ada klaim", "Pengajuan reimbursement tampil di sini."),
-    ASSETS("assets", "Aset", "Aset perusahaan yang kamu pegang",
-        R.drawable.ic_package, "assets",
-        setOf("owner", "hr"), "Tambah Aset",
+    ASSETS("assets", "Aset", "Pinjam, pegang, dan kembalikan aset",
+        R.drawable.ic3d_assets, "assets",
+        setOf("owner", "hr", "manager", "supervisor", "employee"), "Tambah Aset",
         "Belum ada aset", "Aset yang tercatat tampil di sini."),
     SURVEYS("surveys", "Survei", "Survei internal perusahaan",
-        R.drawable.ic_clipboard_check, "surveys",
-        setOf("owner", "hr", "manager"), "Buat Survei",
+        R.drawable.ic3d_survey, "surveys",
+        setOf("owner", "hr"), "Buat Survei",
         "Belum ada survei", "Survei aktif tampil di sini."),
     OVERTIME_ATTENDANCE("overtime-attendance", "Absen Lembur",
-        "Absen khusus jam lembur",
-        R.drawable.ic_timer, "overtime-attendance", setOf("owner","hr","manager","supervisor","employee"), "Absen Lembur",
+        "Mulai/selesai sesi lembur selfie + GPS",
+        R.drawable.ic3d_overtime_attendance, "overtime-attendance", setOf("owner","hr","manager","supervisor","employee"), "Absen Lembur",
         "Belum ada absen lembur", "Catatan absen lembur tampil di sini.");
 
     fun canCreate(user: User?): Boolean =
@@ -72,35 +88,29 @@ enum class HrFeature(
         fun byKey(key: String?): HrFeature? =
             entries.firstOrNull { it.key == key }
 
-        /** Layanan karyawan: hak semua role (slip sendiri, chat, WFH,
-         *  klaim, absen lembur, dst). Tidak ada menu yatim. */
-        val employeeServices: List<HrFeature> = entries.toList()
+        /**
+         * Grid hub layanan: satu kartu per fungsi. Progress ada di
+         * tab Laporan, Slip Gaji di menu cepat Home + Profil,
+         * jadi keduanya tidak diduplikat di sini.
+         */
+        val employeeServices: List<HrFeature> = listOf(
+            CHAT, WFH, TASKS, ANNOUNCEMENTS, DOCUMENTS,
+            REIMBURSEMENTS, ASSETS, SURVEYS, OVERTIME_ATTENDANCE)
 
-        /** Pengelolaan HR: hanya owner/HR/admin. Isinya layar yang
-         *  sama tetapi dengan hak kelola (buat/ubah) di dalamnya;
-         *  backend tetap penegak akhir akses data. */
-        val hrManagement: List<HrFeature> = listOf(
+        /** Fitur yang dikelola owner/HR (label "Kelola" di kartu). */
+        val hrManaged: Set<HrFeature> = setOf(
             TASKS, ANNOUNCEMENTS, DOCUMENTS, ASSETS, SURVEYS)
 
         fun isHrAdmin(user: User?): Boolean = user?.isHrAdmin == true
 
-        /**
-         * Bagian hub per role: owner/HR/admin melihat "Menu HR"
-         * (pengelolaan) + "Layanan Karyawan"; manajer/supervisor/
-         * karyawan hanya "Layanan Karyawan" — tidak lagi melihat
-         * menu HR yang bukan haknya.
-         */
+        /** Satu bagian saja: tidak ada kartu ganda untuk owner/HR. */
         fun sectionsFor(user: User?): List<Pair<String, List<HrFeature>>> =
-            if (isHrAdmin(user)) listOf(
-                "Menu HR" to hrManagement,
-                "Layanan Karyawan" to employeeServices)
-            else listOf("Layanan Karyawan" to employeeServices)
+            listOf("Layanan Karyawan" to employeeServices)
 
         /** Judul hub yang benar per role. */
         fun hubTitle(user: User?): String =
             if (isHrAdmin(user)) "Menu HR" else "Layanan Karyawan"
 
-        fun visibleFor(user: User?): List<HrFeature> =
-            sectionsFor(user).flatMap { it.second }.distinct()
+        fun visibleFor(user: User?): List<HrFeature> = employeeServices
     }
 }

@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
     private var _binding: FragmentReportBinding? = null
     private val binding get() = _binding!!
     private val viewModel: ReportViewModel by viewModels()
-    /** Mode awal dari arguments (tahan recreate), bukan var biasa. */
+    /** Kompatibilitas argumen lama; Payroll kini Slip Gaji terpisah. */
     var initialPayroll: Boolean
         get() = arguments?.getBoolean(ARG_PAYROLL) ?: false
         set(value) {
@@ -36,7 +36,6 @@ import kotlinx.coroutines.launch
                 putBoolean(ARG_PAYROLL, value)
             }
         }
-    private var payrollMode = false
     private var shimmer: android.animation.ObjectAnimator? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         _binding = FragmentReportBinding.inflate(inflater, container, false); return binding.root
@@ -49,22 +48,18 @@ import kotlinx.coroutines.launch
             viewModel.refresh { if (_binding != null) binding.swipe.isRefreshing = false }
         }
         binding.segmentLeft.setOnClickListener { showSegment(false) }
-        binding.segmentRight.setOnClickListener { showSegment(true) }
-        binding.heroValue.setOnClickListener {
-            if (payrollMode) {
-                Anim.press(it)
-                (activity as? MainActivity)?.openPayslips(it)
-            }
+        // Progress digabung ke Laporan: segment ini membuka daftar
+        // progress kerja (form lengkap + lampiran bukti).
+        binding.segmentRight.setOnClickListener {
+            Anim.press(it)
+            (activity as? MainActivity)?.openHrList(
+                app.nezha.absensi.mobile.ui.hr.HrFeature.PROGRESS, it)
         }
-        binding.holidayRow.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         shimmer = Anim.shimmer(binding.skeleton.root)
-        payrollMode = state?.getBoolean(KEY_PAYROLL_MODE) ?: initialPayroll
         renderSegment()
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.report.collect { render() } }
-                launch { viewModel.payroll.collect { render() } }
                 launch { viewModel.recap.collect { render() } }
                 launch {
                     viewModel.message.collect { msg ->
@@ -77,20 +72,15 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_PAYROLL_MODE, payrollMode)
-    }
-    fun showSegment(payroll: Boolean) {
-        payrollMode = payroll
+    fun showSegment(progress: Boolean) {
         if (_binding != null) { renderSegment(); render() }
     }
     private fun renderSegment() =
-        Segment.select(binding.segmentLeft, binding.segmentRight, !payrollMode)
+        Segment.select(binding.segmentLeft, binding.segmentRight, true)
     private fun render() {
         if (_binding == null) return
         binding.swipe.isRefreshing = false
-        if (payrollMode) renderPayroll() else renderReport()
+        renderReport()
     }
     private fun renderReport() {
         when (val ui = viewModel.report.value) {
@@ -119,41 +109,6 @@ import kotlinx.coroutines.launch
                     rows.add("Total istirahat" to Format.duration(it)) }
                 r.totalWorkHours?.let { rows.add("Total jam kerja" to "${Format.number(it)} jam") }
                 rows.addAll(r.rows)
-                fillRows(rows)
-            }
-        }
-    }
-    private fun renderPayroll() {
-        when (val ui = viewModel.payroll.value) {
-            is UiState.Loading -> showSkeleton()
-            is UiState.Error -> showError("Gagal memuat payroll", ui.message)
-            is UiState.Success -> {
-                val p = ui.data
-                if (p == null) {
-                    showEmpty("Belum ada data payroll",
-                        "Slip gaji akan tampil di sini setelah diterbitkan.")
-                    return
-                }
-                // Nominal gaji tidak pernah tampil di Laporan:
-                // hanya metadata terkunci, angka dibuka di Slip
-                // Gaji sesudah wajah + PIN (audit v0.2.0).
-                showContent()
-                binding.heroLabel.setTextIfChanged(
-                    "SLIP GAJI ${(p.period ?: "").uppercase()}".trim())
-                binding.heroValue.setTextIfChanged("Terkunci")
-                binding.heroSub.setTextIfChanged(listOf(
-                    Format.statusLabel(p.status),
-                    p.payDate?.let { "dibayar ${Format.dateShort(it)}" },
-                    "ketuk untuk verifikasi wajah + PIN"
-                ).filter { !it.isNullOrBlank() && it != "–" }
-                    .joinToString(" · "))
-                val rows = mutableListOf<Pair<String, String>>()
-                p.period?.let { rows.add("Periode" to it) }
-                p.status?.let {
-                    rows.add("Status" to Format.statusLabel(it)) }
-                p.payDate?.let {
-                    rows.add("Tanggal bayar" to Format.dateShort(it)) }
-                rows.add("Rincian gaji" to "Wajah + PIN")
                 fillRows(rows)
             }
         }
@@ -203,7 +158,6 @@ import kotlinx.coroutines.launch
     }
     companion object {
         private const val ARG_PAYROLL = "initial_payroll"
-        private const val KEY_PAYROLL_MODE = "payroll_mode"
     }
 }
 

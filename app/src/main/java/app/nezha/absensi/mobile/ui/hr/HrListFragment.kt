@@ -69,6 +69,13 @@ import kotlinx.coroutines.withContext
         pendingOvertimeAction = null
     }
     private var pendingOvertimeAction: (() -> Unit)? = null
+    private var pendingOvertimeAttachment:
+        app.nezha.absensi.mobile.data.model.Attachment? = null
+    private var pendingOvertimeLocation: String? = null
+    private var pendingOvertimePlanned: Triple<String?, String?, String?> =
+        Triple(null, null, null)
+    /** Peminjaman aktif saya per asset_id (tombol Kembalikan). */
+    private var myLoans: List<HrItem> = emptyList()
     private var shimmer: android.animation.ObjectAnimator? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -93,11 +100,27 @@ import kotlinx.coroutines.withContext
         binding.addButton.text = feature.addLabel ?: "Tambah"
         binding.addButton.setOnClickListener {
             Anim.press(it)
-            if (feature == HrFeature.OVERTIME_ATTENDANCE &&
-                activeOvertime != null) {
-                // Selesai lembur: langsung GPS + selfie wajah.
-                startOvertimeCapture(finish = true, reason = null)
-            } else openForm()
+            when {
+                feature == HrFeature.OVERTIME_ATTENDANCE &&
+                    activeOvertime != null ->
+                    // Selesai lembur: langsung GPS + selfie wajah.
+                    startOvertimeCapture(finish = true, reason = null)
+                feature == HrFeature.ASSETS &&
+                    repo.cachedMe()?.isHrAdmin != true ->
+                    openForm(assetMode = "borrow")
+                else -> openForm()
+            }
+        }
+        binding.secondaryButton.setOnClickListener {
+            Anim.press(it)
+            when (feature) {
+                // Dedup Lembur: pengajuan (rencana+persetujuan) di tab
+                // Pengajuan, absen sesi di sini; saling ditautkan.
+                HrFeature.OVERTIME_ATTENDANCE ->
+                    (activity as? MainActivity)?.openRequest(leave = false)
+                HrFeature.ASSETS -> openForm(assetMode = "borrow")
+                else -> Unit
+            }
         }
         updateAddButton()
         shimmer = Anim.shimmer(binding.skeleton.root)
@@ -111,12 +134,30 @@ import kotlinx.coroutines.withContext
     }
 
     private fun updateAddButton() {
-        val canCreate = feature.canCreate(repo.cachedMe())
+        val user = repo.cachedMe()
+        val canCreate = feature.canCreate(user)
         binding.addButton.isVisible = canCreate && feature.addLabel != null
-        if (feature == HrFeature.OVERTIME_ATTENDANCE) {
-            binding.addButton.text =
-                if (activeOvertime != null) "Selesai Lembur"
-                else "Mulai Lembur"
+        binding.secondaryButton.isVisible = false
+        when (feature) {
+            HrFeature.OVERTIME_ATTENDANCE -> {
+                binding.addButton.text =
+                    if (activeOvertime != null) "Selesai Lembur"
+                    else "Mulai Lembur"
+                binding.secondaryButton.isVisible = true
+                binding.secondaryButton.text = "Pengajuan Lembur"
+            }
+            HrFeature.ASSETS -> {
+                if (user?.isHrAdmin == true) {
+                    binding.addButton.text = "Tambah Aset"
+                    binding.secondaryButton.isVisible = true
+                    binding.secondaryButton.text = "Pinjam Aset"
+                } else {
+                    // Karyawan: lihat aset + ajukan pinjam/kembali.
+                    binding.addButton.isVisible = true
+                    binding.addButton.text = "Pinjam Aset"
+                }
+            }
+            else -> Unit
         }
         if (binding.addButton.isVisible) Anim.pop(binding.addButton)
     }
@@ -134,7 +175,13 @@ import kotlinx.coroutines.withContext
                     val others = runCatching { repo.hrItems(resource) }
                         .getOrDefault(emptyList())
                     (mine + others).distinctBy { it.id }
-                } else repo.hrItems(resource)
+                } else {
+                    if (feature == HrFeature.ASSETS) {
+                        myLoans = runCatching { repo.assetLoans() }
+                            .getOrDefault(emptyList())
+                        mergeAssetLoans(repo.hrItems(resource), myLoans)
+                    } else repo.hrItems(resource)
+                }
             }
                 .onSuccess { fresh ->
                     if (_binding == null) return@onSuccess
@@ -171,7 +218,8 @@ import kotlinx.coroutines.withContext
         Granular.reconcile(binding.list, items.map { item ->
             Triple("${feature.key}-${item.id}",
                 "${item.title}:${item.status}:${item.approvalTrail}:" +
-                    "${item.employeeName}:${item.subtitle}") {
+                    "${item.employeeName}:${item.subtitle}:" +
+                    "${item.attachmentName}:${item.holderName}") {
                 itemRow(item)
             }
         })
@@ -194,9 +242,7 @@ import kotlinx.coroutines.withContext
         }
         card.addView(ImageView(ctx).apply {
             setImageResource(feature.icon)
-            setBackgroundResource(R.drawable.bg_circle)
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
             contentDescription = null
         })
         val texts = LinearLayout(ctx).apply {
@@ -215,7 +261,11 @@ import kotlinx.coroutines.withContext
         })
         val sub = listOfNotNull(
             item.employeeName?.takeIf { it.isNotBlank() },
+            item.holderName?.takeIf { it.isNotBlank() }
+                ?.let { "Dipinjam $it" },
             item.subtitle?.takeIf { it.isNotBlank() },
+            item.attachmentName?.takeIf { it.isNotBlank() }
+                ?.let { "Lampiran: $it" },
             item.createdAt?.let { Format.dateShort(it) }
         ).joinToString(" · ")
         if (sub.isNotBlank()) texts.addView(TextView(ctx).apply {
@@ -267,28 +317,61 @@ import kotlinx.coroutines.withContext
         return card
     }
 
-    private fun openForm(survey: HrItem? = null) {
+    private fun openForm(survey: HrItem? = null,
+                         assetMode: String = "create",
+                         asset: HrItem? = null, loan: HrItem? = null) {
         HrFormSheet().apply {
             feature = this@HrListFragment.feature
             surveyId = survey?.id
             surveyTitle = survey?.title
-            onSubmit = { resource, body, done ->
+            surveyQuestions = survey?.questions ?: emptyList()
+            this.assetMode = assetMode
+            assetId = asset?.id
+            assetTitle = asset?.title
+            loanId = loan?.loanId ?: loan?.id
+            onSubmit = { resource, body, attachment, done ->
                 if (feature == HrFeature.OVERTIME_ATTENDANCE) {
-                    // Form hanya alasan; pengiriman sesudah GPS +
-                    // selfie wajah liveness (sesi backend).
+                    // Form alasan/lokasi/lampiran; pengiriman sesudah
+                    // GPS + selfie wajah liveness (sesi backend).
                     val reason = body.get("reason")?.asString.orEmpty()
+                    pendingOvertimeAttachment = attachment
+                    pendingOvertimeLocation =
+                        body.get("location_note")?.asString
+                    pendingOvertimePlanned = Triple(
+                        body.get("planned_date")?.asString,
+                        body.get("planned_start_time")?.asString,
+                        body.get("planned_end_time")?.asString)
                     done(null)
                     startOvertimeCapture(finish = false, reason = reason)
                 } else viewLifecycleOwner.lifecycleScope.launch {
-                    runCatching { repo.createHr(resource, body) }
-                        .onSuccess {
-                            if (_binding != null) AppToast.show(binding.root,
-                                if (survey != null) "Jawaban terkirim"
-                                else "${feature.title} terkirim")
-                            done(null)
-                            refresh()
+                    runCatching {
+                        when {
+                            resource.startsWith("asset-borrow:") -> {
+                                val id = resource.substringAfter(":")
+                                    .toLongOrNull()
+                                    ?: error("Pilih aset yang dipinjam")
+                                repo.borrowAsset(id, body, attachment)
+                            }
+                            resource.startsWith("asset-return:") -> {
+                                val id = resource.substringAfter(":")
+                                    .toLongOrNull()
+                                    ?: error("Peminjaman aktif tidak ditemukan")
+                                repo.returnAssetLoan(id, body, attachment)
+                            }
+                            else -> repo.createHrWithAttachment(
+                                resource, body, attachment)
                         }
-                        .onFailure { e -> done(e.userMessage()) }
+                    }.onSuccess {
+                        if (_binding != null) AppToast.show(binding.root,
+                            when {
+                                survey != null -> "Jawaban terkirim"
+                                assetMode == "borrow" -> "Aset dipinjam"
+                                assetMode == "return" -> "Aset dikembalikan"
+                                else -> "${feature.title} terkirim"
+                            })
+                        done(null)
+                        refresh()
+                    }.onFailure { e -> done(e.userMessage()) }
                 }
             }
         }.showSafe(parentFragmentManager, "hr-form")
@@ -358,18 +441,34 @@ import kotlinx.coroutines.withContext
         finish: Boolean, reason: String?, fix: Fix,
         selfieFile: java.io.File, template: com.google.gson.JsonArray
     ) {
-        viewLifecycleOwner.lifecycleScope.launch {
+        // lifecycleScope fragment, BUKAN viewLifecycleOwner: callback
+        // onCaptured jalan sesudah popBackStack() yang async, saat view
+        // fragment ini belum dibuat lagi (getView() null) sehingga
+        // viewLifecycleOwner melempar IllegalStateException dan crash
+        // (Sentry ABSENSI-ANDROID-4). Update UI di bawah sudah dijaga
+        // _binding != null.
+        lifecycleScope.launch {
             runCatching {
                 // Encode selfie di background, bukan main thread.
                 val selfie = withContext(Dispatchers.IO) {
                     SelfieCapture.encodeBase64(selfieFile)
                 }
-                if (finish) repo.finishOvertimeSession(fix, selfie, template)
+                if (finish) repo.finishOvertimeSession(
+                    fix, selfie, template,
+                    attachment = pendingOvertimeAttachment)
                 else repo.startOvertimeSession(
-                    reason.orEmpty(), fix, selfie, template)
+                    reason.orEmpty(), fix, selfie, template,
+                    attachment = pendingOvertimeAttachment,
+                    locationNote = pendingOvertimeLocation,
+                    plannedDate = pendingOvertimePlanned.first,
+                    plannedStartTime = pendingOvertimePlanned.second,
+                    plannedEndTime = pendingOvertimePlanned.third)
             }.onSuccess {
                 selfieFile.delete()
                 overtimeBusy = false
+                pendingOvertimeAttachment = null
+                pendingOvertimeLocation = null
+                pendingOvertimePlanned = Triple(null, null, null)
                 if (_binding != null) {
                     AppToast.show(binding.root,
                         if (finish) "Absen lembur selesai, menunggu persetujuan"
@@ -385,11 +484,64 @@ import kotlinx.coroutines.withContext
         }
     }
 
+    /**
+     * Gabung peminjaman aktif ke item aset HANYA lewat id stabil:
+     * asset.loan_id/active_loan_id == loan.id, atau
+     * loan.asset_id == asset.id dengan status borrowed.
+     * Heuristik judul+status dihapus: dua aset bernama sama
+     * tidak boleh tertukar peminjamannya.
+     */
+    private fun loanForAsset(item: HrItem,
+                             loans: List<HrItem>): HrItem? =
+        loans.firstOrNull { loan ->
+            (item.loanId != null && loan.id == item.loanId) ||
+                (loan.assetId != null && loan.assetId == item.id &&
+                    loan.status?.lowercase() in
+                    setOf("borrowed", "dipinjam"))
+        }
+
+    private fun mergeAssetLoans(items: List<HrItem>,
+                                loans: List<HrItem>): List<HrItem> =
+        items.map { item ->
+            val loan = loanForAsset(item, loans) ?: return@map item
+            item.copy(
+                loanId = item.loanId ?: loan.id,
+                holderId = item.holderId ?: loan.holderId
+                    ?: loan.employeeId,
+                holderName = item.holderName ?: loan.holderName
+                    ?: loan.employeeName,
+                borrowedAt = loan.borrowedAt,
+                dueAt = loan.dueAt,
+                returnedAt = loan.returnedAt,
+                conditionOut = loan.conditionOut,
+                conditionIn = loan.conditionIn,
+                returnAttachmentUrl = loan.returnAttachmentUrl,
+                returnAttachmentName = loan.returnAttachmentName,
+                returnAttachmentSize = loan.returnAttachmentSize,
+                fields = item.fields + loan.fields.filter { row ->
+                    item.fields.none { it.first == row.first }
+                })
+        }
+
     private fun openDetail(item: HrItem) {
+        // Peminjaman aktif untuk aset ini (tombol Kembalikan),
+        // dicocokkan hanya lewat loan_id/asset_id stabil.
+        val myLoan = loanForAsset(item, myLoans)
+            ?: item.takeIf { it.loanId != null }
         HrDetailSheet().apply {
             feature = this@HrListFragment.feature
             this.item = item
             onRespondSurvey = { survey -> openForm(survey) }
+            onBorrowAsset = { asset ->
+                openForm(assetMode = "borrow", asset = asset)
+            }
+            onReturnAsset = { asset ->
+                openForm(assetMode = "return", asset = asset,
+                    loan = myLoan ?: asset)
+            }
+            canReturnAsset = myLoan != null &&
+                (item.holderId == repo.cachedMe()?.id ||
+                    repo.cachedMe()?.isHrAdmin == true)
             onDecide = { approve, note, done ->
                 val resource = feature.resource
                 if (resource == null) done("Fitur tidak tersedia")

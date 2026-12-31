@@ -17,7 +17,20 @@ object NotificationIcons {
                 R.drawable.ic3d_leave
             listOf("overtime", "lembur").any { it in t } -> R.drawable.ic3d_overtime
             listOf("payroll", "gaji", "salary", "slip").any { it in t } ->
-                R.drawable.ic3d_payroll
+                R.drawable.ic3d_payslip
+            listOf("wfh", "kerja dari rumah").any { it in t } ->
+                R.drawable.ic3d_wfh
+            listOf("task", "tugas").any { it in t } -> R.drawable.ic3d_tasks
+            listOf("progress").any { it in t } -> R.drawable.ic3d_progress
+            listOf("announcement", "pengumuman").any { it in t } ->
+                R.drawable.ic3d_announcement
+            listOf("document", "dokumen").any { it in t } ->
+                R.drawable.ic3d_documents
+            listOf("reimbursement", "klaim").any { it in t } ->
+                R.drawable.ic3d_reimbursement
+            listOf("asset", "aset").any { it in t } -> R.drawable.ic3d_assets
+            listOf("survey", "survei").any { it in t } -> R.drawable.ic3d_survey
+            listOf("chat", "pesan").any { it in t } -> R.drawable.ic3d_chat
             listOf("swap", "tukar").any { it in t } -> R.drawable.ic3d_swap
             listOf("holiday", "libur").any { it in t } -> R.drawable.ic3d_holiday
             listOf("face", "wajah").any { it in t } -> R.drawable.ic3d_face

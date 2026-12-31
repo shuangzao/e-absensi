@@ -1,6 +1,6 @@
 use crate::http::{
     admin, approvals, handlers, holidays, reports, settings, shift_swaps, sync, v020, v020_hr,
-    v020_ops,
+    v020_ops, v023,
 };
 use laravel::prelude::*;
 
@@ -241,6 +241,38 @@ pub fn routes(route: &mut Router) {
     route.post("/api/admin/backup", v020_ops::backup_create);
     route.get("/api/admin/backups", v020_ops::backups_list);
     route.get("/api/admin/system/status", v020_ops::system_status);
+    // ---------- v0.2.3 ----------
+    // Options pemilih HR (RBAC scoped) + unggahan terproteksi.
+    route.get("/api/hr/options", v023::hr_options);
+    route.post("/api/uploads", v023::uploads_create);
+    route.get("/api/uploads/{id}/download", v023::uploads_download);
+    // Detail + update kanonik per resource (handler generik yang
+    // sama dengan /api/hr/{resource}/{id}, visibilitas per
+    // resource di handler).
+    route.get("/api/hr/{resource}/{id}", v020::hr_detail);
+    route.get("/api/announcements/{id}", v020::hr_detail);
+    route.post("/api/announcements/{id}", v020::hr_update);
+    route.get("/api/documents/{id}", v020::hr_detail);
+    route.post("/api/documents/{id}", v020::hr_update);
+    route.get("/api/reimbursements/{id}", v020::hr_detail);
+    route.post("/api/reimbursements/{id}", v020::hr_update);
+    route.get("/api/assets/{id}", v020::hr_detail);
+    route.post("/api/assets/{id}", v020::hr_update);
+    route.get("/api/asset-loans/{id}", v020::hr_detail);
+    route.post("/api/asset-loans/{id}", v020::hr_update);
+    route.get("/api/surveys/{id}", v020::hr_detail);
+    route.post("/api/surveys/{id}", v020::hr_update);
+    route.get("/api/wfh/{id}", v020::hr_detail);
+    route.post("/api/wfh/{id}", v020::hr_update);
+    route.post("/api/tasks/{id}", v020::hr_update);
+    route.get("/api/task-progress/{id}", v020::hr_detail);
+    route.post("/api/task-progress/{id}", v020::hr_update);
+    route.get("/api/overtime-sessions/{id}", v020::hr_detail);
+    route.get("/api/overtime/{id}", v020::hr_detail);
+    route.get("/api/payslips/{id}", v020::hr_detail);
+    route.get("/api/leave/{id}", v020::hr_detail);
+    route.post("/api/leave/{id}", v020::hr_update);
+    route.get("/api/divisions/{id}", v020::hr_detail);
     // Alias kontrak Android v0.2.0: XMPP + HR generik.
     route.get("/api/xmpp/token", v020::chat_token);
     route.get("/api/xmpp/contacts", v020::chat_contacts);

@@ -1,17 +1,20 @@
 import { router } from '@inertiajs/react';
 import AdminLayout, { rupiah } from '../../layouts/AdminLayout.jsx';
+import { PeriodInput } from '../../components/hr/HrResourcePage.jsx';
 
+// Laporan kehadiran bulanan (bukan progress tugas): periode dipilih
+// Selector bulan/tahun, data dimuat ulang dari server per periode.
 export default function Reports({ report }) {
     return (
-        <AdminLayout title="Laporan Bulanan" sub="Rekap otomatis semua pengguna (termasuk admin/atasan): hari kerja Senin-Jumat minus libur, hadir, telat, izin disetujui, alpa, lembur, dan istirahat.">
+        <AdminLayout title="Laporan Kehadiran" sub="Rekap otomatis semua pengguna (termasuk admin/atasan): hari kerja Senin-Jumat minus libur, hadir, telat, izin disetujui, alpa, lembur, dan istirahat.">
             <div className="panel">
-                <div className="field" style={{ maxWidth: 220, marginBottom: 14 }}>
-                    <label htmlFor="month">Bulan</label>
-                    <input
-                        id="month"
-                        type="month"
+                <div style={{ maxWidth: 420, marginBottom: 14 }}>
+                    <PeriodInput
+                        label="Periode laporan"
                         value={report.month}
-                        onChange={(e) => router.get('/admin/reports', { month: e.target.value })}
+                        onChange={(v) => {
+                            if (v) router.get('/admin/reports', { month: v });
+                        }}
                     />
                 </div>
                 {report.rows.length === 0 ? (

@@ -2,22 +2,32 @@ import { router } from '@inertiajs/react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import AdminLayout, { StatusBadge, timeOf } from '../../layouts/AdminLayout.jsx';
+import AdminLayout, {
+    MenuIcon, StatusBadge, canRole, timeOf, useCurrentUser,
+} from '../../layouts/AdminLayout.jsx';
 
+// Pintasan modul mengikuti menu terdedup + RBAC yang sama dengan
+// sidenav: peran yang tidak berhak tidak ditawari pintasannya.
+const ADMIN = ['owner', 'hr'];
+const MANAGER_UP = ['owner', 'hr', 'manager'];
+const APPROVER = ['owner', 'hr', 'manager', 'supervisor'];
 const HR_SHORTCUTS = [
-    ['/admin/hr/divisions', 'Divisi', 'Struktur & kepala divisi'],
-    ['/admin/hr/tasks', 'Tugas', 'Penugasan & progres'],
-    ['/admin/hr/announcements', 'Pengumuman', 'Terbit & sematkan'],
-    ['/admin/hr/documents', 'Dokumen', 'Verifikasi berkas karyawan'],
-    ['/admin/hr/reimbursements', 'Reimbursement', 'Klaim & pembayaran'],
-    ['/admin/hr/assets', 'Aset', 'Peminjaman inventaris'],
-    ['/admin/hr/surveys', 'Survei', 'Pertanyaan & respons'],
-    ['/admin/hr/payslips', 'Slip Gaji', 'Periode, terbit, bayar'],
-    ['/admin/hr/wfh', 'WFH', 'Persetujuan kerja dari rumah'],
-    ['/admin/hr/audit', 'Audit', 'Jejak siapa melakukan apa'],
+    ['/admin/approvals', 'Approval Terpadu', 'Izin, lembur, tukar shift, ganti wajah', APPROVER, 'approval'],
+    ['/admin/hr/tasks', 'Tugas', 'Penugasan & tenggat', APPROVER, 'task'],
+    ['/admin/hr/progress', 'Progress Tugas', 'Laporan persen & hasil', APPROVER, 'progress'],
+    ['/admin/hr/divisions', 'Divisi', 'Struktur & kepala divisi', MANAGER_UP, 'division'],
+    ['/admin/hr/announcements', 'Pengumuman', 'Audiens, jadwal, sematan', MANAGER_UP, 'announcement'],
+    ['/admin/hr/documents', 'Dokumen', 'Berkas & masa berlaku karyawan', ADMIN, 'document'],
+    ['/admin/hr/reimbursements', 'Reimbursement', 'Klaim, bukti & pembayaran', APPROVER, 'receipt'],
+    ['/admin/hr/assets', 'Aset', 'Peminjaman inventaris', MANAGER_UP, 'asset'],
+    ['/admin/hr/surveys', 'Survei', 'Pertanyaan, opsi & respons', MANAGER_UP, 'survey'],
+    ['/admin/hr/payslips', 'Slip Gaji (Payroll)', 'Komponen, periode, terbit, bayar', ADMIN, 'wallet'],
+    ['/admin/hr/wfh', 'WFH', 'Persetujuan kerja dari rumah', APPROVER, 'home'],
+    ['/admin/hr/audit', 'Audit', 'Jejak siapa melakukan apa', ADMIN, 'audit'],
 ];
 
 export default function Dashboard({ stats, attendance }) {
+    const { role } = useCurrentUser();
     const pendingApprovals = stats.pending_leave + stats.pending_overtime
         + (stats.pending_shift_swap ?? 0) + (stats.pending_face_change ?? 0);
     const cards = [
@@ -30,6 +40,7 @@ export default function Dashboard({ stats, attendance }) {
         [stats.face_enrolled, 'Wajah terdaftar'],
         [stats.device_flagged, 'Perangkat ditandai'],
     ];
+    const shortcuts = HR_SHORTCUTS.filter(([, , , roles]) => canRole(role, roles));
     return (
         <AdminLayout title="Dashboard" sub={`Tanggal ${stats.date} · bulan ${stats.month}`}>
             <div className="cards">
@@ -44,9 +55,11 @@ export default function Dashboard({ stats, attendance }) {
             <div className="panel">
                 <h2>Modul HR</h2>
                 <div className="hr-shortcuts">
-                    {HR_SHORTCUTS.map(([href, label, desc]) => (
+                    {shortcuts.map(([href, label, desc, , icon]) => (
                         <Card key={href} padding={4}>
-                            <strong>{label}</strong>
+                            <strong>
+                                <MenuIcon name={icon} /> {label}
+                            </strong>
                             <p className="hr-shortcut-desc">{desc}</p>
                             <Button label="Buka" variant="secondary"
                                 onClick={() => router.visit(href)} />

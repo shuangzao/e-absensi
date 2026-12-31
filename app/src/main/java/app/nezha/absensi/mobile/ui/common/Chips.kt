@@ -67,3 +67,47 @@ class Chips(
         }
     }
 }
+
+/** Chip multi-pilih (survei multiple_choice): ketuk = toggle,
+ *  beberapa chip bisa aktif sekaligus, granular per chip. */
+class MultiChips(
+    container: LinearLayout,
+    labels: List<String>,
+    initial: Set<Int> = emptySet(),
+    private val onChange: (Set<Int>) -> Unit
+) {
+    val selected: MutableSet<Int> = initial.toMutableSet()
+    private val views = mutableListOf<TextView>()
+    init {
+        labels.forEachIndexed { index, label ->
+            val chip = ItemChipBinding.inflate(
+                LayoutInflater.from(container.context), container, false).chip
+            chip.text = label
+            chip.setOnClickListener {
+                if (index in selected) selected.remove(index)
+                else selected.add(index)
+                renderChip(index)
+                onChange(selected.toSet())
+                Anim.press(chip)
+            }
+            views.add(chip); container.addView(chip)
+            renderChip(index)
+        }
+    }
+    private fun renderChip(index: Int) {
+        val chip = views[index]
+        val active = index in selected
+        val density = chip.resources.displayMetrics.density
+        val drawable = (chip.background as? GradientDrawable)?.mutate()
+            as? GradientDrawable ?: GradientDrawable().apply {
+                cornerRadius = 999f * density
+            }
+        chip.background = drawable
+        drawable.setColor(chip.themeColor(
+            if (active) R.color.accent else R.color.surface))
+        drawable.setStroke(density.toInt(), chip.themeColor(
+            if (active) R.color.accent else R.color.hairline))
+        chip.setTextColor(chip.themeColor(
+            if (active) R.color.on_accent else R.color.text))
+    }
+}

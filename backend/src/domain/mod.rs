@@ -6,5 +6,6 @@ pub mod approval;
 pub mod attendance_policy;
 pub mod calendar;
 pub mod hr;
+pub mod hr_contract;
 pub mod payroll;
 pub mod rbac;

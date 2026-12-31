@@ -262,17 +262,21 @@ pub async fn hr_page(request: Request) -> Response {
         .path()
         .trim_start_matches("/admin/hr/")
         .trim_matches('/');
-    // Manager/supervisor hanya halaman lingkup bawahannya;
-    // divisi/dokumen/aset/survei/slip/audit owner-HR saja.
-    let admin_like =
-        crate::domain::rbac::Role::parse(panel_user["role"].as_str().unwrap_or_default())
-            .is_admin_like();
-    if !admin_like && !matches!(slug, "tasks" | "wfh" | "reimbursements" | "announcements") {
+    // Menu dashboard terdedup mengikuti RBAC: supervisor lingkup
+    // bawahan, manager tambah divisi/pengumuman/aset/survei,
+    // dokumen/slip/audit owner-HR saja.
+    let role = crate::domain::rbac::Role::parse(panel_user["role"].as_str().unwrap_or_default());
+    let allowed = role.is_admin_like()
+        || matches!(slug, "tasks" | "progress" | "wfh" | "reimbursements") && role.can_approve()
+        || matches!(slug, "divisions" | "announcements" | "assets" | "surveys")
+            && role.can_manage_content();
+    if !allowed {
         return redirect("/admin/hr/tasks");
     }
     let component = match slug {
         "divisions" => "Admin/Hr/Divisions",
         "tasks" => "Admin/Hr/Tasks",
+        "progress" => "Admin/Hr/Progress",
         "announcements" => "Admin/Hr/Announcements",
         "documents" => "Admin/Hr/Documents",
         "reimbursements" => "Admin/Hr/Reimbursements",

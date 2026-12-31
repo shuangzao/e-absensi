@@ -1,6 +1,10 @@
 import { router, useForm } from '@inertiajs/react';
+import { Button } from '@astryxdesign/core/Button';
+import { Dialog } from '@astryxdesign/core/Dialog';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
-import { useState } from 'react';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { useMemo, useState } from 'react';
 import AdminLayout, { normalizeRole, rupiah } from '../../layouts/AdminLayout.jsx';
 
 // Peran kanonik (domain/rbac.rs) dengan label Indonesia; nilai lama
@@ -82,12 +86,14 @@ function EditEmployee({ employee, employees, offices, shifts, divisions, onDone 
     return (
         <form className="grid" onSubmit={submit}>
             <div className="field">
-                <label>Nama</label>
-                <input value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} required />
+                <TextInput label="Nama" isRequired hasClear value={form.data.name}
+                    status={errorStatus('name')} width="100%"
+                    onChange={(v) => form.setData('name', v)} />
             </div>
             <div className="field">
-                <label>Jabatan</label>
-                <input value={form.data.position} onChange={(e) => form.setData('position', e.target.value)} />
+                <TextInput label="Jabatan" hasClear value={form.data.position ?? ''}
+                    status={errorStatus('position')} width="100%"
+                    onChange={(v) => form.setData('position', v)} />
             </div>
             <div className="field">
                 <Selector
@@ -176,21 +182,36 @@ function EditEmployee({ employee, employees, offices, shifts, divisions, onDone 
                 />
             </div>
             <div className="field">
-                <label>Telepon</label>
-                <input value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} />
+                <TextInput label="Telepon" type="tel" hasClear value={form.data.phone}
+                    status={errorStatus('phone')} width="100%"
+                    onChange={(v) => form.setData('phone', v)} />
             </div>
             <div className="field">
-                <label>Alamat</label>
-                <input value={form.data.address} onChange={(e) => form.setData('address', e.target.value)} />
+                <TextInput label="Alamat" hasClear value={form.data.address}
+                    status={errorStatus('address')} width="100%"
+                    onChange={(v) => form.setData('address', v)} />
             </div>
             <div className="field">
-                <label>Gaji pokok (Rp)</label>
-                <input type="number" min="0" value={form.data.base_salary}
-                    onChange={(e) => form.setData('base_salary', Number(e.target.value))} />
+                <NumberInput label="Gaji pokok (Rp)" hasClear min={0} step={100000}
+                    value={form.data.base_salary === null
+                        || form.data.base_salary === undefined
+                        ? null : Number(form.data.base_salary)}
+                    status={errorStatus('base_salary')} width="100%"
+                    description={form.data.base_salary
+                        ? rupiah(Number(form.data.base_salary)) : undefined}
+                    onChange={(v) => form.setData('base_salary', v)} />
             </div>
+            {Object.keys(form.errors).length > 0 ? (
+                <div className="error" role="alert">
+                    {Object.values(form.errors).join(' ')}
+                    {' '}Form tetap terbuka; perbaiki lalu simpan lagi.
+                </div>
+            ) : null}
             <div className="row-actions">
-                <button type="submit" className="btn small" disabled={form.processing}>Simpan</button>
-                <button type="button" className="btn ghost small" onClick={onDone}>Batal</button>
+                <Button label={form.processing ? 'Menyimpan...' : 'Simpan'}
+                    variant="primary" type="submit" isLoading={form.processing} />
+                <Button label="Batal" variant="ghost" isDisabled={form.processing}
+                    onClick={onDone} />
             </div>
         </form>
     );
@@ -198,7 +219,37 @@ function EditEmployee({ employee, employees, offices, shifts, divisions, onDone 
 
 export default function Employees({ employees, offices, shifts, divisions = [] }) {
     const [editing, setEditing] = useState(null);
+    const [search, setSearch] = useState('');
+    const [roleFilter, setRoleFilter] = useState(null);
+    const [divisionFilter, setDivisionFilter] = useState(null);
+    const [confirm, setConfirm] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [confirmError, setConfirmError] = useState('');
     const pending = employees.filter((e) => e.account_status === 'pending');
+    const visible = useMemo(() => employees.filter((e) => {
+        const q = search.trim().toLowerCase();
+        if (q && ![e.name, e.username, e.position, e.employee_number,
+                   e.division_name ?? e.division]
+            .filter(Boolean).join(' ').toLowerCase().includes(q)) return false;
+        if (roleFilter && normalizeRole(e.role) !== roleFilter) return false;
+        if (divisionFilter && String(e.division_id ?? '') !== divisionFilter) return false;
+        return true;
+    }), [employees, search, roleFilter, divisionFilter]);
+    const runConfirm = () => {
+        if (!confirm || busy) return;
+        setBusy(true);
+        setConfirmError('');
+        router.post(confirm.path, {}, {
+            onSuccess: () => setConfirm(null),
+            onError: (errors) => setConfirmError(
+                Object.values(errors).join(' ') || 'Aksi gagal. Coba lagi.'),
+            onFinish: () => setBusy(false),
+        });
+    };
+    const ask = (path, title, body, destructive = false) => {
+        setConfirmError('');
+        setConfirm({ path, title, body, destructive });
+    };
     return (
         <AdminLayout title="Karyawan" sub="Semua pengguna (admin dan atasan juga absen): jabatan, peran, atasan langsung, gaji, perangkat, dan wajah.">
             {pending.length > 0 ? (
@@ -213,14 +264,17 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                                     <td><strong>{employee.name}</strong><br />{employee.email || employee.username} · {employee.position}</td>
                                     <td>{employee.office_name ?? '-'}<br />{employee.shift_name ?? '-'}</td>
                                     <td><div className="row-actions">
-                                        <button type="button" className="btn small"
-                                            onClick={() => router.post(`/admin/employees/${employee.id}/approve-registration`)}>
-                                            Terima
-                                        </button>
-                                        <button type="button" className="btn danger small"
-                                            onClick={() => router.post(`/admin/employees/${employee.id}/reject-registration`)}>
-                                            Tolak
-                                        </button>
+                                        <Button label="Terima" variant="primary"
+                                            onClick={() => ask(
+                                                `/admin/employees/${employee.id}/approve-registration`,
+                                                'Terima pendaftaran ini?',
+                                                `${employee.name} diterima dan menerima notifikasi untuk masuk, daftar wajah, lengkapi profil, lalu absen.`)} />
+                                        <Button label="Tolak" variant="destructive"
+                                            onClick={() => ask(
+                                                `/admin/employees/${employee.id}/reject-registration`,
+                                                'Tolak pendaftaran ini?',
+                                                `${employee.name} tidak bisa masuk atau absen.`,
+                                                true)} />
                                     </div></td>
                                 </tr>
                             ))}
@@ -229,6 +283,50 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                 </div>
             ) : null}
             <div className="panel">
+                <div className="hr-toolbar">
+                    <div className="hr-search">
+                        <TextInput label="Cari karyawan" isLabelHidden type="search"
+                            hasClear placeholder="Cari nama, jabatan, nomor, divisi..."
+                            value={search} onChange={setSearch} />
+                    </div>
+                    <div className="hr-filter">
+                        <Selector label="Peran" options={ROLE_OPTIONS}
+                            value={roleFilter} hasClear hasSearch
+                            searchPlaceholder="Cari peran…"
+                            placeholder="Semua peran"
+                            emptyText="Tidak ada pilihan peran"
+                            emptySearchText="Tidak ada hasil pencarian"
+                            presentation="adaptive" width="100%"
+                            onChange={setRoleFilter} />
+                    </div>
+                    <div className="hr-filter">
+                        <Selector label="Divisi"
+                            options={(divisions ?? []).map((d) => ({
+                                value: String(d.id), label: d.name,
+                                description: d.code ? `Kode ${d.code}` : undefined,
+                            }))}
+                            value={divisionFilter} hasClear hasSearch
+                            searchPlaceholder="Cari divisi…"
+                            placeholder="Semua divisi"
+                            emptyText="Belum ada divisi"
+                            emptySearchText="Tidak ada hasil pencarian"
+                            presentation="adaptive" width="100%"
+                            onChange={setDivisionFilter} />
+                    </div>
+                    {(search || roleFilter || divisionFilter) ? (
+                        <Button label="Bersihkan filter" variant="ghost"
+                            onClick={() => {
+                                setSearch(''); setRoleFilter(null);
+                                setDivisionFilter(null);
+                            }} />
+                    ) : null}
+                    <span className="hr-chip-note">
+                        {visible.length} dari {employees.length} karyawan
+                    </span>
+                </div>
+                {visible.length === 0 ? (
+                    <p className="empty">Tidak ada karyawan yang cocok dengan pencarian/filter.</p>
+                ) : (
                 <table>
                     <thead>
                         <tr>
@@ -237,7 +335,7 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                         </tr>
                     </thead>
                     <tbody>
-                        {employees.map((employee) => (
+                        {visible.map((employee) => (
                             <tr key={employee.id}>
                                 <td>
                                     <strong>{employee.name}</strong><br />
@@ -280,24 +378,27 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                                 </td>
                                 <td>
                                     <div className="row-actions">
-                                        <button type="button" className="btn ghost small"
-                                            onClick={() => setEditing(editing === employee.id ? null : employee.id)}>
-                                            Ubah
-                                        </button>
-                                        <button type="button" className="btn ghost small"
-                                            onClick={() => router.post(`/admin/employees/${employee.id}/reset-device`)}>
-                                            Reset perangkat
-                                        </button>
-                                        <button type="button" className="btn danger small"
-                                            onClick={() => router.post(`/admin/employees/${employee.id}/reset-face`)}>
-                                            Reset wajah
-                                        </button>
+                                        <Button label="Ubah" variant="ghost"
+                                            onClick={() => setEditing(
+                                                editing === employee.id ? null : employee.id)} />
+                                        <Button label="Reset perangkat" variant="ghost"
+                                            onClick={() => ask(
+                                                `/admin/employees/${employee.id}/reset-device`,
+                                                'Reset perangkat karyawan?',
+                                                `Ikatan perangkat ${employee.name} dilepas; absensi berikutnya mengikat perangkat baru.`)} />
+                                        <Button label="Reset wajah" variant="destructive"
+                                            onClick={() => ask(
+                                                `/admin/employees/${employee.id}/reset-face`,
+                                                'Reset wajah karyawan?',
+                                                `Template wajah ${employee.name} dihapus dan harus didaftarkan ulang.`,
+                                                true)} />
                                     </div>
                                 </td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
+                )}
             </div>
             {editing ? (
                 <div className="panel">
@@ -312,6 +413,26 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                     />
                 </div>
             ) : null}
+            <Dialog isOpen={confirm !== null}
+                onOpenChange={(open) => { if (!open && !busy) setConfirm(null); }}
+                purpose="form" width="min(440px, 92vw)">
+                {confirm ? (
+                    <div className="hr-confirm">
+                        <h2>{confirm.title}</h2>
+                        <p>{confirm.body}</p>
+                        {confirmError ? (
+                            <div className="error" role="alert">{confirmError}</div>
+                        ) : null}
+                        <div className="row-actions hr-confirm-actions">
+                            <Button label="Batal" variant="ghost" isDisabled={busy}
+                                onClick={() => setConfirm(null)} />
+                            <Button label={busy ? 'Memproses...' : 'Ya, lanjutkan'}
+                                variant={confirm.destructive ? 'destructive' : 'primary'}
+                                isLoading={busy} onClick={runConfirm} />
+                        </div>
+                    </div>
+                ) : null}
+            </Dialog>
         </AdminLayout>
     );
 }

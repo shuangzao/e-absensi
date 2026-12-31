@@ -85,7 +85,11 @@ object PushNotifications {
         if (!init(context)) return
         runCatching {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                val token = task.result?.takeIf { task.isSuccessful && it.isNotBlank() }
+                // isSuccessful dulu: task.result pada task gagal melempar
+                // ExecutionException (SERVICE_NOT_AVAILABLE) tak tertangkap
+                // dan crash (Sentry ABSENSI-ANDROID-3).
+                if (!task.isSuccessful) return@addOnCompleteListener
+                val token = task.result?.takeIf { it.isNotBlank() }
                     ?: return@addOnCompleteListener
                 saveToken(context, token)
                 onToken(token)

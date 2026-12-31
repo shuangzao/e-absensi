@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ikon 3D menu layanan: bayangan bawah + kotak gradient berlapis + highlight + glyph putih, konsisten dengan menu cepat Home. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#15803D" android:fillAlpha="0.35"
+        android:pathData="M10,42h28a6,6 0,0 1,0 4L10,46a6,6 0,0 1,0 -4z"/>
+    <path android:pathData="M8,4h32a8,8 0,0 1,8 8v24a8,8 0,0 1,-8 8L8,44a8,8 0,0 1,-8 -8L0,12a8,8 0,0 1,8 -8z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="48" android:endY="48"
+                android:startColor="#86EFAC" android:endColor="#22C55E" android:type="linear"/>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.28"
+        android:pathData="M8,4h32a8,8 0,0 1,8 8v6c-14,4 -34,4 -48,0L0,12a8,8 0,0 1,8 -8z"/>
+    <group android:translateX="12" android:translateY="12">
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4,2v20l2,-1 2,1 2,-1 2,1 2,-1 2,1 2,-1 2,1V2l-2,1 -2,-1 -2,1 -2,-1 -2,1 -2,-1 -2,1z"/>
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M14,8H8"/>
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M16,12H8"/>
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M13,16H8"/>
+    </group>
+</vector>

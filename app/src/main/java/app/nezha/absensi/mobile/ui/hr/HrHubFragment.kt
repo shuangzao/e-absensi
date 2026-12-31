@@ -29,9 +29,11 @@ import javax.inject.Inject
 import kotlinx.coroutines.launch
 
 /**
- * Hub HR: grid menu per role (Chat, WFH, Tugas, Progress,
- * Pengumuman, Dokumen, Slip Gaji, Reimbursement, Aset, Survei,
- * Absen Lembur). Role dari /me; cache tampil duluan, refresh
+ * Hub layanan satu grid semua role (Chat, WFH, Tugas,
+ * Pengumuman, Dokumen, Reimbursement, Aset, Survei, Absen
+ * Lembur) ikon 3D semua. Progress ada di tab Laporan dan
+ * Slip Gaji di menu cepat Home + Profil, tidak diduplikat
+ * di hub. Role dari /me; cache tampil duluan, refresh
  * granular hanya bila role berubah.
  */
 @AndroidEntryPoint class HrHubFragment : Fragment() {
@@ -169,11 +171,11 @@ import kotlinx.coroutines.launch
             isClickable = true; isFocusable = true
             contentDescription = feature.title
         }
+        // Ikon 3D berwarna penuh seperti menu cepat Home,
+        // bukan ikon garis di dalam lingkaran.
         card.addView(ImageView(ctx).apply {
             setImageResource(feature.icon)
-            setBackgroundResource(R.drawable.bg_circle)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
             contentDescription = null
         })
         card.addView(TextView(ctx).apply {
@@ -188,14 +190,9 @@ import kotlinx.coroutines.launch
         })
         card.addView(TextView(ctx).apply {
             // Subtitle menyesuaikan hak buat role ini, tanpa teks basa-basi.
-            text = when {
-                feature == HrFeature.PAYSLIPS -> "Wajah + PIN untuk membuka"
-                feature.canCreate(current) && feature.addLabel != null ->
-                    feature.subtitle
-                feature.resource != null && feature.createRoles.isNotEmpty() ->
-                    feature.subtitle
-                else -> feature.subtitle
-            }
+            text = if (HrFeature.isHrAdmin(current) &&
+                feature in HrFeature.hrManaged)
+                "${feature.subtitle} · Kelola" else feature.subtitle
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
             maxLines = 2
@@ -208,7 +205,6 @@ import kotlinx.coroutines.launch
             val activity = activity as? MainActivity ?: return@setOnClickListener
             when (feature) {
                 HrFeature.CHAT -> activity.openChatList(it)
-                HrFeature.PAYSLIPS -> activity.openPayslips(it)
                 else -> activity.openHrList(feature, it)
             }
         }

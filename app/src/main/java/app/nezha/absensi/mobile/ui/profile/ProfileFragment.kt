@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
         binding.menuNotification.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openNotifications(it) }
         binding.menuPayroll.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openReport(payroll = true) }
+            Anim.press(it); (activity as? MainActivity)?.openPayslips(it) }
         binding.menuUpdate.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.checkUpdateManually() }
         binding.menuVersion.setOnClickListener {
@@ -207,11 +207,10 @@ import kotlinx.coroutines.launch
                                     "Kamu atasan dari ${user.subordinateCount} karyawan"
                                 else -> "–"
                             })
-                            binding.menuApproval.isVisible = user.canApprove
-                            if (user.canApprove) binding.menuApprovalSub.setTextIfChanged(
-                                if ((dash?.pendingApprovals ?: 0) > 0)
-                                    "${dash?.pendingApprovals} pengajuan menunggu"
-                                else "Pengajuan bawahan")
+                            // Persetujuan satu pintu: kartu Home
+                            // (dengan jumlah menunggu). Menu Profil
+                            // tidak diduplikat lagi di sini.
+                            binding.menuApproval.isVisible = false
                             currentShift = when {
                                 shift?.startTime != null && shift.endTime != null ->
                                     "${shift.name} · ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}"

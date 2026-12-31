@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
             ShiftSwapFormSheet().apply {
                 formSheet = this
                 colleagues = viewModel.colleagues.value
-                onSubmit = { id, date, reason -> viewModel.submit(id, date, reason) }
+                onSubmit = { id, date, reason, attachment -> viewModel.submit(id, date, reason, attachment) }
             }.showSafe(parentFragmentManager, "shift-swap-form")
         }
         viewLifecycleOwner.lifecycleScope.launch {

@@ -56,7 +56,8 @@ import kotlinx.coroutines.launch
                 .onSuccess { _colleagues.value = it }
         }
     }
-    fun submit(colleagueId: Long, date: String, reason: String) {
+    fun submit(colleagueId: Long, date: String, reason: String,
+               attachment: app.nezha.absensi.mobile.data.model.Attachment? = null) {
         if (_submitting.value) return
         _submitting.value = true
         val temp = ShiftSwap(id = -System.currentTimeMillis(),
@@ -66,7 +67,7 @@ import kotlinx.coroutines.launch
         val before = (_state.value as? UiState.Success)?.data ?: emptyList()
         _state.value = UiState.Success(listOf(temp) + before)
         viewModelScope.launch {
-            runCatching { repo.createShiftSwap(colleagueId, date, reason) }
+            runCatching { repo.createShiftSwap(colleagueId, date, reason, attachment) }
                 .onSuccess {
                     _message.value = "Permintaan tukar shift terkirim" to true
                     refresh()

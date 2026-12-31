@@ -39,6 +39,10 @@ struct ShiftSwapRow {
     target_name: String,
     requester_shift_name: Option<String>,
     target_shift_name: Option<String>,
+    attachment_name: Option<String>,
+    attachment_path: Option<String>,
+    attachment_mime: Option<String>,
+    attachment_size: Option<i64>,
 }
 
 impl ShiftSwapRow {
@@ -65,6 +69,13 @@ impl ShiftSwapRow {
             "reviewed_at": self.reviewed_at,
             "review_note": self.review_note,
             "created_at": self.created_at,
+            "attachment_name": self.attachment_name,
+            "attachment_mime": self.attachment_mime,
+            "attachment_size": self.attachment_size,
+            "attachment_url": files::attachment_url_for_path(
+                self.attachment_path.as_deref(),
+            ),
+            "has_attachment": self.attachment_path.is_some(),
         })
     }
 }
@@ -73,19 +84,27 @@ impl ShiftSwapRow {
 pub fn shift_swap_query() -> db::Builder {
     db::table("shift_swaps as w")
         .select([
-            "w.id as id", "w.requester_id as requester_id",
-            "w.target_user_id as target_user_id", "w.date as date",
+            "w.id as id",
+            "w.requester_id as requester_id",
+            "w.target_user_id as target_user_id",
+            "w.date as date",
             "w.requester_shift_id as requester_shift_id",
             "w.target_shift_id as target_shift_id",
-            "w.reason as reason", "w.status as status",
+            "w.reason as reason",
+            "w.status as status",
             "w.target_responded_at as target_responded_at",
             "w.reviewed_by as reviewed_by",
             "w.reviewed_at as reviewed_at",
             "w.review_note as review_note",
             "w.created_at as created_at",
-            "req.name as requester_name", "tgt.name as target_name",
+            "req.name as requester_name",
+            "tgt.name as target_name",
             "rs.name as requester_shift_name",
             "ts.name as target_shift_name",
+            "w.attachment_name as attachment_name",
+            "w.attachment_path as attachment_path",
+            "w.attachment_mime as attachment_mime",
+            "w.attachment_size as attachment_size",
         ])
         .join("users as req", col("req.id").eq(col("w.requester_id")))
         .join("users as tgt", col("tgt.id").eq(col("w.target_user_id")))
@@ -101,6 +120,15 @@ pub async fn shift_swaps_from(query: db::Builder) -> Vec<Value> {
         .into_iter()
         .map(ShiftSwapRow::into_json)
         .collect()
+}
+
+/// Rekan tujuan wajib akun approved.
+pub async fn target_approved(user_id: i64) -> bool {
+    db::table("users")
+        .filter(col("id").eq(user_id) & col("account_status").eq("approved"))
+        .exists()
+        .await
+        .unwrap_or(false)
 }
 
 pub async fn shift_swap_json(id: i64) -> Value {
@@ -144,10 +172,7 @@ pub async fn shift_swaps_pending_first() -> Vec<Value> {
 pub async fn shift_swaps_for_user(user_id: i64) -> Vec<Value> {
     shift_swaps_from(
         shift_swap_query()
-            .filter(
-                col("w.requester_id").eq(user_id)
-                    | col("w.target_user_id").eq(user_id),
-            )
+            .filter(col("w.requester_id").eq(user_id) | col("w.target_user_id").eq(user_id))
             .order_by(col("w.id").desc())
             .limit(100),
     )
@@ -164,7 +189,8 @@ pub async fn assignments_for_user(user_id: i64) -> Vec<Value> {
     }
     db::table("shift_assignments as a")
         .select([
-            "a.date as date", "a.shift_id as shift_id",
+            "a.date as date",
+            "a.shift_id as shift_id",
             "s.name as shift_name",
         ])
         .join("shifts as s", col("s.id").eq(col("a.shift_id")))
@@ -175,11 +201,13 @@ pub async fn assignments_for_user(user_id: i64) -> Vec<Value> {
         .await
         .unwrap_or_default()
         .into_iter()
-        .map(|r| json!({
-            "date": r.date,
-            "shift_id": r.shift_id,
-            "shift_name": r.shift_name,
-        }))
+        .map(|r| {
+            json!({
+                "date": r.date,
+                "shift_id": r.shift_id,
+                "shift_name": r.shift_name,
+            })
+        })
         .collect()
 }
 
@@ -198,10 +226,14 @@ pub async fn colleagues(user_id: i64) -> Vec<Value> {
     }
     db::table("users as u")
         .select([
-            "u.id as id", "u.name as name", "u.position as position",
-            "u.role as role", "s.name as shift_name",
+            "u.id as id",
+            "u.name as name",
+            "u.position as position",
+            "u.role as role",
+            "s.name as shift_name",
             "u.employee_number as employee_number",
-            "u.avatar_path as avatar_path", "u.division as division",
+            "u.avatar_path as avatar_path",
+            "u.division as division",
         ])
         .left_join("shifts as s", col("s.id").eq(col("u.shift_id")))
         .filter(col("u.id").ne(user_id) & col("u.account_status").eq("approved"))
@@ -211,14 +243,16 @@ pub async fn colleagues(user_id: i64) -> Vec<Value> {
         .await
         .unwrap_or_default()
         .into_iter()
-        .map(|r| json!({
-            "id": r.id, "name": r.name,
-            "position": r.position, "role": r.role,
-            "shift_name": r.shift_name,
-            "employee_number": r.employee_number,
-            "avatar_url": files::url_of("avatars", r.avatar_path.as_deref()),
-            "division": r.division,
-        }))
+        .map(|r| {
+            json!({
+                "id": r.id, "name": r.name,
+                "position": r.position, "role": r.role,
+                "shift_name": r.shift_name,
+                "employee_number": r.employee_number,
+                "avatar_url": files::url_of("avatars", r.avatar_path.as_deref()),
+                "division": r.division,
+            })
+        })
         .collect()
 }
 
@@ -226,10 +260,7 @@ pub async fn colleagues(user_id: i64) -> Vec<Value> {
 /// ada, selain itu shift bawaan pengguna.
 pub async fn effective_shift_id(user_id: i64, date: &str) -> Option<i64> {
     let assigned = ShiftAssignment::query()
-        .filter(
-            ShiftAssignment::user_id.eq(user_id)
-                & ShiftAssignment::date.eq(date),
-        )
+        .filter(ShiftAssignment::user_id.eq(user_id) & ShiftAssignment::date.eq(date))
         .value(ShiftAssignment::shift_id)
         .await
         .ok()
@@ -247,11 +278,7 @@ pub async fn effective_shift_id(user_id: i64, date: &str) -> Option<i64> {
 }
 
 /// Pengajuan pending dua arah pada tanggal yang sama sudah ada?
-pub async fn pending_pair_exists(
-    requester_id: i64,
-    target_id: i64,
-    date: &str,
-) -> bool {
+pub async fn pending_pair_exists(requester_id: i64, target_id: i64, date: &str) -> bool {
     ShiftSwap::query()
         .filter(
             ShiftSwap::date.eq(date)
@@ -330,9 +357,7 @@ pub async fn respond_shift_swap(id: i64, new_status: &str) {
 
 /// (requester_id, target_user_id, date, requester_shift_id,
 /// target_shift_id) untuk menerapkan hasil persetujuan.
-pub async fn shift_swap_apply_row(
-    id: i64,
-) -> Option<(i64, i64, String, Option<i64>, Option<i64>)> {
+pub async fn shift_swap_apply_row(id: i64) -> Option<(i64, i64, String, Option<i64>, Option<i64>)> {
     #[derive(db::FromRow)]
     struct Row {
         requester_id: i64,
@@ -343,8 +368,11 @@ pub async fn shift_swap_apply_row(
     }
     db::table("shift_swaps")
         .select([
-            "requester_id", "target_user_id", "date",
-            "requester_shift_id", "target_shift_id",
+            "requester_id",
+            "target_user_id",
+            "date",
+            "requester_shift_id",
+            "target_shift_id",
         ])
         .filter(col("id").eq(id))
         .first::<Row>()

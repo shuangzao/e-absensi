@@ -31,7 +31,14 @@ class XmppClient(
         val fromJid: String,
         val body: String,
         val groupChat: Boolean,
-        val senderName: String? = null
+        val senderName: String? = null,
+        val stanzaId: String? = null,
+        val originId: String? = null,
+        val attachmentUrl: String? = null,
+        val attachmentName: String? = null,
+        /** Echo sendiri (carbon/MAM/pantulan MUC/self). */
+        val fromMe: Boolean = false,
+        val sentAtMillis: Long? = null
     )
 
     var onState: ((State, String?) -> Unit)? = null
@@ -124,14 +131,30 @@ class XmppClient(
                 "<x xmlns='http://jabber.org/protocol/muc'/></presence>")
     }
 
-    /** Kirim pesan; false bila belum terhubung (UI menyimpan draft). */
-    fun sendMessage(toJid: String, body: String, groupChat: Boolean): Boolean {
-        if (state != State.CONNECTED || !bound) return false
+    /**
+     * Kirim pesan; balikan stanza id (untuk dedup echo) atau null
+     * bila belum terhubung (UI menyimpan draft). Lampiran dikirim
+     * sebagai URL hasil unggah generik dalam elemen attachment +
+     * OOB agar klien lain tetap bisa membukanya.
+     */
+    fun sendMessage(toJid: String, body: String, groupChat: Boolean,
+                    attachmentUrl: String? = null,
+                    attachmentName: String? = null): String? {
+        if (state != State.CONNECTED || !bound) return null
         val type = if (groupChat) "groupchat" else "chat"
         val id = UUID.randomUUID().toString()
-        return socket?.send(
+        val attachmentXml = if (attachmentUrl.isNullOrBlank()) "" else
+            "<attachment xmlns='urn:nezha:attachment' " +
+                "url='${escape(attachmentUrl)}' " +
+                "name='${escape(attachmentName.orEmpty())}'/>" +
+                "<x xmlns='jabber:x:oob'><url>${escape(attachmentUrl)}" +
+                "</url></x>"
+        val sent = socket?.send(
             "<message to='${escape(toJid)}' type='$type' id='$id'>" +
-                "<body>${escape(body)}</body></message>") == true
+                "<body>${escape(body)}</body>" +
+                "<origin-id xmlns='urn:xmpp:sid:0' id='$id'/>" +
+                attachmentXml + "</message>") == true
+        return if (sent) id else null
     }
 
     private fun sendOpen(webSocket: WebSocket) {
@@ -204,26 +227,24 @@ class XmppClient(
     }
 
     private fun parseMessage(frame: String) {
-        val body = Regex("<body[^>]*>(.*?)</body>", RegexOption.DOT_MATCHES_ALL)
-            .find(frame)?.groupValues?.get(1)?.let { unescape(it) }
-            ?.takeIf { it.isNotBlank() } ?: return
-        val from = Regex("from=['\"]([^'\"]+)['\"]")
-            .find(frame)?.groupValues?.get(1) ?: return
-        val type = Regex("type=['\"]([^'\"]+)['\"]")
-            .find(frame)?.groupValues?.get(1)
-        val groupChat = type == "groupchat"
-        // MUC: from = room@conference/nick; abaikan pantulan pesan sendiri.
-        val ownNick = token?.jid?.substringBefore("@")
-        val senderNick = from.substringAfter("/", "")
-        if (groupChat && senderNick.isNotBlank() && senderNick == ownNick) return
-        val bareFrom = from.substringBefore("/")
-        // Abaikan pesan dari diri sendiri (chat 1-1).
-        if (!groupChat && bareFrom == token?.jid?.substringBefore("/")) return
+        val parsed = XmppStanza.parse(
+            frame,
+            myJid = token?.jid,
+            ownNick = token?.jid?.substringBefore("@")) ?: return
+        // Echo sendiri diteruskan bertanda fromMe; dedup sesi
+        // yang memutuskan: sudah tampil = buang, belum tampil
+        // (perangkat lain) = tampil sekali sebagai pesan sendiri.
         onMessage?.invoke(Incoming(
-            fromJid = bareFrom,
-            body = body,
-            groupChat = groupChat,
-            senderName = senderNick.takeIf { it.isNotBlank() }
+            fromJid = parsed.conversationJid,
+            body = parsed.body,
+            groupChat = parsed.groupChat,
+            senderName = parsed.senderNick,
+            stanzaId = parsed.stanzaId,
+            originId = parsed.originId,
+            attachmentUrl = parsed.attachmentUrl,
+            attachmentName = parsed.attachmentName,
+            fromMe = parsed.fromMe,
+            sentAtMillis = parsed.sentAtMillis
         ))
     }
 
@@ -236,8 +257,4 @@ class XmppClient(
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         .replace("'", "&apos;").replace("\"", "&quot;")
 
-    private fun unescape(value: String): String = value
-        .replace("&lt;", "<").replace("&gt;", ">")
-        .replace("&apos;", "'").replace("&quot;", "\"")
-        .replace("&#39;", "'").replace("&amp;", "&")
 }

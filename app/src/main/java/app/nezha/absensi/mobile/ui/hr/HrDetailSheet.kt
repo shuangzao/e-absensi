@@ -47,6 +47,11 @@ class HrDetailSheet : AppSheet() {
     var onDecide: ((approve: Boolean, note: String?,
                     done: (error: String?) -> Unit) -> Unit)? = null
     var onRespondSurvey: ((HrItem) -> Unit)? = null
+    var onBorrowAsset: ((HrItem) -> Unit)? = null
+    var onReturnAsset: ((HrItem) -> Unit)? = null
+    var canReturnAsset: Boolean
+        get() = args().getBoolean("can_return_asset")
+        set(v) { args().putBoolean("can_return_asset", v) }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
                               state: Bundle?): View {
@@ -150,13 +155,43 @@ class HrDetailSheet : AppSheet() {
         }
         if (rows.isNotEmpty()) content.addView(card)
 
-        val fileUrl = resolveServerUrl(data.fileUrl)
-        if (fileUrl != null) {
+        if (data.questions.isNotEmpty()) {
+            content.addView(TextView(ctx).apply {
+                text = "Pertanyaan survei"
+                setTextAppearance(R.style.Text_Absensi_BodyStrong)
+                setTextColor(themeColor(R.color.text))
+                layoutParams = topMargin(16)
+            })
+            data.questions.forEachIndexed { index, question ->
+                content.addView(TextView(ctx).apply {
+                    text = "${index + 1}. ${question.text}" +
+                        (if (question.required) " (wajib)"
+                        else " (opsional)") +
+                        if (question.options.isNotEmpty())
+                            "\nPilihan: ${question.options.joinToString(", ")}"
+                        else ""
+                    setTextAppearance(R.style.Text_Absensi_Secondary)
+                    setTextColor(themeColor(R.color.muted))
+                    setBackgroundResource(R.drawable.bg_card)
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    layoutParams = topMargin(8)
+                })
+            }
+        }
+        // Bukti utama, bukti pembayaran, dan bukti pengembalian
+        // adalah berkas terpisah: tombolnya pun terpisah berlabel.
+        fun fileButton(label: String, url: String?,
+                       name: String?, size: Long?) {
+            val resolved = resolveServerUrl(url) ?: return
+            val detail = listOfNotNull(name,
+                Format.fileSize(size).ifBlank { null })
+                .joinToString(" · ")
             content.addView(ctx.threadsButton(
-                data.fileName?.let { "Buka Berkas · $it" } ?: "Buka Berkas",
+                if (detail.isNotBlank()) "$label · $detail" else label,
                 ThreadsButtonVariant.OUTLINE) {
                 runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fileUrl)))
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse(resolved)))
                 }.onFailure {
                     AppToast.show(requireView(),
                         "Tidak ada aplikasi untuk membuka berkas ini",
@@ -165,9 +200,50 @@ class HrDetailSheet : AppSheet() {
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
-                    topMargin = dp(16)
+                    topMargin = dp(12)
                 }
             })
+        }
+        fileButton(
+            if (feature == HrFeature.ASSETS && data.loanId != null)
+                "Buka Bukti Serah Terima" else "Buka Lampiran",
+            data.attachmentUrl ?: data.fileUrl,
+            data.attachmentName ?: data.fileName, data.attachmentSize)
+        fileButton("Buka Bukti Pembayaran", data.paymentProofUrl,
+            data.paymentProofName, data.paymentProofSize)
+        fileButton("Buka Bukti Pengembalian",
+            data.returnAttachmentUrl, data.returnAttachmentName,
+            data.returnAttachmentSize)
+        if (feature == HrFeature.ASSETS) {
+            val borrowed = data.status?.lowercase() in
+                setOf("borrowed", "dipinjam", "loaned")
+            if (canReturnAsset) {
+                content.addView(ctx.threadsButton("Kembalikan Aset") {
+                    dismiss()
+                    onReturnAsset?.invoke(data)
+                        ?: AppToast.show(requireView(),
+                            "Layar dimuat ulang. Buka lagi ya.",
+                            success = false)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                        topMargin = dp(16)
+                    }
+                })
+            } else if (!borrowed) {
+                content.addView(ctx.threadsButton("Pinjam Aset Ini") {
+                    dismiss()
+                    onBorrowAsset?.invoke(data)
+                        ?: AppToast.show(requireView(),
+                            "Layar dimuat ulang. Buka lagi ya.",
+                            success = false)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                        topMargin = dp(16)
+                    }
+                })
+            }
         }
         if (feature == HrFeature.SURVEYS) {
             content.addView(ctx.threadsButton("Isi Survei") {

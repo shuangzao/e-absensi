@@ -1,4 +1,6 @@
 import { useForm } from '@inertiajs/react';
+import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
 
 export default function Login({ error }) {
     const form = useForm({ username: '', password: '' });
@@ -16,32 +18,22 @@ export default function Login({ error }) {
             <div className="login-card">
                 <h1>E-Absensi Admin</h1>
                 <p className="sub">Masuk dengan akun administrator.</p>
-                <form onSubmit={submit}>
+                <form onSubmit={submit} noValidate>
                     {serverError ? <div className="error" role="alert">{serverError}</div> : null}
                     <div className="field">
-                        <label htmlFor="username">Username</label>
-                        <input
-                            id="username"
+                        <TextInput label="Username" isRequired hasClear
                             autoComplete="username"
-                            value={form.data.username}
-                            onChange={(e) => form.setData('username', e.target.value)}
-                            required
-                        />
+                            value={form.data.username} width="100%"
+                            onChange={(v) => form.setData('username', v)} />
                     </div>
                     <div className="field">
-                        <label htmlFor="password">Kata sandi</label>
-                        <input
-                            id="password"
-                            type="password"
+                        <TextInput label="Kata sandi" type="password" isRequired
                             autoComplete="current-password"
-                            value={form.data.password}
-                            onChange={(e) => form.setData('password', e.target.value)}
-                            required
-                        />
+                            value={form.data.password} width="100%"
+                            onChange={(v) => form.setData('password', v)} />
                     </div>
-                    <button type="submit" className="btn" disabled={form.processing}>
-                        {form.processing ? 'Memeriksa...' : 'Masuk'}
-                    </button>
+                    <Button label={form.processing ? 'Memeriksa...' : 'Masuk'}
+                        variant="primary" type="submit" isLoading={form.processing} />
                 </form>
             </div>
         </div>

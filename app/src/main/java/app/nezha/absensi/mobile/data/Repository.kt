@@ -16,6 +16,8 @@ import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 
 @Singleton class Repository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -389,15 +391,12 @@ import javax.inject.Singleton
             .map { JsonParse.leave(it) }
     suspend fun createLeave(type: String, startDate: String, endDate: String,
                             reason: String, attachment: Attachment? = null) {
-        rejectIfFailed(api.createLeave(JsonObject().apply {
+        val body = JsonObject().apply {
             addProperty("type", type); addProperty("start_date", startDate)
             addProperty("end_date", endDate); addProperty("reason", reason)
-            attachment?.let {
-                addProperty("attachment_name", it.name)
-                addProperty("attachment_mime", it.mime)
-                addProperty("attachment_base64", it.base64)
-            }
-        }))
+        }
+        attachToBody(body, attachment, purpose = "leave")
+        rejectIfFailed(api.createLeave(body))
     }
     suspend fun overtimes(): List<OvertimeRequest> {
         val root = api.overtimes(); cache.save("overtime", root)
@@ -410,15 +409,12 @@ import javax.inject.Singleton
             .map { JsonParse.overtime(it) }
     suspend fun createOvertime(date: String, start: String, end: String,
                                reason: String, attachment: Attachment? = null) {
-        rejectIfFailed(api.createOvertime(JsonObject().apply {
+        val body = JsonObject().apply {
             addProperty("date", date); addProperty("start_time", start)
             addProperty("end_time", end); addProperty("reason", reason)
-            attachment?.let {
-                addProperty("attachment_name", it.name)
-                addProperty("attachment_mime", it.mime)
-                addProperty("attachment_base64", it.base64)
-            }
-        }))
+        }
+        attachToBody(body, attachment, purpose = "overtime")
+        rejectIfFailed(api.createOvertime(body))
     }
 
     // ---- payroll / laporan / notifikasi ----
@@ -521,7 +517,8 @@ import javax.inject.Singleton
         return JsonParse.array(root, "shift_swaps", "swaps", "data")
             .map { JsonParse.shiftSwap(it, myId) }
     }
-    suspend fun createShiftSwap(colleagueId: Long, date: String, reason: String) {
+    suspend fun createShiftSwap(colleagueId: Long, date: String, reason: String,
+                                attachment: Attachment? = null) {
         val body = JsonObject().apply {
             addProperty("target_id", colleagueId)
             addProperty("colleague_id", colleagueId)
@@ -529,6 +526,9 @@ import javax.inject.Singleton
             addProperty("swap_date", date)
             addProperty("reason", reason)
         }
+        // Lampiran pendukung tukar shift lewat unggah generik;
+        // tanpa endpoint upload, error jujur (bukan diam-diam hilang).
+        attachToBody(body, attachment, purpose = "shift-swap")
         rejectIfFailed(api.createShiftSwap(body))
     }
     suspend fun respondShiftSwap(id: Long, accept: Boolean) {
@@ -613,6 +613,123 @@ import javax.inject.Singleton
     }
     suspend fun createHr(resource: String, body: JsonObject) {
         rejectIfFailed(api.hrCreate(resource, body))
+    }
+
+    /** Opsi picker HR (GET /api/hr/options), cache untuk tampil instan. */
+    suspend fun hrOptions(): HrOptions {
+        val root = api.hrOptions()
+        rejectIfFailed(root)
+        cache.save("hr_options", root)
+        return JsonParse.hrOptions(root)
+    }
+    fun cachedHrOptions(): HrOptions =
+        JsonParse.hrOptions(cache.load("hr_options"))
+
+    /**
+     * Unggah lampiran generik POST /api/uploads (multipart file +
+     * purpose kanonik). Berkas dibaca dari URI saat unggah
+     * (maks 5 MB, tanpa Base64 yang disimpan). Izin/file hilang
+     * = error jujur pilih ulang, bukan lampiran hilang diam-diam.
+     * Balikan wajib punya url; tanpa url = gagal jujur.
+     */
+    suspend fun uploadAttachment(attachment: Attachment,
+                                 purpose: String): UploadedFile {
+        val bytes = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO) {
+            val uri = android.net.Uri.parse(attachment.uri)
+            val input = runCatching {
+                context.contentResolver.openInputStream(uri)
+            }.getOrNull() ?: error(
+                "Lampiran ${attachment.name} tidak bisa diakses lagi " +
+                    "(izin/file hilang). Pilih ulang file-nya.")
+            input.use { stream ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = stream.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > AttachmentRules.MAX_BYTES) {
+                        error("Lampiran terlalu besar. Maksimal 5 MB.")
+                    }
+                    output.write(buffer, 0, n)
+                }
+                if (total == 0L) error("Lampiran kosong. Pilih file lain.")
+                output.toByteArray()
+            }
+        }
+        val mediaType = attachment.mime.toMediaTypeOrNull()
+            ?: "application/octet-stream".toMediaTypeOrNull()
+        val filePart = okhttp3.MultipartBody.Part.createFormData(
+            "file", attachment.name, bytes.toRequestBody(mediaType))
+        val purposeBody = purpose.toRequestBody(
+            "text/plain".toMediaTypeOrNull())
+        val root = try {
+            api.upload(filePart, purposeBody)
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() in setOf(404, 405, 501)) {
+                error("Upload lampiran belum tersedia di server " +
+                    "(${e.code()}). Hapus lampiran atau coba lagi nanti.")
+            } else throw e
+        }
+        rejectIfFailed(root)
+        return JsonParse.uploadedFile(root)
+            ?: error("Server tidak mengembalikan alamat lampiran. " +
+                "Lampiran belum terkirim, coba lagi.")
+    }
+
+    /**
+     * Sisipkan lampiran ke body sebagai {prefix}_url/name/mime/
+     * size hasil unggah generik (unggah dulu, baru create).
+     * Prefix "attachment" untuk bukti utama; bukti pengembalian
+     * aset memakai "return_attachment" agar tidak menimpa bukti
+     * serah terima pinjam. Tanpa fallback Base64.
+     */
+    suspend fun attachToBody(body: JsonObject, attachment: Attachment?,
+                             purpose: String,
+                             prefix: String = "attachment") {
+        if (attachment == null) return
+        val uploaded = uploadAttachment(attachment, purpose)
+        body.addProperty("${prefix}_url", uploaded.url)
+        body.addProperty("${prefix}_name",
+            uploaded.name ?: attachment.name)
+        body.addProperty("${prefix}_mime",
+            uploaded.mime ?: attachment.mime)
+        body.addProperty("${prefix}_size",
+            uploaded.sizeBytes ?: attachment.sizeBytes)
+    }
+
+    /** Buat resource HR + lampiran (purpose kanonik per resource). */
+    suspend fun createHrWithAttachment(resource: String, body: JsonObject,
+                                       attachment: Attachment?) {
+        attachToBody(body, attachment,
+            purpose = AttachmentRules.purposeForResource(resource))
+        rejectIfFailed(api.hrCreate(resource, body))
+    }
+
+    /** Pinjam aset terpilih untuk peminjam terpilih (picker nama).
+     *  Lampiran = bukti serah terima (attachment_*). */
+    suspend fun borrowAsset(assetId: Long, body: JsonObject,
+                            attachment: Attachment?) {
+        attachToBody(body, attachment, purpose = "asset-loan")
+        rejectIfFailed(api.borrowAsset(assetId, body))
+    }
+    /** Kembalikan peminjaman aktif: bukti pengembalian terpisah
+     *  (return_attachment_*) dari bukti serah terima pinjam. */
+    suspend fun returnAssetLoan(loanId: Long, body: JsonObject,
+                                attachment: Attachment?) {
+        attachToBody(body, attachment, purpose = "asset-loan",
+            prefix = "return_attachment")
+        rejectIfFailed(api.returnAssetLoan(loanId, body))
+    }
+    /** Peminjaman aset saya (untuk tombol Kembalikan yang tepat). */
+    suspend fun assetLoans(): List<HrItem> {
+        val root = api.assetLoans()
+        rejectIfFailed(root)
+        val me = cachedMe()
+        return JsonParse.array(root, "loans", "asset_loans", "items", "data")
+            .map { JsonParse.hrItem(it, me?.id ?: 0, me?.isSupervisorUp == true) }
     }
     suspend fun approveHr(resource: String, id: Long, note: String?) {
         rejectIfFailed(api.hrApprove(resource, id, JsonObject().apply {
@@ -704,15 +821,35 @@ import javax.inject.Singleton
      */
     suspend fun startOvertimeSession(reason: String, fix: Fix,
                                      selfieBase64: String?,
-                                     faceTemplate: JsonArray?) {
+                                     faceTemplate: JsonArray?,
+                                     attachment: Attachment? = null,
+                                     locationNote: String? = null,
+                                     plannedDate: String? = null,
+                                     plannedStartTime: String? = null,
+                                     plannedEndTime: String? = null) {
         val body = overtimeSessionBody(fix, selfieBase64, faceTemplate)
         body.addProperty("reason", reason)
+        if (!plannedDate.isNullOrBlank()) {
+            body.addProperty("planned_date", plannedDate)
+            body.addProperty("date", plannedDate)
+        }
+        if (!plannedStartTime.isNullOrBlank())
+            body.addProperty("planned_start_time", plannedStartTime)
+        if (!plannedEndTime.isNullOrBlank())
+            body.addProperty("planned_end_time", plannedEndTime)
+        if (!locationNote.isNullOrBlank())
+            body.addProperty("location_note", locationNote)
+        attachToBody(body, attachment, purpose = "overtime-session")
         rejectIfFailed(api.overtimeSessionStart(body))
     }
     suspend fun finishOvertimeSession(fix: Fix, selfieBase64: String?,
-                                      faceTemplate: JsonArray?) {
-        rejectIfFailed(api.overtimeSessionFinish(
-            overtimeSessionBody(fix, selfieBase64, faceTemplate)))
+                                      faceTemplate: JsonArray?,
+                                      attachment: Attachment? = null,
+                                      note: String? = null) {
+        val body = overtimeSessionBody(fix, selfieBase64, faceTemplate)
+        if (!note.isNullOrBlank()) body.addProperty("note", note)
+        attachToBody(body, attachment, purpose = "overtime-session")
+        rejectIfFailed(api.overtimeSessionFinish(body))
     }
     private fun overtimeSessionBody(fix: Fix, selfieBase64: String?,
                                     faceTemplate: JsonArray?) =

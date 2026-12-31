@@ -361,7 +361,7 @@ memetakan ke handler/repo kanonik di atas (bukan data mock):
 | --- | --- | --- |
 | GET | `api/xmpp/token` · `api/xmpp/contacts` | Alias `api/chat/*`; contacts juga memuat `rooms` (= `groups`) |
 | GET | `api/hr/{resource}?search=&status=&action=&page=&per_page=` | `{resource, items, data, meta:{total,page,per_page,total_pages}}`. Resource: `wfh`, `tasks`, `progress`, `announcements`, `documents`, `reimbursements`, `assets`, `surveys`, `overtime-attendance`, `divisions`, `payslips`, `audit` (owner/HR saja). Daftar = milik sendiri + antrean persetujuan atasan, flag `can_approve` per item; owner/HR melihat semua (payslips status `published` ditampilkan `issued` untuk panel, filter `status=issued` diterjemahkan ke `published`). Pagination sejati di SQL (visibilitas + `search`/`status`/`action` + COUNT + LIMIT/OFFSET di repository): `meta.total`/`total_pages` adalah total hasil filter yang sebenarnya, `per_page` 1-200 (bawaan 50), `page` mulai 1 |
-| POST | `api/hr/{resource}` | Buat, payload longgar form Android diterima (mis. tugas `due_date`, tanpa penerima = tugas diri sendiri; progress tanpa `task_id` dibuatkan tugas diri sendiri; survei tanpa `questions` = satu pertanyaan dari deskripsi; aset tanpa `code` dibuatkan kode; dokumen tanpa lampiran disimpan sebagai berkas teks keterangan privat; `survey-responses` = jawab survei; `overtime-attendance` = pengajuan lembur manual; `payslips` owner/HR dari `gross_amount`/`deduction_amount` atau `components`) |
+| POST | `api/hr/{resource}` | Buat, payload longgar form Android diterima (mis. tugas `due_date`, tanpa penerima = tugas diri sendiri; progress tanpa `task_id` dibuatkan tugas diri sendiri; survei tanpa `questions` = satu pertanyaan dari deskripsi; aset tanpa `code` dibuatkan kode; dokumen wajib berkas lampiran; `survey-responses` = jawab survei; `overtime-attendance` = pengajuan lembur manual; `payslips` owner/HR dari `gross_amount`/`deduction_amount` atau `components`) |
 | POST | `api/hr/{resource}/{id}/approve` · `/reject` | `{note?}` keputusan atasan/owner/HR + audit + `decision_label` |
 | POST | `api/hr/{resource}/{id}` | Ubah (panel admin): `divisions`, `announcements`, `assets`, `surveys`, `tasks`, `payslips` |
 | POST | `api/hr/{resource}/{id}/{action}` | `delete` (owner/HR) + aksi khusus: pengumuman `publish`/`archive`/`pin`/`unpin`, aset `loan`/`return`/`maintenance`, survei `activate`/`close`, slip `issue`/`pay`/`pdf`, tugas `complete`, reimbursement `pay` |
@@ -420,3 +420,373 @@ HttpOnly SameSite=Lax yang sama (hanya akun owner/HR/admin lama).
 - Hash password/PIN baru PBKDF2-HMAC-SHA256 600.000 iterasi;
   hash lama diverifikasi lalu di-upgrade transparan.
   Login/register/Google/PIN punya throttle+lockout persisten.
+
+## v0.2.3 — Options HR, upload terproteksi, kontrak lampiran
+
+Bagian ini adalah kontrak persis untuk mobile + dashboard agar tidak
+mengetik ID manual dan tidak menampilkan metadata mentah/null. Semua
+endpoint tetap memakai auth, CSRF cookie admin, CORS/CSP, throttle,
+dan RBAC yang sama seperti v0.2.1. Pesan error bahasa Indonesia.
+Item list/detail dibersihkan: kunci null/string kosong,
+`metadata_json`/`questions_json`/`components_json`/`answers_json`/
+`payload_json`, path internal (`attachment_path`, `evidence_path`,
+`file_path`, path/hash selfie), `avatar_path`, dan `dedup_hash`
+tidak dikirim. Nilai `false` dan `0` tetap dikirim. Nama manusiawi
+pendamping ID dikirim bila relevan: `assignee_name`,
+`division_name`, `owner_name`, `borrower_name`, `audience_name`,
+`task_title`, `asset_name`, `status_label`, `priority_label`,
+`category_label`, dan `role_label`.
+
+### GET /api/hr/options
+
+Wajib auth. Respons satu panggilan untuk semua pemilih:
+
+```json
+{
+  "me": {"id": 1, "name": "Nama", "role": "manager", "role_label": "Manager"},
+  "employees": [{"id": 2, "name": "Nama", "label": "Nama", "position": "Staf", "division_id": 3, "division_name": "Operasional", "role": "employee", "role_label": "Karyawan"}],
+  "divisions": [{"id": 3, "name": "Operasional", "label": "Operasional", "code": "OPS", "head_id": 1, "head_name": "Nama", "supervisor_id": 1, "supervisor_name": "Nama", "member_count": 8}],
+  "offices": [{"id": 1, "name": "Kantor Pusat", "label": "Kantor Pusat", "address": "..."}],
+  "assets": [{"id": 4, "name": "Laptop", "label": "Laptop", "code": "AST-1", "category": "elektronik", "category_label": "Elektronik", "status": "available", "status_label": "Tersedia", "condition": "baik"}],
+  "tasks": [{"id": 5, "title": "Tugas", "label": "Tugas", "status": "todo", "status_label": "Belum Dikerjakan"}],
+  "categories": {"documents": [{"value": "kontrak_kerja", "label": "Kontrak Kerja"}], "reimbursements": [], "assets": []},
+  "statuses": {"tasks": [], "progress": [], "announcements": [], "wfh": [], "reimbursements": [], "assets": [], "asset-loans": [], "surveys": [], "overtime-sessions": [], "overtime": [], "leave": [], "payslips": []},
+  "priorities": [{"value": "low", "label": "Rendah"}, {"value": "normal", "label": "Normal"}, {"value": "high", "label": "Tinggi"}, {"value": "urgent", "label": "Mendesak"}],
+  "audiences": [{"value": "division", "label": "Divisi"}, {"value": "office", "label": "Kantor"}],
+  "asset_conditions": [{"value": "baik", "label": "Baik"}],
+  "document_visibilities": [{"value": "private", "label": "Pribadi (pemilik + HR)"}, {"value": "company", "label": "Perusahaan (semua karyawan)"}],
+  "survey_question_types": [{"value": "text", "label": "Teks Bebas"}],
+  "upload": {"url": "/api/uploads", "method": "POST", "content_type": "multipart/form-data", "file_field": "file", "purpose_field": "purpose", "purposes": ["attachment", "task"], "max_bytes": 5242880, "accepted": ["pdf", "docx", "jpg", "png", "webp"], "chat_accepted": ["pdf", "docx", "jpg", "png", "webp", "mp3", "ogg", "wav", "m4a", "mp4"]}
+}
+```
+
+Lingkup `employees`: owner/HR semua karyawan approved; manager diri
+sendiri + bawahan langsung + anggota divisi yang dipimpin + anggota
+divisi sendiri; supervisor diri sendiri + bawahan langsung + anggota
+divisi yang dipimpin; employee hanya diri sendiri. Tidak ada gaji,
+PIN, template wajah, token, atau data sensitif. `divisions`,
+`offices`, dan `assets` untuk semua karyawan masuk seperti list
+kanoniknya; aset menyertakan status dan peminjam aktif bila ada.
+`tasks` mengikuti visibilitas tugas aktor. `audiences`: owner/HR
+`all|division|office`, manager `division|office`, supervisor/employee
+kosong karena tidak membuat pengumuman. Kategori kanonik:
+documents `umum|identitas|kontrak_kerja|sertifikat|kebijakan|surat|lainnya`;
+reimbursements `umum|transportasi|makan|akomodasi|kesehatan|komunikasi|perlengkapan|lainnya`;
+assets `umum|elektronik|kendaraan|furnitur|peralatan|lainnya`.
+Kiriman kategori eksplisit dinormalisasi dari label/spasi/strip
+(mis. `Kontrak Kerja` menjadi `kontrak_kerja`) dan ditolak 422 bila
+tidak kanonik; data kategori lama tetap terbaca dan dipertahankan
+bila update tidak mengirim kategori.
+
+### POST /api/uploads dan unduh terproteksi
+
+Utama: `multipart/form-data` dengan `file` + `purpose`. Fallback
+klien lama: JSON `{purpose, attachment_base64, attachment_name,
+attachment_mime}`. Purpose kanonik: `attachment|task|progress|announcement|
+document|reimbursement|asset|asset-loan|survey|wfh|overtime|
+overtime-session|payslip|leave|chat|shift-swap`. Alias lama Android
+diterima dan disimpan kanonik: bentuk jamak resource
+(`tasks|announcements|documents|reimbursements|assets|surveys|
+payslips`), `asset-borrow|asset-return` -> `asset-loan`,
+`overtime-attendance` -> `overtime-session`, `survey-responses` ->
+`survey`. RBAC purpose: `payslip` owner/HR; `announcement`,
+`survey`, `asset` manager/owner/HR; lainnya semua karyawan masuk. Maksimum 5 MB. Isi divalidasi magic
+bytes; DOCX wajib berisi `word/document.xml`; MIME klaim wajib cocok
+selain `application/octet-stream`. Menu HR menerima
+`pdf|docx|jpg|png|webp`; chat tambahan `mp3|ogg|wav|m4a|mp4`.
+Nama simpan acak di storage privat existing `private/uploads`, tidak
+public enumerable.
+
+Respons 201 memuat wrapper `data` dan field flat yang sama:
+
+```json
+{"message":"Berkas terunggah.","data":{"id":12,"url":"/api/uploads/12/download?expires=...&signature=...","name":"bukti.pdf","mime":"application/pdf","size":12345,"purpose":"reimbursement","expires_at":123,"expires_at_utc":"..."},"id":12,"url":"/api/uploads/12/download?expires=...&signature=...","name":"bukti.pdf","mime":"application/pdf","size":12345,"purpose":"reimbursement","expires_at":123,"expires_at_utc":"..."}
+```
+
+`GET /api/uploads/{id}/download` menerima URL bertanda tangan
+HMAC-SHA256 yang belum kedaluwarsa, atau auth pemilik unggahan/
+owner/HR. Tanpa tanda tangan tidak ada akses purpose bersama:
+audiens pengumuman dan penerima chat hanya menerima URL bertanda
+tangan dari respons resource/pesan yang memang berhak mereka lihat.
+TTL URL respons upload dan presenter HR 7 hari; purpose chat 90 hari
+karena URL tersimpan di riwayat pesan. Presenter list/detail
+menerbitkan ulang URL bertanda tangan tiap respons. Bila secret
+server tidak tersedia, URL polos tetap wajib auth pemilik/owner/HR.
+Respons unduh `cache-control: private, no-store` dan `nosniff`.
+
+Kompatibilitas lama: `attachment_base64` pada create/update resource
+tetap diterima, tetapi berkas alur lama itu masih disimpan publik di
+`/files/attachments/{filename}`; klien baru wajib memakai
+`/api/uploads`. Avatar lama tetap publik agar tidak patah. Rujukan
+`attachment_url` lama hanya diterima bila nama berkas milik aktor
+(`user-{id}_...`) atau aktor owner/HR dan berkas ada. Dokumen yang
+dibuat/diganti dari base64 baru disalin ke storage privat dokumen dan
+salinan publik barunya dihapus; rujukan berkas lama yang sudah ada
+tidak dihapus karena mungkin masih dirujuk data lama.
+
+### Kontrak lampiran semua menu
+
+Create/update resource relevan menerima salah satu dari
+`attachment_url` hasil upload, `attachment_id`, atau
+`attachment_base64` lama. Bila URL/ID unggahan dan base64 berkas
+yang sama dikirim bersamaan (dashboard dokumen), unggahan
+terproteksi yang dipakai dan base64 duplikat tidak disimpan.
+Metadata saja (`attachment_name`/`attachment_mime`/`attachment_size`
+tanpa berkas/URL) ditolak 422. URL eksternal, path traversal, dan
+path server lain ditolak. Upload yang dirujuk wajib milik aktor
+(atau aktor owner/HR) dan purpose-nya sama dengan resource atau
+generik `attachment`; selain itu 403/422. Update: lampiran baru
+mengganti, `attachment_url: null` atau `""` mengosongkan, kunci absen
+mempertahankan lama. Khusus dokumen, berkas tidak bisa dikosongkan;
+unggah pengganti.
+
+List/detail/create/update mengembalikan bila ada lampiran:
+`attachment_url`, `attachment_name`, `attachment_mime`,
+`attachment_size`, `evidence_url` alias, dan `has_attachment`.
+Berlaku untuk tasks, progress, announcements, documents,
+reimbursements, assets, asset-loans, surveys, WFH, overtime manual,
+overtime sessions, leave, dan payslips HR. Slip terkunci karyawan
+tidak menampilkan lampiran/nominal/komponen; lampiran slip hanya
+dipasang owner/HR dan tampil pada list admin serta respons unlock
+sesudah PIN + wajah.
+
+### Field per resource dan RBAC
+
+Route generik `GET|POST /api/hr/{resource}`,
+`GET|POST /api/hr/{resource}/{id}`, dan
+`POST /api/hr/{resource}/{id}/approve|reject` memakai handler/data
+yang sama dengan route kanonik. Detail/update kanonik tersedia untuk
+announcements, documents, reimbursements, assets, asset-loans,
+surveys, wfh, tasks, task-progress, overtime-sessions, divisions,
+dan payslips sesuai route existing. Update mengembalikan
+`{message, resource, item, data, <singular>}`.
+
+- Tasks: `assignee_id`, `division_id`, `title`, `description`,
+  `priority`, `due_at` (alias `deadline`/`due_date`, date/datetime),
+  `status`, attachment. Employee hanya tugas pribadi sendiri;
+  supervisor bawahan langsung/divisi dipimpin; manager anggota
+  divisi; owner/HR luas. Status create `todo|in_progress` dengan progress slider dihormati.
+  Selesai/revisi lewat review kecuali koreksi owner/HR.
+- Progress: `task_id`, `percent`/`progress_percent` 0-100, `result`,
+  `note`, `status`, `date`/`report_date`, attachment. Hanya assignee
+  sendiri untuk tugas personal; tugas divisi tanpa assignee oleh
+  anggota divisi atau owner/HR. Atasan tidak memalsukan progress
+  bawahan. Progress generik tanpa `task_id` membuat tugas diri
+  sendiri yang terhubung, bukan data terpisah.
+- Announcements: `audience_type`/`audience`, `audience_id` atau
+  `division_id`/`office_id`, `title`, `body`, `publish_at`/
+  `published_at`, `expires_at`, `priority`, `status`, `pinned`,
+  attachment. Manager hanya divisi/kantor sendiri atau divisi yang
+  dipimpin; `all` owner/HR. Publish masa depan dan kedaluwarsa tidak
+  tampil ke audiens; audiens divisi/kantor tidak bocor.
+- Documents: `owner_id`/`user_id`/`employee_id`, `category`,
+  `title`, `description`, `effective_at`, `expires_at`,
+  `visibility=private|division|company`, attachment/file. Pemilik lain dan
+  visibility company hanya owner/HR. Respons menyertakan
+  `owner_name` dan `file {name,url,mime,size}`; unduh privat
+  `/api/documents/{id}/download` untuk pemilik/owner/HR/divisi/company sesuai visibility.
+- Reimbursements: `title`, `category`, `expense_date`/`date` tidak
+  masa depan, `amount` checked 1..1000000000, `description`,
+  `status`, evidence attachment. Diri sendiri, atau owner/HR atas nama karyawan approved;
+  update pemilik pending atau owner/HR sebelum dibayar.
+- Assets: `code`, `name`/`title`, `category`, `serial_number`/`serial`,
+  `condition=baik|rusak_ringan|rusak_berat|hilang`,
+  `status=available|maintenance|retired` saat create, `notes`,
+  attachment. Status `borrowed` hanya lewat loan. Create/update
+  manager ke atas, delete owner/HR.
+- Asset loans: generic create `POST /api/hr/asset-loans` menerima
+  `asset_id` di body; kanonik `POST /api/assets/{id}/borrow`.
+  Field `borrower_id`/`user_id`/`employee_id`, `borrowed_at`,
+  `due_at`, `returned_at`, `condition`/`condition_out`/
+  `condition_in`, `notes`, attachment. Karyawan pinjam sendiri;
+  owner/HR meminjamkan ke karyawan terpilih; atasan hanya bawahan/
+  anggota divisi yang berhak. Tanggal pinjam/kembali tidak masa
+  depan dan urutan tanggal divalidasi. List peminjaman scoped.
+- Surveys: `title`, `description`, `is_anonymous`/`anonymous`,
+  `starts_at`/`start_at`/`start_date`, `ends_at`/`end_at`/`end_date`,
+  `questions`, `status`, attachment. Pertanyaan 1-100, teks wajib,
+  tipe `text|choice|multiple_choice|scale|rating|yes_no`; pilihan
+  wajib `options` 1-20 string tidak kosong. Create/update owner/HR atau manager pembuat dalam scope.
+  Non-admin hanya survei active dalam rentang tanggal.
+- WFH: `start_date`, `end_date`, `reason`, `location_note`/`location`,
+  `status`, attachment. Hanya diri sendiri; overlap pending/disetujui
+  ditolak; update pemilik pending/atasan penilai/owner/HR dengan cek
+  overlap selain baris sendiri.
+- Overtime manual: `date`, `start_time`, `end_time`, `reason`,
+  `status`, attachment. Hanya diri sendiri. Ini pengajuan resmi
+  `overtimes`.
+- Overtime sessions: start/finish `reason`, lokasi, selfie/wajah/
+  device existing, attachment purpose `overtime-session`. Ini absen
+  lembur terpisah; finish membuat baris `overtimes`
+  `source=overtime_session` dan lampiran finish dipasang ke sesi
+  serta baris resmi terkait. Finish idempotent lama tidak menerima
+  lampiran baru tanpa verifikasi ulang.
+- Leave: `type=izin|sakit|cuti`, `start_date`, `end_date`, `reason`,
+  attachment. Diri sendiri, atau owner/HR atas nama karyawan approved; generic/canonical
+  list/detail/update/decide `leave` memakai data yang sama, update
+  pemilik pending atau owner/HR.
+- Payslips: `user_id`/`employee_id`/`owner_id`, `period=YYYY-MM`,
+  `components` atau bruto/potongan panel, `status=draft|published|paid`
+  (`issued` alias published), `pay_date`, attachment HR. Total
+  checked server. Upsert/update tanpa attachment mempertahankan
+  lampiran lama; clear eksplisit mengosongkan.
+
+### Penyelesaian field v0.2.3 (kontrak final handler)
+
+Aturan umum: field klien yang dikenal tidak diabaikan diam-diam.
+Alias bersamaan wajib bernilai sama atau ditolak 422; kunci absen
+pada update mempertahankan nilai lama, `null`/kosong eksplisit
+mengosongkan field yang memang boleh kosong. Status awal yang
+melompati workflow ditolak; transisi status edit tidak sah
+ditolak 409/422, bukan disimpan. Create atas nama karyawan lain
+hanya owner/HR dan target wajib akun `approved`.
+
+- Divisi: `status=active|inactive` create/update, partial update
+  mempertahankan status; presenter `status` + `status_label`,
+  options memuat status divisi.
+- WFH: `office_id` kantor asal divalidasi kantor nyata dan
+  disimpan (absen preserve, null kosongkan). Owner/HR boleh
+  membuatkan untuk karyawan approved; overlap dan notifikasi
+  penilai memakai karyawan target. Rentang create dan update sama
+  maksimal 31 hari. Edit status hanya `pending->disetujui|ditolak`
+  oleh penilai berhak; koreksi status akhir hanya owner/HR
+  (`disetujui->pending|ditolak`, `ditolak->pending`). Ganti pemilik
+  hanya owner/HR saat pending ke target approved.
+- Tugas: `target_type=self|employee|subordinate|division` wajib
+  konsisten dengan `assignee_id`/`division_id`. Deadline menerima
+  `deadline|due_date|due_at` tanggal/datetime plus
+  `deadline_time|due_time` `HH:MM`; datetime dashboard dipertahankan
+  utuh, tanggal+jam Android digabung. Presenter selalu memuat
+  `target_type`, `due_at`, `deadline_date`, `deadline_time`.
+  Status awal hanya `todo|in_progress`; `progress_percent` slider
+  dihormati: 0 mempertahankan status eksplisit, >0 menjadi
+  `in_progress`, 100 menjadi `submitted`. Edit status/progress
+  konsisten; `done|revision` hanya review dari `submitted` oleh
+  pemberi/atasan/owner/HR.
+- Progress: owner/HR boleh mencatat atas nama `reporter`
+  (`user_id|reporter_id|employee_id`) yang merupakan assignee atau
+  anggota divisi tugas; audit membedakan aktor dan pelapor.
+  Status awal `in_progress|submitted` (`pending` alias submitted).
+  Edit hanya `in_progress<->submitted` oleh pelapor/owner/HR dan
+  `submitted->disetujui|ditolak` oleh owner/HR; pelapor/tugas tidak
+  bisa diganti lewat edit. Route generik `POST /api/hr/progress`
+  dengan `task_id` sama dengan `POST /api/tasks/{id}/progress`.
+- Pengumuman: jadwal `publish_at|published_at|scheduled_at` dan
+  `expires_at` menerima tanggal/datetime; urutan terbit/kedaluwarsa
+  dibandingkan sebagai datetime (tanggal kedaluwarsa berlaku sampai
+  akhir hari itu). Manager pembuat boleh publish/archive/pin/unpin
+  pengumumannya sendiri dalam scope audiensnya; owner/HR semua.
+  Publish yang jadwalnya sudah tiba menotifikasi audiens.
+  Audiens `all` hanya owner/HR; `division`/`office` wajib relasi
+  nyata dalam scope manager.
+- Dokumen: berkas wajib saat create (tidak ada dokumen teks-saja).
+  Masa berlaku `valid_from|effective_date|effective_at|issued_at`
+  dan `expires_at|valid_until` granularitas tanggal. Visibilitas
+  `private|division|company` (alias lama `hr->private`,
+  `all->company`); error menyebut tiga nilai itu. Visibilitas
+  `division` menyimpan snapshot `division_id`: pilihan eksplisit
+  dashboard yang valid, atau divisi pemilik saat dibuat; snapshot
+  tidak ikut berpindah saat pemilik pindah divisi, dan dikosongkan
+  saat visibilitas bukan division. Baca/unduh: private pemilik +
+  owner/HR; division pemilik + owner/HR + anggota divisi snapshot;
+  company semua karyawan masuk. Company hanya diterbitkan owner/HR.
+- Reimbursement: `payment_method=transfer|cash|ewallet|payroll`
+  divalidasi dan disimpan create/update/pay; presenter
+  `payment_method_label`, `paid_at`/`paid_date`, `is_paid`, pembayar,
+  dan bukti pembayaran. Owner/HR boleh membuatkan untuk karyawan
+  approved; status awal selalu `pending`. Edit status hanya transisi
+  sah owner/HR; `paid` hanya lewat aksi pay. Aksi pay menerima
+  `paid_at|pay_date` tanggal/datetime, `payment_method`, `note`, dan
+  bukti pembayaran `payment_proof_*` (alias generik `attachment_*`)
+  yang disimpan terpisah dan tidak menimpa bukti struk.
+- Aset: `location` disimpan create/update. Create/edit/maintenance
+  manager/owner/HR; hapus owner/HR. Kondisi menerima alias lama
+  `cukup->rusak_ringan`, `rusak->rusak_berat`. Status `borrowed`
+  tidak bisa diubah manual. Pinjam menerima
+  `due_at|due_date|return_date` (rencana kembali) yang konsisten;
+  manager hanya meminjamkan ke bawahan/anggota divisi berhak,
+  karyawan hanya diri sendiri, target approved. Presenter aset dan
+  peminjaman memuat `loan_id`/`active_loan_id` stabil,
+  `borrowed_at`, `due_at`, foto serah terima `handover_*`, dan bukti
+  kembali `return_attachment_*`. Pengembalian lewat
+  `POST /api/asset-loans/{id}/return` maupun aksi dashboard
+  `POST /api/hr/assets/{id}/return` memakai handler yang sama:
+  `returned_at|return_date`, `condition_in|condition`, `note|notes`
+  (ditambahkan ke catatan peminjaman), dan bukti kembali
+  `return_attachment_*` (alias `attachment_*`) terpisah dari foto
+  serah terima. Peminjam, manager atasannya, atau owner/HR boleh
+  mengembalikan.
+- Absen lembur terpisah: start menerima rencana
+  `planned_date|date`, `planned_start_time|start_time`,
+  `planned_end_time|end_time` (`HH:MM`, selesai setelah mulai), dan
+  `location_note|location`; finish menerima field yang sama untuk
+  memperbarui rencana (absen mempertahankan rencana start) plus
+  `note` selesai yang ditambahkan ke alasan sesi. Rencana tidak
+  mengganti timestamp server, GPS, selfie, wajah, atau device.
+  Lampiran finish mengganti lampiran sesi hanya bila dikirim.
+- Tukar shift: `reason` wajib 3-1000 karakter. Alias tujuan
+  `target_user_id|coworker_id|target_id|colleague_id` dan tanggal
+  `date|swap_date` wajib konsisten; rekan tujuan wajib approved.
+  Lampiran opsional purpose `shift-swap` disimpan ke pengajuan;
+  presenter `attachment_url/name/mime/size` + `has_attachment` hanya
+  tampil pada baris yang berhak dilihat pengaju/rekan/approver.
+- Survei: create/edit/activate/close manager pembuat atau owner/HR;
+  hapus owner/HR; respons hanya pembuat manager/owner/HR.
+  Pertanyaan dinormalisasi server: tipe
+  `text|choice|multiple_choice|scale|rating|yes_no` (alias
+  `multiple->multiple_choice`), `required` default true, pilihan
+  2-20 opsi unik, rentang scale/rating default 1-5. Jawaban
+  divalidasi terhadap pertanyaan tersimpan: key boleh `id`
+  pertanyaan, index string, atau teks pertanyaan persis (klien
+  Android, termasuk teks panjang); bentuk array
+  `[{question_id|id|index|question|text, answer|value}]` diterima;
+  `answer` ringkasan lama diterima untuk survei satu pertanyaan.
+  Choice wajib salah satu opsi; multiple_choice array subset opsi
+  (string tunggal lama diterima); scale/rating integer dalam
+  rentang; yes_no bool atau `ya|tidak|yes|no|true|false`; teks
+  maksimal 2000 karakter; kunci asing ditolak. Lampiran respons
+  purpose `survey` disimpan; survei anonim tidak menyimpan
+  `user_id` dan presenter respons tidak memuat identitas/lampiran
+  pemilik.
+- Slip gaji: aksi pay menyimpan `pay_date|paid_at` bila dikirim dan
+  mempertahankan tanggal lama bila absen; hanya slip `published`
+  yang bisa dibayar, pay ulang idempotent boleh memperbarui tanggal.
+  Edit status hanya `draft->published->paid`. `components` bersama
+  `gross_amount|deduction_amount` eksplisit wajib sama totalnya.
+  Partial edit mempertahankan status/pay_date lama.
+- Kategori lama dashboard/Android dinormalisasi ke kategori
+  kanonik terdekat; kategori yang tidak dikenal ditolak 422.
+
+
+### Dedup kontrak menu
+
+- Payroll ringkasan dan payslips bukan data sama: payroll adalah
+  ringkasan terkunci existing; payslips adalah slip per periode
+  dengan komponen dan gerbang PIN + wajah. Jangan memakai field
+  nominal payroll sebagai pengganti unlock slip.
+- `overtime` adalah pengajuan lembur manual/baris resmi.
+  `overtime-sessions` adalah absen lembur start/finish.
+  `overtime-attendance` adalah alias lama: create lama memetakan ke
+  pengajuan manual, list/detail/decide memetakan ke sesi. Klien baru
+  wajib memakai nama jelas `overtime` atau `overtime-sessions`.
+- Approval generik dan kanonik memakai handler yang sama untuk WFH,
+  tasks/progress review, reimbursements, overtime manual, dan
+  overtime sessions. Resource tanpa approval mengembalikan 422.
+- Report/progress generik dan task-progress adalah data laporan yang
+  sama; tanpa `task_id` server membuat tugas diri sendiri terhubung.
+
+### Chat backend/XMPP
+
+`GET /api/chat/token` dan alias `/api/xmpp/token` mengembalikan JWT,
+JID, domain, websocket/MUC, `upload_url=/api/uploads`,
+`upload_purpose=chat`, `upload_max_bytes`, dan
+`dedup {stanza_id_required:true, origin_id_recommended:true}`.
+Lampiran chat: upload purpose `chat`, lalu kirim URL bertanda tangan
+hasilnya sebagai isi/attachment stanza. `GET /api/chat/contacts` dan
+alias `/api/xmpp/contacts`: `contacts` tidak termasuk diri sendiri
+(diri ada di `me`, kontak `is_self:false`), grup perusahaan untuk
+semua, grup divisi hanya divisi sendiri/dipimpin kecuali owner/HR
+semua divisi. Backend token/kontak tidak meng-echo pesan; dedup echo
+aktual tetap wajib di klien XMPP dengan stanza id/origin-id unik dan
+mengabaikan echo MAM/karbon ber-id sama. Bundle deploy ejabberd tidak
+diubah di jalur backend ini.

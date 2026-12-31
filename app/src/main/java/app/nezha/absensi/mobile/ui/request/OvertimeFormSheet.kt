@@ -43,15 +43,24 @@ class OvertimeFormSheet : AppSheet() {
         super.onViewCreated(view, state)
         attachmentField = AttachmentField(requireContext()).apply {
             bindScope(viewLifecycleOwner.lifecycleScope)
-            onPickRequested = {
-                picker.launch(arrayOf("image/*", "application/pdf",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "application/msword"))
-            }
+            fieldLabel = "Bukti lembur"
+            onPickRequested = { picker.launch(pickerMimes()) }
             setOnLongClickListener { clear(); true }
         }
         binding.reason.clearErrorOnType()
         binding.attachmentBox.addView(attachmentField)
+        attachmentField.restoreState(state)
+        state?.let {
+            date = it.getLong("overtime_date", -1).takeIf { v -> v > 0 }
+                ?.let { ms -> Calendar.getInstance()
+                    .apply { timeInMillis = ms } }
+            startTime = it.getString("overtime_start")
+            endTime = it.getString("overtime_end")
+            date?.let { cal -> binding.dateValue.text =
+                Format.dateShort(Format.dateIso(cal)) }
+            startTime?.let { binding.startTimeValue.text = it }
+            endTime?.let { binding.endTimeValue.text = it }
+        }
         binding.date.setOnClickListener {
             Anim.press(it)
             DatePickerSheet().apply {
@@ -88,7 +97,12 @@ class OvertimeFormSheet : AppSheet() {
                 !binding.reason.check(Validate.reason(reason, "Alasan lembur")) -> Unit
                 attachmentField.preparing ->
                     AppToast.show(binding.root,
-                        "Tunggu bukti selesai disiapkan dulu ya", success = false)
+                        "Tunggu bukti selesai diperiksa dulu ya", success = false)
+                attachmentField.hasLostAttachment ->
+                    AppToast.show(binding.root,
+                        "Bukti tidak bisa diakses lagi. Pilih ulang " +
+                            "file-nya atau tekan lama untuk menghapus.",
+                        success = false)
                 else -> {
                     binding.errorLine.isVisible = false
                     if (onSubmit == null) { callbackLost(); return@setOnClickListener }
@@ -114,6 +128,14 @@ class OvertimeFormSheet : AppSheet() {
             initialMinute = current?.substring(3, 5)?.toIntOrNull() ?: 0
             onPick = onPicked
         }.showSafe(parentFragmentManager, "overtime-time-picker")
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong("overtime_date", date?.timeInMillis ?: -1)
+        outState.putString("overtime_start", startTime)
+        outState.putString("overtime_end", endTime)
+        if (::attachmentField.isInitialized)
+            attachmentField.saveState(outState)
     }
     fun setSubmitting(submitting: Boolean) {
         isCancelable = !submitting

@@ -9,6 +9,10 @@ import retrofit2.http.Path
 import retrofit2.http.Header
 import retrofit2.http.Query
 import retrofit2.http.Streaming
+import retrofit2.http.Multipart
+import retrofit2.http.Part
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 
 /** Endpoint E-ABSENSI. Respons JsonElement diparsing toleran di JsonParse. */
@@ -82,6 +86,21 @@ interface Api {
     @POST("api/hr/{resource}/{id}/reject") suspend fun hrReject(
         @Path("resource") resource: String, @Path("id") id: Long,
         @Body body: JsonObject = JsonObject()): JsonElement
+    /** Opsi picker: employees/divisions/offices/assets/tasks/
+     *  categories/statuses/priorities/audiences (label manusiawi). */
+    @GET("api/hr/options") suspend fun hrOptions(): JsonElement
+    /** Unggah generik multipart (file + purpose) ->
+     *  {url,name,mime,size} (boleh terbungkus data). */
+    @Multipart @POST("api/uploads") suspend fun upload(
+        @Part file: MultipartBody.Part,
+        @Part("purpose") purpose: RequestBody): JsonElement
+    /** Pinjam aset: {borrower_id/employee_id,due_at,notes,attachment_url}. */
+    @POST("api/assets/{id}/borrow") suspend fun borrowAsset(
+        @Path("id") id: Long, @Body body: JsonObject): JsonElement
+    /** Kembalikan peminjaman: {condition_in,notes,attachment_url}. */
+    @POST("api/asset-loans/{id}/return") suspend fun returnAssetLoan(
+        @Path("id") id: Long, @Body body: JsonObject): JsonElement
+    @GET("api/asset-loans") suspend fun assetLoans(): JsonElement
 
     // ---- slip gaji (terkunci wajah+PIN) ----
     @GET("api/payslips") suspend fun payslips(): JsonElement

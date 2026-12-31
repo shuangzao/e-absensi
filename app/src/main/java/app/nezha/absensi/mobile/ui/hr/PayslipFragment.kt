@@ -25,6 +25,7 @@ import app.nezha.absensi.mobile.databinding.FragmentHrListBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.applyThreadsButton
 import app.nezha.absensi.mobile.ui.common.Granular
 import app.nezha.absensi.mobile.ui.common.PinSheet
 import app.nezha.absensi.mobile.ui.common.ThreadsButtonVariant
@@ -58,6 +59,8 @@ import kotlinx.coroutines.withContext
     private var _binding: FragmentHrListBinding? = null
     private val binding get() = _binding!!
     private var items: List<Payslip> = emptyList()
+    /** Filter periode terpilih (YYYY-MM); null = semua periode. */
+    private var periodFilter: String? = null
     private var loadedOnce = false
     private var shimmer: android.animation.ObjectAnimator? = null
     /** Slip yang sedang dibuka; id/periode/status di SavedState
@@ -90,7 +93,20 @@ import kotlinx.coroutines.withContext
         binding.back.setOnClickListener {
             Anim.press(it); parentFragmentManager.popBackStack()
         }
-        binding.addButton.isVisible = false
+        // HR/owner: buat slip gaji (karyawan+periode+komponen+
+        // lampiran). Karyawan biasa hanya membuka slipnya.
+        val isHr = repo.cachedMe()?.isHrAdmin == true
+        binding.addButton.isVisible = isHr
+        binding.addButton.applyThreadsButton()
+        binding.addButton.text = "Buat Slip Gaji"
+        binding.addButton.setOnClickListener {
+            Anim.press(it); openCreateSlip()
+        }
+        binding.secondaryButton.isVisible = true
+        binding.secondaryButton.text = "Semua Periode"
+        binding.secondaryButton.setOnClickListener {
+            Anim.press(it); pickPeriod()
+        }
         binding.swipe.setColorSchemeResources(R.color.accent)
         binding.swipe.setProgressBackgroundColorSchemeResource(R.color.surface2)
         binding.swipe.setOnRefreshListener { refresh() }
@@ -102,6 +118,45 @@ import kotlinx.coroutines.withContext
                 status = state.getString("pending_slip_status"))
         }
         refresh()
+    }
+
+    private fun pickPeriod() {
+        val periods = items.mapNotNull { it.period }
+            .distinct().sortedDescending()
+        val labels = listOf("Semua Periode") +
+            periods.map { Format.periodLabel(it) }
+        app.nezha.absensi.mobile.ui.common.PickerSheet().apply {
+            sheetTitle = "Periode Slip Gaji"
+            items = labels.map { it to "" }
+            emptyMessage = "Belum ada periode slip gaji."
+            selectedIndex = if (periodFilter == null) 0
+                else periods.indexOf(periodFilter) + 1
+            onPick = { index ->
+                periodFilter = if (index == 0) null
+                    else periods.getOrNull(index - 1)
+                binding.secondaryButton.text = periodFilter
+                    ?.let { Format.periodLabel(it) } ?: "Semua Periode"
+                render()
+            }
+        }.showSafe(parentFragmentManager, "payslip-period")
+    }
+
+    private fun openCreateSlip() {
+        HrFormSheet().apply {
+            feature = HrFeature.PAYSLIPS
+            onSubmit = { resource, body, attachment, done ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    runCatching {
+                        repo.createHrWithAttachment(resource, body, attachment)
+                    }.onSuccess {
+                        if (_binding != null) AppToast.show(binding.root,
+                            "Slip gaji tersimpan")
+                        done(null)
+                        refresh()
+                    }.onFailure { e -> done(e.userMessage()) }
+                }
+            }
+        }.showSafe(parentFragmentManager, "payslip-create")
     }
 
     private fun refresh() {
@@ -131,14 +186,20 @@ import kotlinx.coroutines.withContext
 
     private fun render() {
         if (_binding == null) return
-        if (items.isEmpty()) {
+        val shown = if (periodFilter == null) items
+            else items.filter { it.period == periodFilter }
+        if (shown.isEmpty()) {
             binding.list.removeAllViews()
-            binding.empty.showEmptyState("Belum ada slip gaji",
-                "Slip gaji yang diterbitkan tampil di sini.")
+            binding.empty.showEmptyState(
+                if (periodFilter == null) "Belum ada slip gaji"
+                else "Tidak ada slip periode ini",
+                if (periodFilter == null)
+                    "Slip gaji yang diterbitkan tampil di sini."
+                else "Pilih periode lain untuk melihat slip gaji.")
             return
         }
         binding.empty.hideEmptyState()
-        Granular.reconcile(binding.list, items.map { slip ->
+        Granular.reconcile(binding.list, shown.map { slip ->
             Triple("payslip-${slip.id}",
                 "${slip.period}:${slip.status}:${slip.payDate}") {
                 slipRow(slip)
@@ -154,7 +215,8 @@ import kotlinx.coroutines.withContext
             setBackgroundResource(R.drawable.bg_card)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             isClickable = true; isFocusable = true
-            contentDescription = "Slip gaji ${slip.period ?: ""} terkunci"
+            contentDescription =
+                "Slip gaji ${Format.periodLabel(slip.period)} terkunci"
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -162,10 +224,8 @@ import kotlinx.coroutines.withContext
             }
         }
         card.addView(ImageView(ctx).apply {
-            setImageResource(R.drawable.ic_receipt)
-            setBackgroundResource(R.drawable.bg_circle)
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+            setImageResource(R.drawable.ic3d_payslip)
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
             contentDescription = null
         })
         val texts = LinearLayout(ctx).apply {
@@ -176,7 +236,7 @@ import kotlinx.coroutines.withContext
             }
         }
         texts.addView(TextView(ctx).apply {
-            text = "Slip ${slip.period ?: "Gaji"}"
+            text = "Slip ${Format.periodLabel(slip.period)}"
             setTextAppearance(R.style.Text_Absensi_BodyStrong)
             setTextColor(themeColor(R.color.text))
             setTypeface(typeface, Typeface.BOLD)
@@ -184,8 +244,10 @@ import kotlinx.coroutines.withContext
         })
         texts.addView(TextView(ctx).apply {
             text = listOfNotNull(
+                slip.employeeName?.takeIf { it.isNotBlank() },
                 slip.status?.let { Format.statusLabel(it) },
-                slip.payDate?.let { "Bayar ${Format.dateShort(it)}" }
+                slip.payDate?.let { "Bayar ${Format.dateShort(it)}" },
+                slip.attachmentName?.let { "Lampiran: $it" }
             ).joinToString(" · ").ifBlank { "Terkunci" }
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
@@ -229,7 +291,7 @@ import kotlinx.coroutines.withContext
         PinSheet().apply {
             createMode = false
             sheetTitle = "PIN Slip Gaji"
-            sheetSubtitle = "Slip ${slip.period ?: ""}"
+            sheetSubtitle = "Slip ${Format.periodLabel(slip.period)}"
             this.initialError = initialError
             onPinConfirmed = { pin -> unlock(slip, pin) }
             onCancelled = { faceTemplate = null }
@@ -357,7 +419,7 @@ class PayslipDetailSheet : AppSheet() {
                 contentDescription = null
             })
             addView(TextView(ctx).apply {
-                text = "Slip ${data.period ?: "Gaji"}"
+                text = "Slip ${Format.periodLabel(data.period)}"
                 setTextAppearance(R.style.Text_Absensi_Title)
                 setTextColor(themeColor(R.color.text))
                 layoutParams = LinearLayout.LayoutParams(
@@ -372,7 +434,10 @@ class PayslipDetailSheet : AppSheet() {
             rows += name to Format.rupiah(amount)
         }
         data.total?.let { rows += "Total diterima" to Format.rupiah(it) }
+        data.period?.let { rows += "Periode" to Format.periodLabel(it) }
+        data.employeeName?.let { rows += "Karyawan" to it }
         data.payDate?.let { rows += "Tanggal bayar" to Format.dateShort(it) }
+        data.attachmentName?.let { rows += "Lampiran" to it }
         data.status?.let { rows += "Status" to Format.statusLabel(it) }
         if (rows.isNotEmpty()) {
             val card = LinearLayout(ctx).apply {
