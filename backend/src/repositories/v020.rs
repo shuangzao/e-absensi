@@ -113,9 +113,115 @@ const AUDIT_COLUMNS: [&str; 11] = [
     "created_at",
 ];
 
+/// Bersihkan metadata audit untuk ditampilkan manusia: entri
+/// null/string kosong dibuang rekursif (mis. `division_id: null`
+/// pada tugas tanpa divisi tidak lagi tampil mentah di dashboard).
+/// Nilai false/0 dipertahankan karena bermakna.
+fn clean_metadata(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, v)| !v.is_null() && v.as_str() != Some(""))
+                .map(|(k, v)| (k, clean_metadata(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .filter(|v| !v.is_null() && v.as_str() != Some(""))
+                .map(clean_metadata)
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Field metadata `*_id` -> (field nama, tabel sumber nama).
+/// Dashboard menampilkan nama hasil resolusi ini, bukan ID mentah
+/// yang harus ditebak/diketik manual.
+const AUDIT_METADATA_NAMES: [(&str, &str, &str); 14] = [
+    ("assignee_id", "assignee_name", "users"),
+    ("user_id", "user_name", "users"),
+    ("employee_id", "employee_name", "users"),
+    ("supervisor_id", "supervisor_name", "users"),
+    ("actor_id", "actor_name", "users"),
+    ("created_by", "creator_name", "users"),
+    ("reviewed_by", "reviewer_name", "users"),
+    ("approved_by", "approver_name", "users"),
+    ("paid_by", "paid_by_name", "users"),
+    ("borrower_id", "borrower_name", "users"),
+    ("division_id", "division_name", "divisions"),
+    ("office_id", "office_name", "offices"),
+    ("shift_id", "shift_name", "shifts"),
+    ("asset_id", "asset_name", "assets"),
+];
+
+row!(IdNameRow {
+    id: i64,
+    name: String,
+});
+
+async fn name_map(table: &str, ids: Vec<i64>) -> std::collections::HashMap<i64, String> {
+    if ids.is_empty() {
+        return Default::default();
+    }
+    db::table(table)
+        .select(["id", "name"])
+        .filter(col("id").is_in(ids))
+        .get::<IdNameRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.id, row.name))
+        .collect()
+}
+
+/// Tambahkan `*_name` ke metadata audit dari ID yang ada di
+/// dalamnya. Satu query per tabel sumber (bukan per baris).
+async fn enrich_audit_metadata(items: &mut [Value]) {
+    use std::collections::{HashMap, HashSet};
+    let mut wanted: HashMap<&str, HashSet<i64>> = HashMap::new();
+    for item in items.iter() {
+        if let Some(meta) = item["metadata"].as_object() {
+            for (id_field, _, table) in AUDIT_METADATA_NAMES {
+                if let Some(id) = meta.get(id_field).and_then(Value::as_i64) {
+                    wanted.entry(table).or_default().insert(id);
+                }
+            }
+        }
+    }
+    let mut names: HashMap<&str, HashMap<i64, String>> = HashMap::new();
+    for (table, ids) in wanted {
+        names.insert(table, name_map(table, ids.into_iter().collect()).await);
+    }
+    for item in items.iter_mut() {
+        if let Some(meta) = item["metadata"].as_object_mut() {
+            for (id_field, name_field, table) in AUDIT_METADATA_NAMES {
+                if meta.contains_key(name_field) {
+                    continue;
+                }
+                if let Some(name) = meta
+                    .get(id_field)
+                    .and_then(Value::as_i64)
+                    .and_then(|id| names.get(table).and_then(|m| m.get(&id)))
+                {
+                    meta.insert(name_field.to_string(), json!(name));
+                }
+            }
+        }
+    }
+}
+
 fn audit_json(row: AuditRow) -> Value {
     let mut item = row.into_json();
-    parse_json_into(&mut item, "metadata_json", "metadata");
+    let raw = item["metadata_json"].as_str().unwrap_or_default();
+    let metadata = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!({}));
+    item["metadata"] = clean_metadata(metadata);
+    // JSON mentah tidak dikirim ke klien: dashboard cukup membaca
+    // `metadata` terstruktur yang sudah bersih + nama ter-resolusi.
+    if let Some(map) = item.as_object_mut() {
+        map.remove("metadata_json");
+    }
     if !item["decision"].as_str().unwrap_or_default().is_empty() {
         item["decision_label"] = json!(decision_label(
             item["decision"].as_str().unwrap_or_default(),
@@ -127,7 +233,7 @@ fn audit_json(row: AuditRow) -> Value {
 }
 
 pub async fn audit_list(limit: u64) -> Vec<Value> {
-    db::table("audit_logs")
+    let mut items: Vec<Value> = db::table("audit_logs")
         .select(AUDIT_COLUMNS)
         .order_by(col("id").desc())
         .limit(limit)
@@ -136,11 +242,13 @@ pub async fn audit_list(limit: u64) -> Vec<Value> {
         .unwrap_or_default()
         .into_iter()
         .map(audit_json)
-        .collect()
+        .collect();
+    enrich_audit_metadata(&mut items).await;
+    items
 }
 
 pub async fn audit_for(entity_type: &str, entity_id: i64) -> Vec<Value> {
-    db::table("audit_logs")
+    let mut items: Vec<Value> = db::table("audit_logs")
         .select(AUDIT_COLUMNS)
         .filter(col("entity_type").eq(entity_type) & col("entity_id").eq(entity_id))
         .order_by(col("id").asc())
@@ -150,7 +258,9 @@ pub async fn audit_for(entity_type: &str, entity_id: i64) -> Vec<Value> {
         .unwrap_or_default()
         .into_iter()
         .map(audit_json)
-        .collect()
+        .collect();
+    enrich_audit_metadata(&mut items).await;
+    items
 }
 
 // ---------- Divisi ----------
@@ -3359,7 +3469,12 @@ pub async fn hr_list_page(
                 &["action", "actor_name"],
                 filter,
             ) {
-                Some(query) => fetch_hr_page::<AuditRow>(query, filter, audit_json).await,
+                Some(query) => {
+                    let mut page =
+                        fetch_hr_page::<AuditRow>(query, filter, audit_json).await;
+                    enrich_audit_metadata(&mut page.items).await;
+                    page
+                }
                 None => empty_hr_page(),
             }
         }
@@ -3656,7 +3771,31 @@ pub async fn hr_list_page(
 
 #[cfg(test)]
 mod pagination_tests {
-    use super::{payslip_status_filter, total_pages};
+    use super::{clean_metadata, payslip_status_filter, total_pages};
+    use serde_json::json;
+
+    #[test]
+    fn audit_metadata_null_and_empty_entries_removed() {
+        let cleaned = clean_metadata(json!({
+            "assignee_id": 2,
+            "division_id": null,
+            "title": "makN",
+            "note": "",
+            "anonymous": false,
+            "amount": 0,
+            "nested": {"office_id": null, "name": "Pusat"},
+        }));
+        assert_eq!(
+            cleaned,
+            json!({
+                "assignee_id": 2,
+                "title": "makN",
+                "anonymous": false,
+                "amount": 0,
+                "nested": {"name": "Pusat"},
+            })
+        );
+    }
 
     #[test]
     fn total_pages_from_true_total() {

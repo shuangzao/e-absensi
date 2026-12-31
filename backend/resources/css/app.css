@@ -130,7 +130,8 @@ tr:last-child td { border-bottom: none; }
 
 form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .field label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 5px; }
-.field input, .field select, .field textarea {
+.field { min-width: 0; }
+.field input, .field textarea {
     width: 100%;
     border: 1px solid var(--border);
     border-radius: 10px;
@@ -139,7 +140,7 @@ form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,
     background: var(--surface);
     color: var(--text);
 }
-.field input:focus, .field select:focus, .field textarea:focus {
+.field input:focus, .field textarea:focus {
     outline: 2px solid var(--accent);
     outline-offset: 0;
 }
@@ -204,10 +205,17 @@ form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,
 .hr-link { color: var(--text); font-weight: 700; text-decoration: underline; }
 .hr-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
 .hr-search { flex: 1 1 240px; min-width: 200px; }
-.hr-filter { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
-.hr-filter select {
-    border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px;
-    font: inherit; background: var(--surface); color: var(--text);
+.hr-filter { flex: 0 1 260px; min-width: min(220px, 100%); }
+/* Selector/Slider Astryx selalu selebar wadahnya (form, filter,
+   grid karyawan) dan tidak mendorong layout keluar layar mobile. */
+.field > *, .hr-filter > * { max-width: 100%; }
+.hr-period-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+}
+.hr-period-grid > * { min-width: 0; }
+.hr-detail-meta { margin-top: 10px; }
+.hr-detail-nested {
+    list-style: none; margin: 0; padding: 0; display: grid; gap: 4px;
 }
 .hr-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .hr-chip { border: none; background: none; padding: 0; cursor: pointer; }
@@ -245,6 +253,11 @@ form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,
 @media (max-width: 760px) {
     .hr-detail > div { grid-template-columns: 1fr; gap: 2px; }
     .hr-table-wrap td .row-actions { flex-wrap: wrap; }
+    .hr-filter { flex: 1 1 100%; }
+    .hr-search { min-width: 0; }
+}
+@media (max-width: 480px) {
+    .hr-period-grid { grid-template-columns: 1fr; }
 }
 .hr-decision {
     background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--ok);

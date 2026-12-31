@@ -6,6 +6,15 @@ const STATUSES = [
 ];
 const CONDITIONS = [['baik', 'Baik'], ['cukup', 'Cukup'], ['rusak', 'Rusak']];
 const MANAGER_UP = ['owner', 'hr', 'manager'];
+// Kategori umum aset; nilai lama di luar daftar (kategori bebas
+// sebelumnya) tetap ditambahkan mesin form sebagai opsi saat edit.
+const CATEGORIES = [
+    ['Elektronik', 'Elektronik'], ['Peralatan IT', 'Peralatan IT'],
+    ['Kendaraan', 'Kendaraan'], ['Perabotan', 'Perabotan'],
+    ['Peralatan kantor', 'Peralatan kantor'],
+    ['Mesin & peralatan', 'Mesin & peralatan'],
+    ['Perlengkapan', 'Perlengkapan'], ['Lainnya', 'Lainnya'],
+];
 
 // assets_list backend tidak menggabungkan peminjaman aktif; panel
 // menggabungkannya dari GET /api/asset-loans (manager/HR/owner melihat
@@ -56,7 +65,7 @@ export default function Assets() {
                 { name: 'code', label: 'Kode inventaris', placeholder: 'mis. AST-001',
                   hint: 'Kosongkan saat membuat: server membuat kode otomatis.' },
                 { name: 'serial_number', label: 'Nomor seri' },
-                { name: 'category', label: 'Kategori', placeholder: 'mis. Elektronik' },
+                { name: 'category', label: 'Kategori', type: 'select', options: CATEGORIES },
                 { name: 'condition', label: 'Kondisi', type: 'select', options: CONDITIONS, default: 'baik' },
                 { name: 'notes', label: 'Catatan', type: 'textarea', rows: 3 },
                 // Status awal selalu "available" di backend; status

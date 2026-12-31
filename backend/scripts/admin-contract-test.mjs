@@ -2,7 +2,7 @@
 // Membaca sumber panel + handler Rust dan memastikan field/enum yang
 // dikirim panel sama dengan yang dibaca backend. Jalankan:
 //   node scripts/admin-contract-test.mjs
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -96,6 +96,72 @@ check('panel edit WFH field start/end/reason/location_note',
 check('panel edit reimbursement field title/category/amount/expense_date/description',
     ['title', 'category', 'amount', 'expense_date', 'description']
         .every((f) => page('Reimbursements').includes(`name: '${f}'`)));
+
+
+// 12. Selector interaktif Astryx di semua halaman: tidak ada native
+// <select> dan tidak ada ketik manual ID/periode/kategori.
+function jsFiles(dir) {
+    return readdirSync(join(root, dir), { withFileTypes: true })
+        .flatMap((entry) => {
+            const path = `${dir}/${entry.name}`;
+            if (entry.isDirectory()) return jsFiles(path);
+            return /\.jsx?$/.test(entry.name) ? [path] : [];
+        });
+}
+const allJs = jsFiles('resources/js').map((f) => [f, read(f)]);
+check('tidak ada native <select> di resources/js',
+    allJs.every(([, src]) => !src.includes('<select')),
+    allJs.filter(([, src]) => src.includes('<select')).map(([f]) => f).join(', '));
+check('mesin HR memakai Selector Astryx adaptive + hasSearch picker',
+    engine.includes("from '@astryxdesign/core/Selector'")
+    && engine.includes('<Selector')
+    && engine.includes('presentation="adaptive"')
+    && engine.includes('hasSearch={pickerKind ? true')
+    && engine.includes('Pilih ${pickerNoun}…')
+    && engine.includes('emptySearchText')
+    && engine.includes('isLoading={pickerKind'));
+check('picker karyawan/divisi label nama + description, kosong null eksplisit',
+    engine.includes('label: c.name') && engine.includes('label: d.name')
+    && engine.includes('description:')
+    && engine.includes("f.type === 'select' && v === null"));
+check('detail menyembunyikan metadata_json/*_id/*_json/can_approve/decision',
+    engine.includes("'metadata_json'") && engine.includes("'can_approve'")
+    && engine.includes("'decision'")
+    && engine.includes("key.endsWith('_id')")
+    && engine.includes("key.endsWith('_json')")
+    && engine.includes('detailEntries')
+    && !engine.includes('JSON.stringify(v)'));
+check('audit rincian perubahan manusiawi, bukan <pre> JSON / ID data mentah',
+    page('Audit').includes('Rincian perubahan')
+    && page('Audit').includes('detailEntries(meta)')
+    && !page('Audit').includes('<pre')
+    && !page('Audit').includes('JSON.stringify(meta')
+    && !page('Audit').includes("key: 'entity_id'"));
+const employees = read('resources/js/pages/Admin/Employees.jsx');
+check('karyawan Selector Astryx hasSearch + division_id dari prop divisions',
+    employees.includes("from '@astryxdesign/core/Selector'")
+    && employees.includes('hasSearch: true')
+    && employees.includes('divisions = []')
+    && employees.includes("form.setData('division_id', v)")
+    && employees.includes('division_id: data.division_id === null')
+    && !employees.includes('division: employee.division'));
+check('karyawan peran kanonik employee/supervisor/manager/hr/owner ternormalisasi',
+    ['employee', 'supervisor', 'manager', 'hr', 'owner']
+        .every((r) => employees.includes(`value: '${r}'`))
+    && employees.includes('normalizeRole(employee.role)'));
+check('slip periode dipilih Selector bulan/tahun, bukan ketik manual',
+    page('Payslips').includes("type: 'period'")
+    && !page('Payslips').includes('YYYY-MM')
+    && engine.includes("f.type === 'period'")
+    && engine.includes("'Januari'") && engine.includes("'Desember'"));
+check('kategori aset select umum, nilai lama tetap jadi opsi',
+    page('Assets').includes("name: 'category', label: 'Kategori', type: 'select'")
+    && page('Assets').includes('CATEGORIES')
+    && engine.includes("'Nilai saat ini'"));
+check('progres tugas Slider Astryx, bukan input angka manual',
+    page('Tasks').includes("name: 'progress_percent', label: 'Progres', type: 'slider'")
+    && engine.includes("from '@astryxdesign/core/Slider'")
+    && engine.includes('<Slider'));
 
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

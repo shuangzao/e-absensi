@@ -156,6 +156,7 @@ pub async fn employees_page(request: Request) -> Response {
             employees => employees_data().await,
             offices => offices_data().await,
             shifts => shifts_data().await,
+            divisions => crate::repositories::v020::divisions_list().await,
         },
     )
     .into_response()

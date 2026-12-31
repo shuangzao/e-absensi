@@ -1,4 +1,4 @@
-import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
+import HrResourcePage, { detailEntries } from '../../../components/hr/HrResourcePage.jsx';
 
 // Nilai aksi nyata dari audit() backend: "approval.wfh" dst. Filter
 // backend mencocokkan awalan, jadi opsi grup di bawah menyaring semua
@@ -32,19 +32,28 @@ export default function Audit() {
                 { key: 'action', label: 'Aksi' },
                 { key: 'decision_label', label: 'Keputusan' },
                 { key: 'entity_type', label: 'Jenis data' },
-                { key: 'entity_id', label: 'ID data' },
                 { key: ['note', 'description'], label: 'Catatan' },
             ]}
             detailExtra={(row) => {
+                // Metadata dirender manusiawi, bukan JSON mentah:
+                // detailEntries melewati null/kosong/false, semua
+                // *_id (nama pasangannya yang tampil, mis.
+                // assignee_name/division_name dari backend), *_json,
+                // dan menerjemahkan label + nilai peran/status.
                 let meta = row.metadata;
                 if (!meta && typeof row.metadata_json === 'string') {
-                    try { meta = JSON.parse(row.metadata_json); } catch { meta = row.metadata_json; }
+                    try { meta = JSON.parse(row.metadata_json); } catch { meta = null; }
                 }
-                if (!meta) return null;
+                const entries = detailEntries(meta);
+                if (!entries.length) return null;
                 return (
                     <div className="hr-body">
-                        <strong>Metadata</strong>
-                        <pre className="hr-pre">{typeof meta === 'string' ? meta : JSON.stringify(meta, null, 2)}</pre>
+                        <strong>Rincian perubahan</strong>
+                        <dl className="hr-detail hr-detail-meta">
+                            {entries.map((e) => (
+                                <div key={e.key}><dt>{e.label}</dt><dd>{e.value}</dd></div>
+                            ))}
+                        </dl>
                     </div>
                 );
             }}

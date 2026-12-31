@@ -1,27 +1,83 @@
 import { router, useForm } from '@inertiajs/react';
+import { Selector } from '@astryxdesign/core/Selector';
 import { useState } from 'react';
-import AdminLayout, { rupiah } from '../../layouts/AdminLayout.jsx';
+import AdminLayout, { normalizeRole, rupiah } from '../../layouts/AdminLayout.jsx';
 
-function EditEmployee({ employee, employees, offices, shifts, onDone }) {
+// Peran kanonik (domain/rbac.rs) dengan label Indonesia; nilai lama
+// admin/atasan/karyawan dinormalisasi normalizeRole saat form dibuka.
+const ROLE_OPTIONS = [
+    { value: 'employee', label: 'Karyawan' },
+    { value: 'supervisor', label: 'Atasan (Supervisor)' },
+    { value: 'manager', label: 'Manajer' },
+    { value: 'hr', label: 'HR' },
+    { value: 'owner', label: 'Pemilik (Owner)' },
+];
+
+function roleLabel(role) {
+    const canonical = normalizeRole(role);
+    return ROLE_OPTIONS.find((o) => o.value === canonical)?.label ?? role;
+}
+
+function idValue(value) {
+    return value === null || value === undefined || value === ''
+        ? null : String(value);
+}
+
+function EditEmployee({ employee, employees, offices, shifts, divisions, onDone }) {
+    const initialRole = normalizeRole(employee.role) ?? employee.role ?? 'employee';
     const form = useForm({
         name: employee.name,
         position: employee.position,
-        role: employee.role,
-        office_id: employee.office_id ?? '',
-        shift_id: employee.shift_id ?? '',
-        supervisor_id: employee.supervisor_id ?? '',
+        role: initialRole,
+        office_id: idValue(employee.office_id),
+        shift_id: idValue(employee.shift_id),
+        supervisor_id: idValue(employee.supervisor_id),
         base_salary: employee.base_salary,
-        division: employee.division ?? '',
+        division_id: idValue(employee.division_id),
         phone: employee.phone ?? '',
         address: employee.address ?? '',
     });
     const submit = (e) => {
         e.preventDefault();
+        // ID relasi dikirim angka; yang dikosongkan (atasan/divisi)
+        // dikirim null eksplisit, bukan dihilangkan.
         form.transform((data) => ({
             ...data,
-            supervisor_id: data.supervisor_id === '' ? null : Number(data.supervisor_id),
+            office_id: data.office_id === null ? null : Number(data.office_id),
+            shift_id: data.shift_id === null ? null : Number(data.shift_id),
+            supervisor_id: data.supervisor_id === null
+                ? null : Number(data.supervisor_id),
+            division_id: data.division_id === null
+                ? null : Number(data.division_id),
         }));
         form.post(`/admin/employees/${employee.id}`, { onSuccess: onDone });
+    };
+    const roleOptions = ROLE_OPTIONS.some((o) => o.value === initialRole)
+        ? ROLE_OPTIONS
+        : [...ROLE_OPTIONS, { value: String(initialRole),
+            label: String(initialRole), description: 'Nilai saat ini' }];
+    const divisionOptions = (divisions ?? []).map((d) => ({
+        value: String(d.id),
+        label: d.name,
+        description: d.code ? `Kode ${d.code}` : undefined,
+    }));
+    if (form.data.division_id !== null
+        && !divisionOptions.some((o) => o.value === form.data.division_id)) {
+        // Divisi saat ini belum ada di daftar prop: tampilkan namanya
+        // (bukan ID mentah) agar pilihan tidak tampak hilang.
+        divisionOptions.push({
+            value: form.data.division_id,
+            label: employee.division_name ?? employee.division ?? 'Divisi saat ini',
+            description: 'Divisi saat ini',
+        });
+    }
+    const errorStatus = (name) => (form.errors[name]
+        ? { type: 'error', message: form.errors[name] } : undefined);
+    const selectorProps = {
+        hasSearch: true,
+        presentation: 'adaptive',
+        width: '100%',
+        emptySearchText: 'Tidak ada hasil pencarian',
     };
     return (
         <form className="grid" onSubmit={submit}>
@@ -34,40 +90,90 @@ function EditEmployee({ employee, employees, offices, shifts, onDone }) {
                 <input value={form.data.position} onChange={(e) => form.setData('position', e.target.value)} />
             </div>
             <div className="field">
-                <label>Peran</label>
-                <select value={form.data.role} onChange={(e) => form.setData('role', e.target.value)}>
-                    <option value="karyawan">Karyawan</option>
-                    <option value="atasan">Atasan</option>
-                    <option value="admin">Admin</option>
-                </select>
+                <Selector
+                    {...selectorProps}
+                    label="Peran"
+                    isRequired
+                    options={roleOptions}
+                    value={form.data.role}
+                    searchPlaceholder="Cari peran…"
+                    placeholder="Pilih peran…"
+                    emptyText="Tidak ada pilihan peran"
+                    status={errorStatus('role')}
+                    onChange={(v) => form.setData('role', v)}
+                />
             </div>
             <div className="field">
-                <label>Kantor</label>
-                <select value={form.data.office_id} onChange={(e) => form.setData('office_id', Number(e.target.value))}>
-                    {offices.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
+                <Selector
+                    {...selectorProps}
+                    label="Kantor"
+                    isRequired
+                    options={offices.map((o) => ({
+                        value: String(o.id), label: o.name,
+                        description: o.address || undefined,
+                    }))}
+                    value={form.data.office_id ?? undefined}
+                    searchPlaceholder="Cari kantor…"
+                    placeholder="Pilih kantor…"
+                    emptyText="Belum ada kantor yang bisa dipilih"
+                    status={errorStatus('office_id')}
+                    onChange={(v) => form.setData('office_id', v)}
+                />
             </div>
             <div className="field">
-                <label>Shift</label>
-                <select value={form.data.shift_id} onChange={(e) => form.setData('shift_id', Number(e.target.value))}>
-                    {shifts.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.start_time}-{s.end_time})</option>)}
-                </select>
+                <Selector
+                    {...selectorProps}
+                    label="Shift"
+                    isRequired
+                    options={shifts.map((shift) => ({
+                        value: String(shift.id), label: shift.name,
+                        description: shift.start_time && shift.end_time
+                            ? `${shift.start_time}–${shift.end_time}` : undefined,
+                    }))}
+                    value={form.data.shift_id ?? undefined}
+                    searchPlaceholder="Cari shift…"
+                    placeholder="Pilih shift…"
+                    emptyText="Belum ada shift yang bisa dipilih"
+                    status={errorStatus('shift_id')}
+                    onChange={(v) => form.setData('shift_id', v)}
+                />
             </div>
             <div className="field">
-                <label>Atasan langsung</label>
-                <select value={form.data.supervisor_id}
-                    onChange={(e) => form.setData('supervisor_id', e.target.value)}>
-                    <option value="">Tanpa atasan</option>
-                    {employees.filter((e) => e.id !== employee.id).map((e) => (
-                        <option key={e.id} value={e.id}>
-                            {e.name} ({e.position})
-                        </option>
-                    ))}
-                </select>
+                <Selector
+                    {...selectorProps}
+                    label="Atasan langsung"
+                    description="Kosongkan bila tanpa atasan langsung."
+                    options={employees
+                        .filter((e) => e.id !== employee.id)
+                        .map((e) => ({
+                            value: String(e.id),
+                            label: e.name,
+                            description: [e.position, e.division_name ?? e.division]
+                                .filter(Boolean).join(' · ') || undefined,
+                        }))}
+                    value={form.data.supervisor_id}
+                    hasClear
+                    searchPlaceholder="Cari karyawan…"
+                    placeholder="Pilih atasan langsung…"
+                    emptyText="Belum ada karyawan yang bisa dipilih"
+                    status={errorStatus('supervisor_id')}
+                    onChange={(v) => form.setData('supervisor_id', v)}
+                />
             </div>
             <div className="field">
-                <label>Divisi</label>
-                <input value={form.data.division} onChange={(e) => form.setData('division', e.target.value)} />
+                <Selector
+                    {...selectorProps}
+                    label="Divisi"
+                    description="Kosongkan bila karyawan belum masuk divisi mana pun."
+                    options={divisionOptions}
+                    value={form.data.division_id}
+                    hasClear
+                    searchPlaceholder="Cari divisi…"
+                    placeholder="Pilih divisi…"
+                    emptyText="Belum ada divisi yang bisa dipilih"
+                    status={errorStatus('division_id')}
+                    onChange={(v) => form.setData('division_id', v)}
+                />
             </div>
             <div className="field">
                 <label>Telepon</label>
@@ -90,7 +196,7 @@ function EditEmployee({ employee, employees, offices, shifts, onDone }) {
     );
 }
 
-export default function Employees({ employees, offices, shifts }) {
+export default function Employees({ employees, offices, shifts, divisions = [] }) {
     const [editing, setEditing] = useState(null);
     const pending = employees.filter((e) => e.account_status === 'pending');
     return (
@@ -137,14 +243,17 @@ export default function Employees({ employees, offices, shifts }) {
                                     <strong>{employee.name}</strong><br />
                                     {employee.username} · {employee.position}
                                     {employee.employee_number ? <> · {employee.employee_number}</> : null}
-                                    {employee.division ? <><br />Divisi: {employee.division}</> : null}
+                                    {(employee.division_name ?? employee.division)
+                                        ? <><br />Divisi: {employee.division_name ?? employee.division}</>
+                                        : null}
                                     {employee.phone ? <><br />{employee.phone}</> : null}
-                                    {employee.role === 'admin' ? ' · Admin' : ''}
+                                    {normalizeRole(employee.role)
+                                        && normalizeRole(employee.role) !== 'employee'
+                                        ? ` · ${roleLabel(employee.role)}` : ''}
                                     {employee.account_status === 'pending'
                                         ? <><br /><span className="badge warn">Menunggu persetujuan admin</span></> : null}
                                     {employee.account_status === 'rejected'
                                         ? <><br /><span className="badge bad">Pendaftaran ditolak</span></> : null}
-                                    {employee.role === 'atasan' ? ' · Atasan' : ''}
                                     {employee.supervisor
                                         ? <><br />Atasan: {employee.supervisor.name}</>
                                         : null}
@@ -198,6 +307,7 @@ export default function Employees({ employees, offices, shifts }) {
                         employees={employees}
                         offices={offices}
                         shifts={shifts}
+                        divisions={divisions}
                         onDone={() => setEditing(null)}
                     />
                 </div>

@@ -41,8 +41,9 @@ export default function Tasks() {
                   options: PRIORITIES, default: 'normal' },
                 { name: 'deadline', label: 'Tenggat', type: 'datetime-local',
                   source: ['deadline', 'due_at'] },
-                { name: 'progress_percent', label: 'Progres (%)', type: 'number',
-                  min: 0, max: 100, default: 0, modes: ['edit'] },
+                { name: 'progress_percent', label: 'Progres', type: 'slider',
+                  min: 0, max: 100, step: 1, default: 0, modes: ['edit'],
+                  formatValue: (v) => `${v}%` },
                 { name: 'status', label: 'Status', type: 'select', options: STATUSES,
                   default: 'todo', modes: ['edit'] },
             ]}

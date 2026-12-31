@@ -6,7 +6,9 @@ import { Dialog } from '@astryxdesign/core/Dialog';
 import { Drawer } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Pagination } from '@astryxdesign/core/Pagination';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
+import { Slider } from '@astryxdesign/core/Slider';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import AdminLayout, { canRole, rupiah, useCurrentUser } from '../../layouts/AdminLayout.jsx';
 
@@ -40,18 +42,229 @@ const STATUS_VARIANT = {
     overdue: 'error', expired: 'error',
 };
 
-// Kunci row yang tidak ditampilkan mentah di detail (duplikat/berkas
-// privat/JSON mentah yang sudah dirender halaman).
+// Kunci row yang tidak ditampilkan mentah di detail: JSON mentah,
+// berkas privat, penanda internal, dan judul yang sudah jadi kolom/
+// judul sheet. Selain daftar ini, semua *_id (nama pasangannya yang
+// ditampilkan), *_json, dan *_path juga disembunyikan di
+// isHiddenDetailKey — admin tidak pernah melihat ID mentah selain
+// ID utama data.
 const DETAIL_HIDE = new Set([
     'file_path', 'attachment_path', 'evidence_path', 'components_json',
-    'questions_json', 'metadata_json', 'can_approve', 'title',
+    'questions_json', 'metadata', 'metadata_json', 'can_approve',
+    'decision', 'decision_label', 'approved_by_label', 'paid_by_label',
+    'title', 'components', 'questions', 'body',
 ]);
+
+const ROLE_LABELS = {
+    owner: 'Pemilik (Owner)', admin: 'Pemilik (Owner)', hr: 'HR',
+    hrd: 'HR', manager: 'Manajer', manajer: 'Manajer',
+    supervisor: 'Atasan (Supervisor)', atasan: 'Atasan (Supervisor)',
+    employee: 'Karyawan', karyawan: 'Karyawan',
+};
+
+const ENTITY_LABELS = {
+    task: 'Tugas', division: 'Divisi', announcement: 'Pengumuman',
+    document: 'Dokumen', reimbursement: 'Reimbursement', asset: 'Aset',
+    asset_loan: 'Peminjaman aset', survey: 'Survei',
+    survey_response: 'Respons survei', payslip: 'Slip gaji',
+    employee: 'Karyawan', user: 'Karyawan', wfh: 'WFH',
+    approval: 'Persetujuan', attendance: 'Absensi', office: 'Kantor',
+    shift: 'Shift', holiday: 'Hari libur', scheduler: 'Penjadwal',
+    system: 'Sistem', role: 'Peran', leave: 'Cuti/izin',
+    overtime: 'Lembur',
+};
+
+const DETAIL_LABELS = {
+    created_at: 'Dibuat', updated_at: 'Diubah', deleted_at: 'Dihapus',
+    actor_name: 'Pelaku', actor_position: 'Jabatan pelaku',
+    user_name: 'Karyawan', employee_name: 'Karyawan',
+    assignee_name: 'Penanggung jawab', division_name: 'Divisi',
+    division: 'Divisi', supervisor_name: 'Atasan langsung',
+    borrower_name: 'Dipinjam oleh', creator_name: 'Penulis',
+    author_name: 'Penulis', created_by_name: 'Dibuat oleh',
+    approved_by_name: 'Disetujui oleh', rejected_by_name: 'Ditolak oleh',
+    paid_by_name: 'Dibayar oleh', entity_type: 'Jenis data',
+    action: 'Aksi', status: 'Status', old_status: 'Status lama',
+    new_status: 'Status baru', note: 'Catatan', notes: 'Catatan',
+    description: 'Deskripsi', reason: 'Alasan', name: 'Nama',
+    title: 'Judul', code: 'Kode', category: 'Kategori',
+    condition: 'Kondisi', priority: 'Prioritas', period: 'Periode',
+    amount: 'Nominal', gross_amount: 'Bruto',
+    deduction_amount: 'Potongan', net_amount: 'Netto',
+    pay_date: 'Tanggal bayar', published_at: 'Diterbitkan',
+    issued_at: 'Diterbitkan', expires_at: 'Berakhir',
+    starts_at: 'Mulai', ends_at: 'Berakhir',
+    start_date: 'Tanggal mulai', end_date: 'Tanggal selesai',
+    deadline: 'Tenggat', due_at: 'Tenggat',
+    progress_percent: 'Progres', audience: 'Audiens',
+    pinned: 'Disematkan', anonymous: 'Anonim',
+    member_count: 'Jumlah anggota', response_count: 'Jumlah respons',
+    filename: 'Nama berkas', attachment_name: 'Nama bukti',
+    position: 'Jabatan', role: 'Peran', old_role: 'Peran lama',
+    new_role: 'Peran baru', email: 'Email', phone: 'Telepon',
+    address: 'Alamat', base_salary: 'Gaji pokok',
+    office_name: 'Kantor', shift_name: 'Shift',
+    location_note: 'Catatan lokasi', expense_date: 'Tanggal biaya',
+    paid_at: 'Dibayar pada', borrowed_at: 'Dipinjam pada',
+    returned_at: 'Dikembalikan pada', completed_at: 'Selesai pada',
+    decided_at: 'Diputuskan pada', approved_at: 'Disetujui pada',
+    rejected_at: 'Ditolak pada', employee_number: 'Nomor karyawan',
+    username: 'Nama pengguna', serial_number: 'Nomor seri',
+    count: 'Jumlah', from: 'Dari', to: 'Menjadi',
+    previous: 'Sebelumnya', current: 'Sekarang',
+};
+
+const MONTHS = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli',
+    'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+export function monthYearLabel(value) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(value ?? ''));
+    if (!m) return value ?? '-';
+    return `${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+function humanizeKey(key) {
+    const text = String(key ?? '').replace(/_/g, ' ').trim();
+    return text ? text[0].toUpperCase() + text.slice(1) : '-';
+}
+
+export function entityTypeLabel(value) {
+    return ENTITY_LABELS[value] ?? humanizeKey(value);
+}
+
+function actionLabel(value) {
+    const verbs = {
+        create: 'Dibuat', created: 'Dibuat', update: 'Diubah',
+        updated: 'Diubah', delete: 'Dihapus', deleted: 'Dihapus',
+        approve: 'Disetujui', approved: 'Disetujui',
+        reject: 'Ditolak', rejected: 'Ditolak',
+        publish: 'Diterbitkan', pin: 'Disematkan',
+        loan: 'Dipinjamkan', return: 'Dikembalikan',
+        complete: 'Diselesaikan', issue: 'Diterbitkan',
+        pay: 'Dibayar', registration: 'Pendaftaran',
+    };
+    return String(value).split('.')
+        .map((part) => ENTITY_LABELS[part] ?? verbs[part] ?? humanizeKey(part))
+        .join(' · ');
+}
 
 export function statusLabel(statuses, value) {
     return statuses?.find(([v]) => v === value)?.[1]
-        ?? ({ disetujui: 'Disetujui', ditolak: 'Ditolak', paid: 'Sudah dibayar',
-              published: 'Terbit', issued: 'Terbit', pending: 'Menunggu' })[value]
+        ?? ({ disetujui: 'Disetujui', ditolak: 'Ditolak',
+              paid: 'Sudah dibayar', published: 'Terbit', issued: 'Terbit',
+              pending: 'Menunggu', draft: 'Draf', todo: 'Belum mulai',
+              in_progress: 'Berjalan', submitted: 'Menunggu review',
+              done: 'Selesai', available: 'Tersedia',
+              borrowed: 'Dipinjam', maintenance: 'Perawatan',
+              retired: 'Pensiun/rusak', active: 'Aktif',
+              inactive: 'Nonaktif', archived: 'Arsip',
+              verified: 'Terverifikasi', approved: 'Disetujui',
+              rejected: 'Ditolak', cancelled: 'Dibatalkan',
+              closed: 'Ditutup', overdue: 'Terlambat',
+              expired: 'Kedaluwarsa' })[value]
         ?? value ?? '-';
+}
+
+function isHiddenDetailKey(key) {
+    return DETAIL_HIDE.has(key)
+        || key.endsWith('_id') || key.endsWith('_json')
+        || key.endsWith('_path')
+        || /(password|token|secret|hash)/.test(key);
+}
+
+function isEmptyDetailValue(value) {
+    return value === null || value === undefined || value === ''
+        || value === false
+        || (Array.isArray(value) && value.length === 0)
+        || (typeof value === 'object' && !Array.isArray(value)
+            && Object.keys(value).length === 0);
+}
+
+// Nilai detail manusiawi: boolean Ya/Tidak, uang Rupiah, tanggal
+// ringkas, enum diterjemahkan, objek/array jadi daftar label:nilai
+// (null/false/internal dilewati) — tidak pernah JSON mentah.
+function detailValue(key, value, statuses) {
+    if (typeof value === 'boolean') return value ? 'Ya' : 'Tidak';
+    if (Array.isArray(value)) {
+        if (value.every((v) => v === null || typeof v !== 'object')) {
+            return value.filter((v) => v !== null && v !== '').join(', ');
+        }
+        const items = value
+            .map((item) => (item && typeof item === 'object'
+                ? detailEntries(item, statuses) : []))
+            .filter((entries) => entries.length > 0);
+        if (!items.length) return '-';
+        return (
+            <ul className="hr-detail-nested">
+                {items.map((entries, i) => (
+                    <li key={i}>
+                        {entries.map((e) => (
+                            <div key={e.key}><strong>{e.label}:</strong> {e.value}</div>
+                        ))}
+                    </li>
+                ))}
+            </ul>
+        );
+    }
+    if (value && typeof value === 'object') {
+        const entries = detailEntries(value, statuses);
+        if (!entries.length) return '-';
+        return (
+            <ul className="hr-detail-nested">
+                {entries.map((e) => (
+                    <li key={e.key}><strong>{e.label}:</strong> {e.value}</li>
+                ))}
+            </ul>
+        );
+    }
+    if (typeof value === 'number') {
+        if (key === 'progress_percent' || key.endsWith('_percent')) return `${value}%`;
+        if (/(^|_)(amount|salary|price|total|cost)$/.test(key)) return rupiah(value);
+        return new Intl.NumberFormat('id-ID').format(value);
+    }
+    const text = String(value);
+    if (key === 'entity_type') return entityTypeLabel(text);
+    if (key === 'action') return actionLabel(text);
+    if (key === 'role' || key === 'old_role' || key === 'new_role') {
+        return ROLE_LABELS[text] ?? humanizeKey(text);
+    }
+    if (key === 'status' || key === 'old_status' || key === 'new_status') {
+        return statusLabel(statuses, text);
+    }
+    if (key === 'priority') {
+        return { low: 'Rendah', normal: 'Normal', high: 'Tinggi', urgent: 'Mendesak' }[text]
+            ?? humanizeKey(text);
+    }
+    if (key === 'condition') return humanizeKey(text);
+    if (key === 'audience') {
+        return { all: 'Semua karyawan', division: 'Divisi tertentu' }[text]
+            ?? humanizeKey(text);
+    }
+    if (key === 'period') return monthYearLabel(text);
+    if (key.endsWith('_at') || key === 'deadline'
+        || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text)) {
+        return text.slice(0, 16).replace('T', ' ');
+    }
+    if (key.endsWith('_date') || key === 'pay_date') return text.slice(0, 10);
+    return text;
+}
+
+// Entri detail dari objek row/metadata: kunci internal (*_id,
+// *_json, metadata, can_approve, decision mentah, *_path) dan nilai
+// null/kosong/false dilewati; label Bahasa Indonesia. Dipakai
+// DetailView dan rincian perubahan audit.
+export function detailEntries(obj, statuses) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
+    return Object.entries(obj)
+        .filter(([k, v]) => !isHiddenDetailKey(k) && !isEmptyDetailValue(v))
+        .map(([k, v]) => ({
+            key: k,
+            label: DETAIL_LABELS[k]
+                ?? humanizeKey(k.endsWith('_name') ? k.slice(0, -5) : k),
+            value: detailValue(k, v, statuses),
+        }));
 }
 
 function cellValue(row, col) {
@@ -74,7 +287,19 @@ function formatCell(row, col, statuses) {
         return <Badge variant={STATUS_VARIANT[v] ?? 'neutral'} label={statusLabel(statuses, v)} />;
     }
     if (col.type === 'percent') return `${v}%`;
-    if (typeof v === 'object') return JSON.stringify(v);
+    if (col.type === 'period') return monthYearLabel(v);
+    const key = Array.isArray(col.key) ? col.key[0] : col.key;
+    if (key === 'entity_type') return entityTypeLabel(v);
+    if (key === 'action') return actionLabel(v);
+    if (key === 'role' || key === 'old_role' || key === 'new_role') {
+        return ROLE_LABELS[v] ?? humanizeKey(v);
+    }
+    if (typeof v === 'object') {
+        const parts = detailEntries(v, statuses)
+            .map((e) => (typeof e.value === 'string' ? `${e.label}: ${e.value}` : ''))
+            .filter(Boolean);
+        return parts.length ? parts.join('; ') : '-';
+    }
     return String(v);
 }
 
@@ -133,15 +358,24 @@ async function loadPicker(kind) {
             // diterima cookie admin oleh require_auth backend.
             const { res, body } = await api('/api/chat/contacts');
             if (res.ok) {
-                options = (body?.contacts ?? []).map((c) => [
-                    c.id,
-                    [c.name, c.position, c.division].filter(Boolean).join(' · '),
-                ]);
+                options = (body?.contacts ?? []).map((c) => ({
+                    value: String(c.id),
+                    label: c.name,
+                    description: [c.position, c.division].filter(Boolean).join(' · ')
+                        || undefined,
+                }));
             }
         } else if (kind === 'division') {
             const { res, body } = await api('/api/hr/divisions?per_page=200&page=1');
             if (res.ok) {
-                options = (body?.data ?? body?.items ?? []).map((d) => [d.id, d.name]);
+                options = (body?.data ?? body?.items ?? []).map((d) => ({
+                    value: String(d.id),
+                    label: d.name,
+                    description: [
+                        d.code ? `Kode ${d.code}` : null,
+                        d.supervisor_name ? `Kepala: ${d.supervisor_name}` : null,
+                    ].filter(Boolean).join(' · ') || undefined,
+                }));
             }
         }
     } catch { /* picker kosong -> pesan jujur di form */ }
@@ -206,6 +440,11 @@ function fieldInitial(field, row) {
     if (value === undefined) value = field.default;
     if (field.type === 'questions') return questionsToText(row) || (value ?? '');
     if (field.type === 'checkbox') return value === true || value === 1 || value === '1';
+    if (field.type === 'slider') {
+        const n = Number(value ?? field.min ?? 0);
+        return Math.min(field.max ?? 100,
+            Math.max(field.min ?? 0, Number.isNaN(n) ? (field.min ?? 0) : n));
+    }
     if (field.type === 'datetime-local' && value) return String(value).slice(0, 16).replace(' ', 'T');
     if (field.type === 'date' && value) return String(value).slice(0, 10);
     return value ?? '';
@@ -458,16 +697,24 @@ export default function HrResourcePage(config) {
                         />
                     </div>
                     {statuses.length > 0 ? (
-                        <label className="hr-filter">
-                            <span>{filterLabel}</span>
-                            <select value={status}
-                                onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-                                <option value="">Semua</option>
-                                {statuses.map(([v, label]) => (
-                                    <option key={v} value={v}>{label}</option>
-                                ))}
-                            </select>
-                        </label>
+                        <div className="hr-filter">
+                            <Selector
+                                label={filterLabel}
+                                options={statuses.map(([v, label]) => ({
+                                    value: String(v), label,
+                                }))}
+                                value={status || null}
+                                hasClear
+                                hasSearch={statuses.length > 8}
+                                searchPlaceholder={`Cari ${filterLabel.toLowerCase()}…`}
+                                placeholder="Semua"
+                                emptyText="Tidak ada pilihan"
+                                emptySearchText="Tidak ada hasil pencarian"
+                                presentation="adaptive"
+                                width="100%"
+                                onChange={(v) => { setStatus(v ?? ''); setPage(1); }}
+                            />
+                        </div>
                     ) : null}
                     <Button label="Muat ulang" variant="ghost" onClick={load}
                         isLoading={state === 'loading'} />
@@ -713,9 +960,11 @@ function ConfirmForm({ confirm, title, note, setNote, busy, error, onCancel, onC
         const payload = {};
         actionFields.forEach((f) => {
             let v = values[f.name] ?? '';
-            if (f.type === 'employee' || f.type === 'division' || f.type === 'number') {
-                v = v === '' ? null : Number(v);
+            if (f.type === 'employee' || f.type === 'division'
+                || f.type === 'number' || f.type === 'slider') {
+                v = v === '' || v === null || v === undefined ? null : Number(v);
             }
+            if (f.type === 'select' && v === null) v = '';
             if (f.required && (v === '' || v === null)) errs[f.name] = `${f.label} wajib dipilih/diisi.`;
             if (v !== '' && v !== null && v !== undefined) payload[f.name] = v;
         });
@@ -756,10 +1005,31 @@ function ConfirmForm({ confirm, title, note, setNote, busy, error, onCancel, onC
 
 function DetailView({ row, columns, statuses, extra, onClose }) {
     const known = new Set(columns.flatMap((c) => (Array.isArray(c.key) ? c.key : [c.key])));
-    const rest = Object.entries(row ?? {})
-        .filter(([k, v]) => !known.has(k) && k !== 'id' && !DETAIL_HIDE.has(k)
-            && v !== null && v !== undefined && v !== '');
     const decision = row?.decision_label ?? row?.approved_by_label ?? null;
+    // Kolom yang sama dengan tabel, kecuali kunci internal/ID mentah
+    // dan label keputusan yang sudah jadi banner di atas; nilai
+    // kosong/null/false tidak ditampilkan di detail.
+    const columnEntries = columns.flatMap((c) => {
+        const keys = Array.isArray(c.key) ? c.key : [c.key];
+        if (keys.every((k) => k === 'id' || isHiddenDetailKey(k))) return [];
+        if (keys.some((k) => ['decision_label', 'approved_by_label',
+            'paid_by_label'].includes(k))) return [];
+        if (isEmptyDetailValue(cellValue(row, c))) return [];
+        return [{ key: c.label, label: c.label, value: formatCell(row, c, statuses) }];
+    });
+    const columnValues = new Set(
+        columns.map((c) => cellValue(row, c))
+            .filter((v) => v !== null && typeof v !== 'object')
+            .map(String),
+    );
+    const restObj = Object.fromEntries(
+        Object.entries(row ?? {}).filter(([k]) => !known.has(k) && k !== 'id'),
+    );
+    // Nama yang sudah tampil sebagai kolom tidak diulang dari kunci
+    // *_name lain; *_id/metadata/*_json disaring detailEntries.
+    const rest = detailEntries(restObj, statuses)
+        .filter((e) => !(e.key.endsWith('_name')
+            && columnValues.has(String(row?.[e.key]))));
     return (
         <div className="hr-sheet">
             <h2>Detail</h2>
@@ -769,14 +1039,11 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
             ) : null}
             <dl className="hr-detail">
                 <div><dt>ID</dt><dd>{row?.id ?? '-'}</dd></div>
-                {columns.map((c) => (
-                    <div key={c.label}><dt>{c.label}</dt><dd>{formatCell(row, c, statuses)}</dd></div>
+                {columnEntries.map((e) => (
+                    <div key={e.key}><dt>{e.label}</dt><dd>{e.value}</dd></div>
                 ))}
-                {rest.map(([k, v]) => (
-                    <div key={k}>
-                        <dt>{k}</dt>
-                        <dd>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
-                    </div>
+                {rest.map((e) => (
+                    <div key={e.key}><dt>{e.label}</dt><dd>{e.value}</dd></div>
                 ))}
             </dl>
             {extra ? extra(row) : null}
@@ -787,39 +1054,155 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
     );
 }
 
+// Opsi field ([nilai,label] atau objek) -> opsi Selector Astryx.
+// Nilai lama di luar daftar (mis. kategori aset bebas sebelum ada
+// daftar kategori) tetap ditambahkan sebagai opsi agar tidak hilang
+// saat edit; untuk picker ID labelnya generik, bukan ID mentah.
+function toSelectorOptions(options, current, legacyLabel = null) {
+    const opts = (options ?? []).map((o) => (Array.isArray(o)
+        ? { value: String(o[0]), label: String(o[1] ?? o[0]) }
+        : {
+            value: String(o.value),
+            label: String(o.label ?? o.value),
+            ...(o.description ? { description: o.description } : {}),
+        }));
+    if (current !== null && current !== undefined && current !== ''
+        && !opts.some((o) => o.value === String(current))) {
+        opts.push(legacyLabel
+            ? { value: String(current), label: legacyLabel,
+                description: 'Tidak ada di daftar aktif' }
+            : { value: String(current), label: String(current),
+                description: 'Nilai saat ini' });
+    }
+    return opts;
+}
+
+// Periode YYYY-MM dipilih lewat dua Selector (bulan nama Indonesia +
+// tahun -2..+2 dari tahun nilai awal/tahun berjalan), bukan ketik
+// manual. Belum lengkap = nilai kosong agar validasi wajib jalan.
+function PeriodInput({ field: f, value, error, onChange }) {
+    const parsed = /^(\d{4})-(\d{2})$/.exec(String(value ?? ''));
+    const [month, setMonth] = useState(parsed ? parsed[2] : '');
+    const [year, setYear] = useState(parsed ? parsed[1] : '');
+    const baseYear = parsed ? Number(parsed[1]) : new Date().getFullYear();
+    const years = [-2, -1, 0, 1, 2].map((d) => String(baseYear + d));
+    if (year && !years.includes(year)) years.push(year);
+    years.sort();
+    const emit = (m, y) => onChange(m && y ? `${y}-${m}` : '');
+    return (
+        <div className="field">
+            <span>{f.label}{f.required ? ' *' : ''}</span>
+            <div className="hr-period-grid">
+                <Selector
+                    label="Bulan"
+                    options={MONTHS.map((name, i) => ({
+                        value: String(i + 1).padStart(2, '0'), label: name,
+                    }))}
+                    value={month || null}
+                    hasClear
+                    placeholder="Pilih bulan…"
+                    emptyText="Tidak ada pilihan bulan"
+                    emptySearchText="Tidak ada hasil pencarian"
+                    presentation="adaptive"
+                    width="100%"
+                    onChange={(v) => { setMonth(v ?? ''); emit(v ?? '', year); }}
+                />
+                <Selector
+                    label="Tahun"
+                    options={years.map((y) => ({ value: y, label: y }))}
+                    value={year || null}
+                    hasClear
+                    placeholder="Pilih tahun…"
+                    emptyText="Tidak ada pilihan tahun"
+                    emptySearchText="Tidak ada hasil pencarian"
+                    presentation="adaptive"
+                    width="100%"
+                    onChange={(v) => { setYear(v ?? ''); emit(month, v ?? ''); }}
+                />
+            </div>
+            {f.hint ? <small className="hr-hint">{f.hint}</small> : null}
+            {error ? <small className="hr-field-error" role="alert">{error}</small> : null}
+        </div>
+    );
+}
+
 function FieldInput({ field: f, value, error, onChange }) {
     const pickerKind = f.type === 'employee' || f.type === 'division' ? f.type : null;
     const pickerOptions = usePicker(pickerKind);
     const id = `hr-${f.name}`;
+    if (f.type === 'period') {
+        return <PeriodInput field={f} value={value} error={error} onChange={onChange} />;
+    }
+    if (f.type === 'slider') {
+        const min = f.min ?? 0;
+        const max = f.max ?? 100;
+        const numeric = Math.min(max, Math.max(min, Number(value) || 0));
+        return (
+            <div className="field">
+                <Slider
+                    label={f.label}
+                    value={numeric}
+                    min={min}
+                    max={max}
+                    step={f.step ?? 1}
+                    formatValue={f.formatValue}
+                    valueDisplay="text"
+                    width="100%"
+                    status={error ? { type: 'error', message: error } : undefined}
+                    onChange={(v) => onChange(v)}
+                />
+                {f.hint ? <small className="hr-hint">{f.hint}</small> : null}
+            </div>
+        );
+    }
+    if (f.type === 'select' || pickerKind) {
+        const options = toSelectorOptions(
+            pickerKind ? (pickerOptions ?? []) : (f.options ?? []),
+            value,
+            pickerKind ? 'Pilihan saat ini' : null,
+        );
+        const pickerNoun = f.type === 'employee' ? 'karyawan' : 'divisi';
+        return (
+            <div className="field">
+                <Selector
+                    label={f.label}
+                    isRequired={!!f.required}
+                    options={options}
+                    value={value === '' || value === null || value === undefined
+                        ? null : String(value)}
+                    hasClear
+                    hasSearch={pickerKind ? true : options.length > 8}
+                    searchPlaceholder={pickerKind
+                        ? `Cari ${pickerNoun}…` : 'Cari…'}
+                    placeholder={pickerKind
+                        ? `Pilih ${pickerNoun}…`
+                        : `Pilih ${f.label.toLowerCase()}…`}
+                    emptyText={pickerKind
+                        ? `Belum ada ${pickerNoun} yang bisa dipilih`
+                        : 'Tidak ada pilihan'}
+                    emptySearchText="Tidak ada hasil pencarian"
+                    presentation="adaptive"
+                    isLoading={pickerKind ? pickerOptions === null : false}
+                    status={error ? { type: 'error', message: error } : undefined}
+                    width="100%"
+                    onChange={(v) => onChange(v)}
+                />
+                {f.hint ? <small className="hr-hint">{f.hint}</small> : null}
+                {pickerKind && pickerOptions !== null && pickerOptions.length === 0 ? (
+                    <small className="hr-field-error">
+                        Daftar {pickerNoun} tidak bisa dimuat dari server;
+                        periksa sesi/koneksi lalu buka ulang form ini.
+                    </small>
+                ) : null}
+            </div>
+        );
+    }
     let control;
     if (f.type === 'textarea' || f.type === 'questions') {
         control = (
             <textarea id={id} rows={f.rows ?? 4} value={value ?? ''}
                 placeholder={f.placeholder ?? (f.type === 'questions' ? 'Satu pertanyaan per baris' : '')}
                 onChange={(e) => onChange(e.target.value)} />
-        );
-    } else if (f.type === 'select' || pickerKind) {
-        const options = pickerKind ? (pickerOptions ?? []) : (f.options ?? []);
-        control = (
-            <>
-                <select id={id} value={value ?? ''} disabled={pickerKind && pickerOptions === null}
-                    onChange={(e) => onChange(e.target.value)}>
-                    <option value="">
-                        {pickerKind && pickerOptions === null
-                            ? 'Memuat daftar...'
-                            : f.emptyLabel ?? '— pilih —'}
-                    </option>
-                    {options.map(([v, label]) => (
-                        <option key={v} value={v}>{label}</option>
-                    ))}
-                </select>
-                {pickerKind && pickerOptions !== null && pickerOptions.length === 0 ? (
-                    <small className="hr-field-error">
-                        Daftar {f.type === 'employee' ? 'karyawan' : 'divisi'} tidak bisa
-                        dimuat dari server; periksa sesi/koneksi lalu buka ulang form ini.
-                    </small>
-                ) : null}
-            </>
         );
     } else if (f.type === 'checkbox') {
         control = (
@@ -894,11 +1277,15 @@ function ResourceForm({ fields, initial, mode, busy, serverError, submitLabel, o
                 }
                 continue;
             }
-            if (f.type === 'number' || f.type === 'money'
+            if (f.type === 'number' || f.type === 'money' || f.type === 'slider'
                 || f.type === 'employee' || f.type === 'division') {
                 v = v === '' || v === null || v === undefined ? null : Number(v);
                 if (v !== null && Number.isNaN(v)) errs[f.name] = `${f.label} harus angka.`;
             }
+            // Selector yang dikosongkan bernilai null; picker relasi
+            // dikirim null eksplisit, select biasa tetap '' seperti
+            // form lama agar kontrak backend tidak berubah.
+            if (f.type === 'select' && v === null) v = '';
             if (f.type === 'questions') v = textToQuestions(v, initial);
             if (typeof v === 'string') v = v.trim();
 
