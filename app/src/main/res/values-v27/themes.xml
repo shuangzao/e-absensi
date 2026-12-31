@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Absensi" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.Absensi" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
@@ -13,6 +13,7 @@
         <item name="colorSurfaceVariant">@color/surface2</item>
         <item name="colorOutline">@color/hairline</item>
         <item name="materialButtonStyle">@style/Widget.Absensi.Button</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.Absensi.BottomSheet</item>
     </style>
     <!-- Splash API: logo di tengah, lalu masuk tema utama. -->
     <style name="Theme.Absensi.Splash" parent="Theme.SplashScreen">
