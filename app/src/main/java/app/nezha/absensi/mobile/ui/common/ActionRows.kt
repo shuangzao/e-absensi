@@ -14,11 +14,20 @@ object ActionRows {
         status: String? = null,
         approveLabel: String? = null, rejectLabel: String? = null,
         onApprove: (() -> Unit)? = null, onReject: (() -> Unit)? = null,
-        onClick: (() -> Unit)? = null, selected: Boolean? = null
+        onClick: (() -> Unit)? = null, selected: Boolean? = null, compact: Boolean = false
     ) {
         val row = ItemActionBinding.inflate(
             LayoutInflater.from(container.context), container, false)
         row.icon.setImageResource(icon)
+        if (compact) {
+            val d = container.resources.displayMetrics.density
+            row.icon.layoutParams = row.icon.layoutParams.apply {
+                width = (28 * d).toInt(); height = (28 * d).toInt()
+            }
+            row.icon.setPadding((5*d).toInt(), (5*d).toInt(), (5*d).toInt(), (5*d).toInt())
+            row.root.setPadding((12*d).toInt(), (10*d).toInt(), (12*d).toInt(), (10*d).toInt())
+            (row.root.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = (6*d).toInt()
+        }
         row.title.text = title
         row.subtitle.text = subtitle
         row.subtitle.isVisible = subtitle.isNotBlank()
