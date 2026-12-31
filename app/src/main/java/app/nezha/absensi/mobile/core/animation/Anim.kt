@@ -10,7 +10,9 @@ import android.view.animation.PathInterpolator
  * durasi pendek konsisten, hanya elemen yang disentuh yang bergerak.
  */
 object Anim {
-    private val easeOut = PathInterpolator(0.2f, 0f, 0f, 1f)
+    /** Kurva tunggal semua animasi, termasuk shared element masuk/kembali. */
+    val EASE_OUT = PathInterpolator(0.2f, 0f, 0f, 1f)
+    private val easeOut get() = EASE_OUT
     fun press(view: View) {
         view.animate().cancel()
         view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90)

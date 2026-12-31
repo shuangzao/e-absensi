@@ -244,15 +244,25 @@ import kotlinx.coroutines.launch
             if (isToday) append(", hari ini")
             if (holiday != null) append(", libur: ${holiday.name}")
         }
+        if (holiday != null) {
+            // Nama deterministik sel kalender (beda dari baris daftar
+            // supaya tidak ada dua target bernama sama).
+            val transition = "detail_holiday_grid_${holiday.id}_${holiday.date}"
+            cell.transitionName = transition
+            cell.tag = transition
+        }
         cell.setOnClickListener { view ->
-            Anim.press(view)
             selectedDay = day
-            renderGrid()
             if (holiday != null) {
+                // JANGAN renderGrid() dulu: itu membangun ulang grid dan
+                // view sumber shared element jadi terlepas dari layar.
+                // Ring pilihan digambar saat kembali (view dibuat ulang).
                 binding.selectedInfo.text =
                     "${Format.dateLong(holiday.date)} · ${holiday.name}"
                 openDetail(holiday, view)
             } else {
+                Anim.press(view)
+                renderGrid()
                 val cal = (viewModel.month.clone() as Calendar).apply {
                     set(Calendar.DAY_OF_MONTH, day)
                 }
@@ -274,7 +284,7 @@ import kotlinx.coroutines.launch
             return
         }
         binding.rows.removeAllViews()
-        list.forEachIndexed { index, holiday ->
+        list.forEach { holiday ->
             ActionRows.add(
                 binding.rows, R.drawable.ic3d_holiday,
                 holiday.name,
@@ -285,8 +295,11 @@ import kotlinx.coroutines.launch
                 status = holidayTypeLabel(holiday.type),
                 onClick = { /* diganti di bawah dengan view sumber */ })
             val row = binding.rows.getChildAt(binding.rows.childCount - 1)
+            val transition = "detail_holiday_row_${holiday.id}_${holiday.date}"
+            row.transitionName = transition
+            row.tag = transition
             row.setOnClickListener { view ->
-                Anim.press(view); openDetail(holiday, view, index)
+                openDetail(holiday, view)
             }
         }
         if (list.isEmpty()) binding.empty.showEmptyState(
@@ -295,8 +308,11 @@ import kotlinx.coroutines.launch
         else binding.empty.hideEmptyState()
     }
 
-    private fun openDetail(holiday: Holiday, source: View, index: Int = 0) {
-        val transition = "detail_holiday_${holiday.id}_${holiday.date}_$index"
+    private fun openDetail(holiday: Holiday, source: View) {
+        // Nama mengikuti view sumbernya (sel grid / baris daftar),
+        // supaya arah kembali menyusut ke view yang sama persis.
+        val transition = source.tag as? String
+            ?: "detail_holiday_row_${holiday.id}_${holiday.date}"
         val detail = DetailFragment.newInstance(
             transitionName = transition,
             kind = "DETAIL LIBUR",

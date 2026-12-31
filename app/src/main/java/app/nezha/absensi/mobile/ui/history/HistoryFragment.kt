@@ -39,7 +39,9 @@ import kotlinx.coroutines.launch
         _binding = FragmentHistoryBinding.inflate(inflater, container, false); return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        Anim.enter(binding.root)
+        // Kembali dari detail: kartu menyusut pulang, halaman diam.
+        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this))
+            Anim.enter(binding.root)
         binding.list.layoutManager = LinearLayoutManager(requireContext())
         binding.list.adapter = adapter
         binding.swipe.setColorSchemeResources(R.color.accent)
@@ -108,7 +110,7 @@ import kotlinx.coroutines.launch
         }
     }
     private fun openDetail(item: AttendanceRecord, view: View, position: Int) {
-        val transition = "detail_attendance_${item.id}_$position"
+        val transition = "detail_attendance_${item.id}_${item.date}"
         val breakMinutes = item.breakMinutes
             ?: Format.minutesBetween(item.breakStart, item.breakEnd)
         val detail = DetailFragment.newInstance(

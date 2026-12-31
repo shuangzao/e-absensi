@@ -160,7 +160,10 @@ import kotlinx.coroutines.launch
                                 binding.errorBox.isVisible = false
                                 if (!binding.content.isVisible) {
                                     binding.content.isVisible = true
-                                    Anim.enter(binding.content)
+                                    // Kembali dari halaman shared element:
+                                    // kartu menyusut pulang, isi diam.
+                                    if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this@HomeFragment))
+                                        Anim.enter(binding.content)
                                 }
                                 render(ui.data)
                             }

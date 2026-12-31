@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
         _binding = FragmentProfileBinding.inflate(inflater, container, false); return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        Anim.enter(binding.root)
+        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this)) Anim.enter(binding.root)
         // Kartu profil overlay di FrameLayout header yang sama dengan hero
         // (layout). JANGAN bringToFront(): di LinearLayout itu memindahkan
         // kartu jadi anak terakhir sehingga kartu turun ke bawah menu.
@@ -156,8 +156,10 @@ import kotlinx.coroutines.launch
                             if (!binding.content.isVisible) {
                                 binding.content.isVisible = true
                                 binding.profileCard.isVisible = true
-                                Anim.enter(binding.profileCard)
-                                Anim.enter(binding.content)
+                                if (!app.nezha.absensi.mobile.ui.common.SharedTransition.isReturningTo(this@ProfileFragment)) {
+                                    Anim.enter(binding.profileCard)
+                                    Anim.enter(binding.content)
+                                }
                             }
                             binding.profileCard.isVisible = true
                             val (user, dash) = ui.data

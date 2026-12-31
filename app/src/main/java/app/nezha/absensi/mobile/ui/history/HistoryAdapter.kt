@@ -4,7 +4,6 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import app.nezha.absensi.mobile.R
-import app.nezha.absensi.mobile.core.animation.Anim
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.AttendanceRecord
 import androidx.core.view.isVisible
@@ -74,8 +73,14 @@ class HistoryAdapter(
                 "${Format.timeOf(item.breakEnd)} · " +
                 Format.breakDurationText(breakMinutes, item.breakStart, item.breakEnd)
         }
+        // Nama shared element deterministik per item: saat kembali dari
+        // detail, baris yang sama ketemu lagi walau view dibuat ulang
+        // atau posisi berubah karena filter.
+        val transition = "detail_attendance_${item.id}_${item.date}"
+        b.root.transitionName = transition
+        b.root.tag = transition
         b.root.setOnClickListener { view ->
-            Anim.press(view); onClick(item, view, position)
+            onClick(item, view, position)
         }
         Granular.enterIfNew(b.root.parent as? android.view.View ?: b.root,
             "hist-${item.id}-${item.date}", b.root,

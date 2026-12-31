@@ -33,8 +33,9 @@ class DetailFragment : Fragment() {
     override fun onViewCreated(view: View, state: Bundle?) {
         val args = requireArguments()
         // Target shared element: root detail memakai nama unik yang sama
-        // dengan kartu sumber.
-        binding.detailRoot.transitionName = args.getString(ARG_TRANSITION)
+        // dengan kartu sumber; transisi ditahan sampai root ter-layout.
+        val shared = app.nezha.absensi.mobile.ui.common.SharedTransition
+            .apply(this, binding.detailRoot)
         binding.back.setOnClickListener {
             Anim.press(it); parentFragmentManager.popBackStack()
         }
@@ -93,14 +94,18 @@ class DetailFragment : Fragment() {
                 Anim.press(it); respondSwap(swapId, false)
             }
         }
-        // Granular: hanya blok yang tampil yang beranimasi masuk,
-        // berurutan halus; shared element kartu sumber tetap jalan.
-        Anim.enter(binding.detailHero)
-        if (binding.detailExplain.isVisible)
-            Anim.enter(binding.detailExplain, delay = 60)
-        if (binding.detailRows.isVisible) {
-            Anim.enter(binding.detailRowsLabel, delay = 110)
-            Anim.enter(binding.detailRows, delay = 140)
+        // Dengan shared element, isi TIDAK slide-up sendiri: container
+        // transform yang menganimasikan kartu menjadi halaman ini, dan
+        // arah kembali menyusut persis mengikuti jalur itu. Slide-up
+        // berjenjang di dalam transform membuat kembali terasa beda.
+        if (!shared) {
+            Anim.enter(binding.detailHero)
+            if (binding.detailExplain.isVisible)
+                Anim.enter(binding.detailExplain, delay = 60)
+            if (binding.detailRows.isVisible) {
+                Anim.enter(binding.detailRowsLabel, delay = 110)
+                Anim.enter(binding.detailRows, delay = 140)
+            }
         }
     }
 

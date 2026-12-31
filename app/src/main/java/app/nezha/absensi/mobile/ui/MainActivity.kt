@@ -12,7 +12,6 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.DialogFragment
-import com.google.android.material.transition.MaterialContainerTransform
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -289,6 +288,7 @@ import retrofit2.HttpException
         currentTab = -1
         binding.gate.isVisible = false
         binding.bottomNav.isVisible = false
+        SharedTransition.clear()
         supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
         replace(AuthFragment(), animate = true)
         Updater.check(this, lifecycleScope, supportFragmentManager)
@@ -403,34 +403,37 @@ import retrofit2.HttpException
     }
     fun openNotifications(shared: View? = null) =
         openSecondary(NotificationFragment(), shared, "bell")
-    /** Layar sekunder di atas tab dengan shared element transition. */
+    /**
+     * Layar sekunder di atas tab. Dengan shared element: SATU
+     * spesifikasi transisi untuk masuk dan kembali (SharedTransition)
+     * — kartu membesar jadi halaman, back menyusut ke kartu yang sama
+     * mengikuti jalur sebelumnya. Tanpa shared element: slide masuk
+     * dari kanan dan kembali persis kebalikannya (durasi/kurva sama).
+     * Animasi slide tidak pernah dipasang bersama shared element,
+     * karena itulah yang membuat arah kembali terasa berbeda.
+     */
     fun openSecondary(fragment: Fragment, shared: View? = null, name: String? = null) {
         if (!authenticated) { showAuth(); return }
         binding.bottomNav.isVisible = false
         val tx = supportFragmentManager.beginTransaction()
-            .setCustomAnimations(R.anim.slide_in_right, R.anim.fade_out,
-                R.anim.fade_in, R.anim.slide_out_right)
         if (shared != null && name != null) {
+            val source = supportFragmentManager.findFragmentById(R.id.container)
+            // Bounds awal harus utuh: batalkan Anim.press yang sedang
+            // mengecilkan kartu saat diketuk.
+            SharedTransition.prepareSource(shared)
             shared.transitionName = name
+            SharedTransition.remember(name, shared, source)
             // Nama yang sama diteruskan ke halaman tujuan (root-nya
             // memasang transitionName ini lewat SharedTransition).
             val args = Bundle(fragment.arguments ?: Bundle())
             args.putString(SharedTransition.ARG_NAME, name)
             fragment.arguments = args
-            // MaterialContainerTransform: kartu sumber membesar jadi
-            // halaman detail/peta (dan menyusut lagi saat back).
-            fragment.sharedElementEnterTransition = MaterialContainerTransform().apply {
-                duration = 380
-                scrimColor = android.graphics.Color.TRANSPARENT
-                setAllContainerColors(themeColor(R.color.bg))
-            }
-            fragment.sharedElementReturnTransition = MaterialContainerTransform().apply {
-                duration = 320
-                scrimColor = android.graphics.Color.TRANSPARENT
-                setAllContainerColors(themeColor(R.color.bg))
-            }
+            SharedTransition.install(fragment, source, themeColor(R.color.bg))
             tx.addSharedElement(shared, name)
             tx.setReorderingAllowed(true)
+        } else {
+            tx.setCustomAnimations(R.anim.slide_in_right, R.anim.fade_out,
+                R.anim.fade_in, R.anim.slide_out_right)
         }
         tx.replace(R.id.container, fragment).addToBackStack("secondary").commit()
     }
@@ -451,6 +454,7 @@ import retrofit2.HttpException
             if (tabHistory.size > 8) tabHistory.removeAt(0)
         }
         currentTab = tab
+        SharedTransition.clear()
         supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
         binding.bottomNav.isVisible = true
         val tabs = listOf(binding.navHome, binding.navHistory, binding.navRequest,

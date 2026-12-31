@@ -159,8 +159,13 @@ import kotlinx.coroutines.launch
     }
     private fun attachDetailClick(swap: ShiftSwap) {
         val row = binding.rows.getChildAt(binding.rows.childCount - 1) ?: return
+        // Nama deterministik per permintaan: baris yang sama ketemu
+        // lagi saat kembali dari detail walau daftar dibangun ulang.
+        val transition = "detail_swap_${swap.id}_${swap.incoming}"
+        row.transitionName = transition
+        row.tag = transition
         row.setOnClickListener { view ->
-            Anim.press(view); openDetail(swap, view)
+            openDetail(swap, view)
         }
     }
     private fun openDetail(swap: ShiftSwap, source: View) {
