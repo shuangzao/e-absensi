@@ -5,7 +5,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::common::*;
-use crate::services::db;
+use crate::services::{db, push};
 
 // ---------- Notifikasi ----------
 
@@ -65,4 +65,72 @@ pub async fn read_notifications(request: Request) -> Response {
         c.execute(&sql, values.as_slice()).unwrap_or(0)
     };
     resp(200, json!({"message":"Notifikasi ditandai terbaca.","updated":updated}))
+}
+
+// ---------- Token push FCM ----------
+
+/// Daftarkan token FCM perangkat ini: {token, platform, device_id}.
+/// Idempoten (upsert per token unik); aman dipanggil tiap login dan
+/// tiap token FCM berotasi. Token tidak pernah diecho kembali.
+pub async fn register_push_token(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let body = body_json(&request);
+    let token = body["token"].as_str().unwrap_or_default().trim();
+    if !push::valid_token(token) {
+        return err_code(422, "push_token_invalid", "Token push tidak valid.");
+    }
+    let Some(platform) = push::normalize_platform(body["platform"].as_str()) else {
+        return err_code(422, "platform_invalid", "Platform tidak dikenal.");
+    };
+    let device_id = body["device_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.len() <= 256);
+    let c = db::conn();
+    match push::upsert_token(&c, user_id, token, &platform, device_id) {
+        Ok(()) => resp(
+            200,
+            json!({
+                "message": "Token push terdaftar.",
+                "registered": true,
+                "platform": platform,
+                "firebase_configured": push::configured()
+            }),
+        ),
+        Err(_) => err_code(
+            500,
+            "push_token_failed",
+            "Token push gagal disimpan, coba lagi.",
+        ),
+    }
+}
+
+/// Lepas token FCM perangkat ini (logout/ganti akun): {token} atau
+/// {device_id}. Idempoten — token yang sudah tidak ada tetap 200.
+pub async fn unregister_push_token(request: Request) -> Response {
+    let Some(user) = auth(&request) else { return unauthorized() };
+    let user_id = user["id"].as_i64().unwrap_or_default();
+    let body = body_json(&request);
+    let token = body["token"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let device_id = body["device_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.len() <= 256);
+    if token.is_none() && device_id.is_none() {
+        return err_code(
+            422,
+            "push_token_required",
+            "Token atau device_id wajib dikirim.",
+        );
+    }
+    let c = db::conn();
+    let removed = push::remove_token(&c, user_id, token, device_id);
+    resp(
+        200,
+        json!({"message":"Token push dilepas.","registered":false,"removed":removed}),
+    )
 }

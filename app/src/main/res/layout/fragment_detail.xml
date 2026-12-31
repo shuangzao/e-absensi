@@ -15,66 +15,58 @@
                 android:layout_height="42dp" android:background="@drawable/bg_circle"
                 android:padding="10dp" android:src="@drawable/ic_chevron_left"
                 android:contentDescription="Kembali"/>
-            <TextView android:id="@+id/detailKind" android:layout_width="0dp"
+            <TextView style="@style/Text.Absensi.CaptionStrong" android:id="@+id/detailKind" android:layout_width="0dp"
                 android:layout_height="wrap_content" android:layout_weight="1"
-                android:layout_marginStart="12dp" android:textColor="@color/muted"
-                android:textSize="13sp" android:textStyle="bold"/>
+                android:layout_marginStart="12dp" android:textColor="@color/muted"/>
         </LinearLayout>
         <ImageView android:id="@+id/detailIcon" android:layout_width="64dp"
-            android:layout_height="64dp" android:layout_marginTop="22dp"
+            android:layout_height="64dp" android:layout_marginTop="14dp"
             android:contentDescription="@null"/>
-        <TextView android:id="@+id/detailTitle" android:layout_width="match_parent"
+        <TextView style="@style/Text.Absensi.Title" android:id="@+id/detailTitle" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="14dp"
-            android:textColor="@color/text" android:textSize="24sp"
-            android:textStyle="bold"/>
-        <TextView android:id="@+id/detailSubtitle" android:layout_width="match_parent"
+            android:textColor="@color/text"/>
+        <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/detailSubtitle" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="4dp"
-            android:textColor="@color/muted" android:textSize="14sp"/>
-        <TextView android:id="@+id/detailBadge" android:layout_width="wrap_content"
+            android:textColor="@color/muted"/>
+        <TextView style="@style/Text.Absensi.CaptionStrong" android:id="@+id/detailBadge" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:layout_marginTop="14dp"
             android:background="@drawable/bg_chip"
             android:paddingStart="12dp" android:paddingEnd="12dp"
             android:paddingTop="6dp" android:paddingBottom="6dp"
-            android:textColor="@color/text" android:textSize="13sp"
-            android:textStyle="bold" android:visibility="gone"/>
-        <TextView android:id="@+id/detailExplain" android:layout_width="match_parent"
+            android:textColor="@color/text" android:visibility="gone"/>
+        <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/detailExplain" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="12dp"
             android:background="@drawable/bg_card" android:padding="16dp"
-            android:textColor="@color/text" android:textSize="14sp"
-            android:lineSpacingMultiplier="1.25" android:visibility="gone"/>
+            android:textColor="@color/text" android:visibility="gone"/>
         <LinearLayout android:id="@+id/detailRows" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginTop="18dp"
+            android:layout_height="wrap_content" android:layout_marginTop="14dp"
             android:orientation="vertical" android:background="@drawable/bg_card"
             android:paddingStart="16dp" android:paddingEnd="16dp"
             android:paddingTop="6dp" android:paddingBottom="6dp"/>
         <LinearLayout android:id="@+id/detailSwapActions"
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="20dp" android:orientation="horizontal"
+            android:layout_marginTop="14dp" android:orientation="horizontal"
             android:visibility="gone">
             <com.google.android.material.button.MaterialButton
                 style="@style/Widget.Absensi.Button.Outline"
                 android:id="@+id/detailSwapReject"
                 android:layout_width="0dp" android:layout_height="54dp"
                 android:layout_weight="1" android:text="Tolak"
-                android:textSize="16sp" android:textStyle="bold"
                 android:textAllCaps="false"/>
             <com.google.android.material.button.MaterialButton
                 style="@style/Widget.Absensi.Button"
                 android:id="@+id/detailSwapAccept"
                 android:layout_width="0dp" android:layout_height="54dp"
                 android:layout_weight="1" android:layout_marginStart="10dp"
-                android:text="Terima" android:textSize="16sp"
-                android:textStyle="bold" android:textAllCaps="false"/>
+                android:text="Terima" android:textAllCaps="false"/>
         </LinearLayout>
         <com.google.android.material.button.MaterialButton
             style="@style/Widget.Absensi.Button" android:id="@+id/detailAction"
             android:layout_width="match_parent" android:layout_height="54dp"
-            android:layout_marginTop="20dp" android:textSize="16sp"
-            android:textStyle="bold" android:textAllCaps="false"
+            android:layout_marginTop="14dp" android:textAllCaps="false"
             android:visibility="gone"/>
-        <TextView android:id="@+id/detailActionSub" android:layout_width="match_parent"
+        <TextView style="@style/Text.Absensi.Micro" android:id="@+id/detailActionSub" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="8dp"
-            android:gravity="center" android:textColor="@color/faint"
-            android:textSize="12sp" android:visibility="gone"/>
+            android:gravity="center" android:textColor="@color/faint" android:visibility="gone"/>
     </LinearLayout>
 </ScrollView>

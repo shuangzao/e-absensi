@@ -74,8 +74,11 @@ import kotlinx.coroutines.launch
     private var pendingChange = false
     /** PIN dari PinSheet (tidak lagi inline); null = belum diisi. */
     private var pin: String? = null
-    private var guideAnimator: android.animation.ObjectAnimator? = null
-    private var scanAnimator: android.animation.ObjectAnimator? = null
+    private var ringAnimator: android.animation.ObjectAnimator? = null
+    /** Liveness daftar/ganti wajah (bank-style): mata terbuka ->
+     *  kedip -> terbuka lagi membuktikan manusia hidup, bukan foto. */
+    private enum class Liveness { WAIT_OPEN, WAIT_BLINK, WAIT_REOPEN, DONE }
+    private var liveness = Liveness.WAIT_OPEN
 
     private val cameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()) { granted ->
@@ -83,7 +86,8 @@ import kotlinx.coroutines.launch
         if (granted) startCamera()
         else {
             binding.status.text = "Izin kamera ditolak"
-            binding.hint.isVisible = false
+            binding.statusDot.setBackgroundResource(R.drawable.bg_dot_red)
+            binding.hint.text = "Aktifkan izin kamera untuk verifikasi wajah"
             AppToast.show(binding.root,
                 "Izin kamera diperlukan untuk verifikasi wajah", success = false)
         }
@@ -98,14 +102,24 @@ import kotlinx.coroutines.launch
     override fun onViewCreated(view: View, state: Bundle?) {
         if (analysisExecutor.isShutdown)
             analysisExecutor = Executors.newSingleThreadExecutor()
-        Anim.enter(binding.root)
+        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.apply(this, binding.root)) Anim.enter(binding.root)
+        // Kamera hanya di lingkaran: clip oval, sisanya putih bersih.
+        binding.previewClip.outlineProvider =
+            object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View,
+                                        outline: android.graphics.Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+        binding.previewClip.clipToOutline = true
         when (mode) {
             Mode.ENROLL -> {
                 binding.title.text = "Daftar Wajah"
                 binding.subtitle.isVisible = false
-                binding.hint.isVisible = false
+                binding.hint.text = "Posisikan wajah di dalam lingkaran, lalu kedipkan mata"
                 binding.capture.text = "Daftarkan Wajah Saya"
                 binding.pinBox.isVisible = true
+                binding.pinDivider.isVisible = true
                 renderPinUi()
                 viewModel.loadStatus()
                 observeStatus()
@@ -113,7 +127,7 @@ import kotlinx.coroutines.launch
             Mode.CAPTURE -> {
                 binding.title.text = captureTitle
                 binding.subtitle.isVisible = false
-                binding.hint.isVisible = false
+                binding.hint.text = "Posisikan wajah di dalam lingkaran"
                 binding.capture.text = "Ambil Selfie"
             }
         }
@@ -128,7 +142,7 @@ import kotlinx.coroutines.launch
         binding.pinBox.setOnClickListener {
             if (mode == Mode.ENROLL && !pendingChange) openPinSheet()
         }
-        startGuideAnimation()
+        startRingAnimation()
         observeEnroll()
         ensureCameraPermission()
     }
@@ -277,7 +291,7 @@ import kotlinx.coroutines.launch
             }.onFailure {
                 if (_binding != null) {
                     binding.status.text = "Kamera tidak tersedia"
-                    binding.hint.isVisible = false
+                    binding.statusDot.setBackgroundResource(R.drawable.bg_dot_red)
                 }
             }
         }, ContextCompat.getMainExecutor(requireContext()))
@@ -310,28 +324,70 @@ import kotlinx.coroutines.launch
                 latest = result
                 activity?.runOnUiThread {
                     if (_binding == null || capturing) return@runOnUiThread
-                    binding.status.text = result.message
-                    binding.statusDot.setBackgroundResource(
-                        if (result.ok) R.drawable.bg_dot_green
-                        else R.drawable.bg_dot_gray)
-                    binding.guide.alpha = if (result.ok) 1f else 0.55f
-                    binding.scanLine.alpha = if (result.ok) 0.25f else 0.85f
-                    if (result.ok) guideAnimator?.pause()
-                    else guideAnimator?.resume()
-                    refreshCaptureButton()
+                    renderFaceState(result)
                 }
             }
             .addOnFailureListener {
                 latest = FaceTemplate.Assessment(false,
-                    "Deteksi wajah gagal. Coba cahaya yang lebih terang.")
+                    "Deteksi wajah gagal, coba cahaya lebih terang")
+                activity?.runOnUiThread {
+                    if (_binding != null && !capturing)
+                        renderFaceState(latest!!)
+                }
             }
             .addOnCompleteListener { proxy.close() }
     }
 
     private fun refreshCaptureButton() {
         if (_binding == null) return
-        val ready = latest?.ok == true && !capturing && !pendingChange
+        val live = mode == Mode.CAPTURE || liveness == Liveness.DONE
+        val ready = latest?.ok == true && live && !capturing && !pendingChange
         binding.capture.isEnabled = ready
+    }
+
+    /**
+     * Render status bank-style: kotak wajah hijau (pas) / kuning
+     * (menunggu kedip) / merah (belum pas), titik status mengikuti,
+     * teks satu baris. Daftar/ganti wajah wajib liveness kedip.
+     */
+    private fun renderFaceState(result: FaceTemplate.Assessment) {
+        if (mode == Mode.ENROLL) {
+            when {
+                result.faceCount != 1 -> {
+                    if (liveness != Liveness.DONE) liveness = Liveness.WAIT_OPEN
+                }
+                liveness == Liveness.WAIT_OPEN && result.ok && result.eyesOpen ->
+                    liveness = Liveness.WAIT_BLINK
+                liveness == Liveness.WAIT_BLINK && result.eyesClosed ->
+                    liveness = Liveness.WAIT_REOPEN
+                liveness == Liveness.WAIT_REOPEN && result.ok && result.eyesOpen ->
+                    liveness = Liveness.DONE
+            }
+        }
+        val waitingBlink = mode == Mode.ENROLL && result.ok &&
+            liveness != Liveness.DONE
+        binding.status.text = when {
+            waitingBlink && liveness == Liveness.WAIT_REOPEN ->
+                "Bagus, buka mata lagi"
+            waitingBlink -> "Kedipkan mata untuk verifikasi"
+            result.ok && mode == Mode.ENROLL -> "Wajah terverifikasi, siap didaftarkan"
+            else -> result.message
+        }
+        binding.statusDot.setBackgroundResource(when {
+            result.ok && !waitingBlink -> R.drawable.bg_dot_green
+            result.faceCount >= 1 -> R.drawable.bg_dot_red
+            else -> R.drawable.bg_dot_gray
+        })
+        binding.faceBox.setFace(result.faceBox, result.frameWidth,
+            result.frameHeight, when {
+                result.faceCount == 0 -> FaceBoxOverlayView.State.NONE
+                waitingBlink -> FaceBoxOverlayView.State.WAITING
+                result.ok -> FaceBoxOverlayView.State.GOOD
+                else -> FaceBoxOverlayView.State.BAD
+            })
+        if (result.ok && !waitingBlink) ringAnimator?.pause()
+        else ringAnimator?.resume()
+        refreshCaptureButton()
     }
 
     private fun capture() {
@@ -347,6 +403,11 @@ import kotlinx.coroutines.launch
             return
         }
         val pin = if (mode == Mode.ENROLL) pin else null
+        if (mode == Mode.ENROLL && liveness != Liveness.DONE) {
+            AppToast.show(binding.root,
+                "Kedipkan mata dulu untuk verifikasi wajah", success = false)
+            return
+        }
         val assessment = latest
         val template = assessment?.template
         if (assessment?.ok != true || template == null) {
@@ -389,34 +450,25 @@ import kotlinx.coroutines.launch
             })
     }
 
-    /** Guide bernapas + garis pindai naik-turun; berhenti saat wajah pas. */
-    private fun startGuideAnimation() {
-        guideAnimator?.cancel(); scanAnimator?.cancel()
-        guideAnimator = android.animation.ObjectAnimator.ofFloat(
-            binding.guideBox, View.SCALE_X, 1f, 1.035f).apply {
-            duration = 1400
+    /** Lingkaran bernapas halus saat mencari wajah; berhenti saat pas. */
+    private fun startRingAnimation() {
+        ringAnimator?.cancel()
+        ringAnimator = android.animation.ObjectAnimator.ofFloat(
+            binding.previewClip, View.SCALE_X, 1f, 1.015f).apply {
+            duration = 1600
             repeatCount = android.animation.ValueAnimator.INFINITE
             repeatMode = android.animation.ValueAnimator.REVERSE
-            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            interpolator =
+                android.view.animation.AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                val v = it.animatedValue as Float
+                binding.previewClip.scaleY = v
+            }
             start()
         }
-        binding.guideBox.post {
-            if (_binding == null) return@post
-            val travel = (binding.guideBox.height - dp(24)).toFloat()
-            scanAnimator = android.animation.ObjectAnimator.ofFloat(
-                binding.scanLine, View.TRANSLATION_Y, dp(12).toFloat(), travel).apply {
-                duration = 1800
-                repeatCount = android.animation.ValueAnimator.INFINITE
-                repeatMode = android.animation.ValueAnimator.REVERSE
-                interpolator = android.view.animation.AccelerateDecelerateInterpolator()
-                start()
-            }
-        }
     }
-    private fun dp(v: Int): Int =
-        (v * resources.displayMetrics.density).toInt()
     override fun onDestroyView() {
-        guideAnimator?.cancel(); scanAnimator?.cancel()
+        ringAnimator?.cancel()
         detector?.close(); detector = null
         analysisExecutor.shutdown()
         super.onDestroyView(); _binding = null

@@ -41,12 +41,12 @@ object ActionRows {
     fun sectionTitle(container: LinearLayout, text: String) {
         val view = android.widget.TextView(container.context).apply {
             this.text = text
-            textSize = 17f
+            setTextAppearance(app.nezha.absensi.mobile.R.style.Text_Absensi_Headline)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.BLACK)
+            setTextColor(themeColor(app.nezha.absensi.mobile.R.color.text))
             layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
         }
         container.addView(view)
     }

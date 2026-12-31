@@ -24,6 +24,7 @@ import app.nezha.absensi.mobile.databinding.FragmentHolidayBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.ActionRows
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.themeColor
 import app.nezha.absensi.mobile.ui.common.hideEmptyState
 import app.nezha.absensi.mobile.ui.common.showEmptyState
 import app.nezha.absensi.mobile.ui.detail.DetailFragment
@@ -52,7 +53,7 @@ import kotlinx.coroutines.launch
         return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        Anim.enter(binding.root)
+        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.apply(this, binding.root)) Anim.enter(binding.root)
         shimmer = Anim.shimmer(binding.skeleton.root)
         binding.back.setOnClickListener {
             Anim.press(it); parentFragmentManager.popBackStack()
@@ -138,8 +139,8 @@ import kotlinx.coroutines.launch
         binding.weekdayRow.removeAllViews()
         listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min").forEach { day ->
             binding.weekdayRow.addView(TextView(requireContext()).apply {
-                text = day; gravity = Gravity.CENTER; textSize = 12f
-                setTextColor(Color.parseColor("#999999"))
+                text = day; gravity = Gravity.CENTER; setTextAppearance(R.style.Text_Absensi_MicroStrong)
+                setTextColor(themeColor(R.color.faint))
                 setTypeface(typeface, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -195,26 +196,26 @@ import kotlinx.coroutines.launch
         val isToday = day == todayDay
         val isSelected = day == selectedDay
         val circle = TextView(requireContext()).apply {
-            text = day.toString(); gravity = Gravity.CENTER; textSize = 15f
+            text = day.toString(); gravity = Gravity.CENTER; setTextAppearance(R.style.Text_Absensi_Body)
             setTypeface(typeface, if (holiday != null || isToday)
                 Typeface.BOLD else Typeface.NORMAL)
             setTextColor(when {
-                isSelected -> Color.WHITE
-                holiday != null -> Color.parseColor("#FF3040")
-                isToday -> Color.parseColor("#1FA855")
-                else -> Color.BLACK
+                isSelected -> themeColor(R.color.on_accent)
+                holiday != null -> themeColor(R.color.live)
+                isToday -> themeColor(R.color.green)
+                else -> themeColor(R.color.text)
             })
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 when {
-                    isSelected -> setColor(Color.BLACK)
+                    isSelected -> setColor(requireContext().themeColor(R.color.accent))
                     holiday != null -> {
-                        setColor(Color.parseColor("#FFE9EC"))
-                        setStroke(dp(1), Color.parseColor("#FF3040"))
+                        setColor(requireContext().themeColor(R.color.holiday_bg))
+                        setStroke(dp(1), requireContext().themeColor(R.color.live))
                     }
                     isToday -> {
-                        setColor(Color.parseColor("#E6F6EC"))
-                        setStroke(dp(1), Color.parseColor("#1FA855"))
+                        setColor(requireContext().themeColor(R.color.today_bg))
+                        setStroke(dp(1), requireContext().themeColor(R.color.green))
                     }
                     else -> setColor(Color.TRANSPARENT)
                 }
@@ -230,8 +231,8 @@ import kotlinx.coroutines.launch
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(when {
-                    holiday != null -> Color.parseColor("#FF3040")
-                    isToday -> Color.parseColor("#1FA855")
+                    holiday != null -> themeColor(R.color.live)
+                    isToday -> themeColor(R.color.green)
                     else -> Color.TRANSPARENT
                 })
             }

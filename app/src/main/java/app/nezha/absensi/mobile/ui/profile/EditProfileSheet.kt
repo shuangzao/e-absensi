@@ -1,7 +1,6 @@
 package app.nezha.absensi.mobile.ui.profile
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -23,6 +22,7 @@ import app.nezha.absensi.mobile.ui.common.AppSheet
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.bindAvatar
 import app.nezha.absensi.mobile.ui.common.setLoading
+import app.nezha.absensi.mobile.ui.common.themeColor
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -102,7 +102,7 @@ class EditProfileSheet : AppSheet() {
             val ctx = requireContext()
             binding.adminFields.addView(TextView(ctx).apply {
                 text = "$label · dikelola admin"
-                textSize = 13f; setTextColor(Color.parseColor("#737373"))
+                setTextAppearance(R.style.Text_Absensi_Caption); setTextColor(requireContext().themeColor(R.color.muted))
                 setTypeface(typeface, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -117,8 +117,8 @@ class EditProfileSheet : AppSheet() {
                 alpha = 0.55f
                 setBackgroundResource(R.drawable.bg_input)
                 setPadding(dp(18), 0, dp(18), 0)
-                textSize = 15f
-                setTextColor(Color.parseColor("#737373"))
+                setTextAppearance(R.style.Text_Absensi_Body)
+                setTextColor(requireContext().themeColor(R.color.muted))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
                     topMargin = dp(6)
@@ -181,7 +181,7 @@ class EditProfileSheet : AppSheet() {
                 binding.avatarProgress.isVisible = false
                 binding.avatarStatus.text =
                     e.message ?: "Foto gagal disiapkan. Coba foto lain."
-                binding.avatarStatus.setTextColor(Color.parseColor("#FF3040"))
+                binding.avatarStatus.setTextColor(requireContext().themeColor(R.color.live))
             }
         }
     }
@@ -190,7 +190,7 @@ class EditProfileSheet : AppSheet() {
         if (_binding == null) return
         binding.avatarProgress.progress = percent
         binding.avatarStatus.text = text
-        binding.avatarStatus.setTextColor(Color.parseColor("#737373"))
+        binding.avatarStatus.setTextColor(requireContext().themeColor(R.color.muted))
     }
 
     fun setSubmitting(submitting: Boolean) {

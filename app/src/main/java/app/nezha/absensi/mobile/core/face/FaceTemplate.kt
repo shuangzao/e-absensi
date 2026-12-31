@@ -44,7 +44,12 @@ object FaceTemplate {
     /** Hasil penilaian satu frame untuk panduan real-time di layar. */
     data class Assessment(
         val ok: Boolean, val message: String,
-        val template: JsonArray? = null, val detail: JsonObject? = null
+        val template: JsonArray? = null, val detail: JsonObject? = null,
+        /** Kotak wajah frame analisis (untuk overlay bank-style). */
+        val faceBox: android.graphics.Rect? = null,
+        val frameWidth: Int = 0, val frameHeight: Int = 0,
+        val faceCount: Int = 0,
+        val eyesOpen: Boolean = false, val eyesClosed: Boolean = false
     )
 
     /**
@@ -53,23 +58,32 @@ object FaceTemplate {
      */
     fun assess(faces: List<Face>, frameWidth: Int, frameHeight: Int): Assessment {
         if (faces.isEmpty())
-            return Assessment(false, "Wajah belum terdeteksi. Posisikan wajah di dalam bingkai.")
+            return Assessment(false, "Wajah belum terdeteksi", frameWidth = frameWidth, frameHeight = frameHeight)
         if (faces.size > 1)
-            return Assessment(false, "Ada lebih dari satu wajah. Pastikan hanya wajahmu yang terlihat.")
+            return Assessment(false, "Hanya satu wajah yang boleh terlihat", faceBox = faces[0].boundingBox, frameWidth = frameWidth, frameHeight = frameHeight, faceCount = faces.size)
         val face = faces[0]
         val box = face.boundingBox
+        val leftEyeP = face.leftEyeOpenProbability
+        val rightEyeP = face.rightEyeOpenProbability
+        val eyesOpen = leftEyeP != null && rightEyeP != null &&
+            leftEyeP > 0.55f && rightEyeP > 0.55f
+        val eyesClosed = leftEyeP != null && rightEyeP != null &&
+            leftEyeP < 0.35f && rightEyeP < 0.35f
+        fun bad(message: String) = Assessment(false, message,
+            faceBox = box, frameWidth = frameWidth, frameHeight = frameHeight,
+            faceCount = 1, eyesOpen = eyesOpen, eyesClosed = eyesClosed)
         val frameShort = minOf(frameWidth, frameHeight).coerceAtLeast(1)
         if (box.width() < frameShort * 0.32f)
-            return Assessment(false, "Dekatkan wajah ke kamera.")
+            return bad("Dekatkan wajah ke kamera")
         if (abs(face.headEulerAngleY) > 22f || abs(face.headEulerAngleZ) > 22f)
-            return Assessment(false, "Hadapkan wajah lurus ke kamera.")
-        val leftEye = face.leftEyeOpenProbability
-        val rightEye = face.rightEyeOpenProbability
-        if (leftEye != null && rightEye != null && leftEye < 0.35f && rightEye < 0.35f)
-            return Assessment(false, "Buka mata dan lihat ke kamera.")
-        val template = build(face) ?: return Assessment(
-            false, "Landmark wajah belum terbaca. Coba cahaya yang lebih terang.")
-        return Assessment(true, "Wajah terdeteksi. Siap diambil.", template, detail(face))
+            return bad("Hadapkan wajah lurus ke kamera")
+        if (eyesClosed)
+            return bad("Buka mata dan lihat ke kamera")
+        val template = build(face) ?: return bad(
+            "Cahaya kurang terang, coba tempat lebih terang")
+        return Assessment(true, "Wajah terdeteksi", template, detail(face),
+            faceBox = box, frameWidth = frameWidth, frameHeight = frameHeight,
+            faceCount = 1, eyesOpen = eyesOpen, eyesClosed = eyesClosed)
     }
 
     /** Vektor datar [x1,y1,x2,y2,...] ternormalisasi, 4 angka desimal. */

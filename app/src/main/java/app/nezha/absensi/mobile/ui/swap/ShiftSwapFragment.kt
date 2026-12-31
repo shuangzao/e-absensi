@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
         return binding.root
     }
     override fun onViewCreated(view: View, state: Bundle?) {
-        Anim.enter(binding.root)
+        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.apply(this, binding.root)) Anim.enter(binding.root)
         shimmer = Anim.shimmer(binding.skeleton.root)
         parentFragmentManager.setFragmentResultListener(
             DetailFragment.RESULT_SWAP_RESPOND, viewLifecycleOwner) { _, bundle ->

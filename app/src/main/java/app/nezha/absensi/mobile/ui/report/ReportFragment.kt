@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
         binding.segmentLeft.setOnClickListener { showSegment(false) }
         binding.segmentRight.setOnClickListener { showSegment(true) }
         binding.holidayRow.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+            Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         shimmer = Anim.shimmer(binding.skeleton.root)
         payrollMode = initialPayroll
         renderSegment()

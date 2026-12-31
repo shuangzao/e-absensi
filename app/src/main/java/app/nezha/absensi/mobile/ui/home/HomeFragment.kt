@@ -91,17 +91,17 @@ import kotlinx.coroutines.launch
         binding.quickReport.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openReport(payroll = false) }
         binding.quickSwap.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openShiftSwaps() }
+            Anim.press(it); (activity as? MainActivity)?.openShiftSwaps(it) }
         binding.quickHoliday.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+            Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         binding.quickApproval.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openApprovals() }
+            Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
         binding.quickHistory.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.selectTabPublic(1) }
         binding.approvalCard.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openApprovals() }
+            Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
         binding.holidayBanner.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+            Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         binding.queueCard.setOnClickListener {
             Anim.press(it)
             QueueSheet().apply {

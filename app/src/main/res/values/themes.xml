@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Absensi" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.Absensi" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
@@ -21,7 +21,7 @@
     <!-- Tema dialog bottom sheet: tanpa ini tema dialog Material3
          menimpa materialButtonStyle jadi tombol teks transparan,
          sehingga tombol utama di sheet tidak kelihatan background-nya. -->
-    <style name="Theme.Absensi.BottomSheet" parent="Theme.Material3.Light.BottomSheetDialog">
+    <style name="Theme.Absensi.BottomSheet" parent="Theme.Material3.DayNight.BottomSheetDialog">
         <item name="colorPrimary">@color/accent</item>
         <item name="colorOnPrimary">@color/on_accent</item>
         <item name="colorSurface">@color/surface</item>
@@ -47,10 +47,63 @@
         <item name="cornerRadius">999dp</item>
         <item name="elevation">0dp</item>
         <item name="android:stateListAnimator">@null</item>
-        <item name="rippleColor">#1A000000</item>
+        <item name="rippleColor">?attr/colorControlHighlight</item>
     </style>
     <style name="Widget.Absensi.Button.Outline.Danger" parent="Widget.Absensi.Button.Outline">
         <item name="android:textColor">@color/btn_danger_text</item>
+    </style>
+
+    <!-- Typography Threads konsisten: satu keluarga, ukuran tetap,
+         line-height rapat, tanpa font padding ekstra (spasi aneh). -->
+    <style name="Text.Absensi" parent="android:TextAppearance">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:lineSpacingMultiplier">1.22</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="Text.Absensi.Display" parent="Text.Absensi">
+        <item name="android:textSize">28sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.12</item>
+    </style>
+    <style name="Text.Absensi.Title" parent="Text.Absensi">
+        <item name="android:textSize">20sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+    <style name="Text.Absensi.Headline" parent="Text.Absensi">
+        <item name="android:textSize">17sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.18</item>
+    </style>
+    <style name="Text.Absensi.BodyStrong" parent="Text.Absensi">
+        <item name="android:textSize">15sp</item><item name="android:textStyle">bold</item>
+    </style>
+    <style name="Text.Absensi.Body" parent="Text.Absensi">
+        <item name="android:textSize">15sp</item>
+    </style>
+    <style name="Text.Absensi.SecondaryStrong" parent="Text.Absensi">
+        <item name="android:textSize">14sp</item><item name="android:textStyle">bold</item>
+    </style>
+    <style name="Text.Absensi.Secondary" parent="Text.Absensi">
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="Text.Absensi.CaptionStrong" parent="Text.Absensi">
+        <item name="android:textSize">13sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.18</item>
+    </style>
+    <style name="Text.Absensi.Caption" parent="Text.Absensi">
+        <item name="android:textSize">13sp</item>
+        <item name="android:lineSpacingMultiplier">1.18</item>
+    </style>
+    <style name="Text.Absensi.MicroStrong" parent="Text.Absensi">
+        <item name="android:textSize">12sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+    <style name="Text.Absensi.Micro" parent="Text.Absensi">
+        <item name="android:textSize">12sp</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+    <style name="Text.Absensi.Button" parent="Text.Absensi">
+        <item name="android:textSize">15sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.1</item>
     </style>
     <!-- Splash API: logo di tengah, lalu masuk tema utama. -->
     <style name="Theme.Absensi.Splash" parent="Theme.SplashScreen">

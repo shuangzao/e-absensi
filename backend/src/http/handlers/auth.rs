@@ -12,7 +12,7 @@ use crate::services::{auth as authsvc, clock, db};
 pub async fn health() -> Response {
     resp(
         200,
-        json!({"status":"ok","service":"e-absensi","runtime":"laravel-rust","version":env!("CARGO_PKG_VERSION")}),
+        json!({"status":"ok","service":"e-absensi","runtime":"laravel-rust","version":env!("CARGO_PKG_VERSION"),"firebase_configured":crate::services::push::configured()}),
     )
 }
 

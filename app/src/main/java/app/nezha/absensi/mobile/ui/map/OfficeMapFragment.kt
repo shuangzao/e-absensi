@@ -70,7 +70,7 @@ import org.osmdroid.views.overlay.Polygon
     }
 
     override fun onViewCreated(view: View, state: Bundle?) {
-        Anim.enter(binding.root)
+        if (!app.nezha.absensi.mobile.ui.common.SharedTransition.apply(this, binding.root)) Anim.enter(binding.root)
         userLat = arguments?.getDouble(ARG_LAT)?.takeIf { it != 0.0 }
         userLng = arguments?.getDouble(ARG_LNG)?.takeIf { it != 0.0 }
         binding.back.setOnClickListener {

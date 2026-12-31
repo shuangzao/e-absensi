@@ -16,6 +16,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 sha2 = "0.10"
 rand = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+# FCM: base64url JWT + tanda tangan RS256 service account.
+# Keduanya sudah ada di Cargo.lock sebagai dependensi transitif.
+base64 = "0.23"
+ring = "0.17"
 
 [profile.release]
 opt-level = 2

@@ -1,5 +1,4 @@
 package app.nezha.absensi.mobile.ui.common
-import android.graphics.Color
 import android.view.LayoutInflater
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -34,7 +33,7 @@ class Chips(
         views.forEachIndexed { index, chip ->
             val active = index == selected
             chip.setBackgroundResource(if (active) R.drawable.bg_chip_active else R.drawable.bg_chip)
-            chip.setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#000000"))
+            chip.setTextColor(chip.themeColor(if (active) R.color.on_accent else R.color.text))
         }
     }
 }

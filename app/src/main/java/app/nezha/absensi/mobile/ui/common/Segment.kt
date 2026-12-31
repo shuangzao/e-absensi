@@ -1,5 +1,4 @@
 package app.nezha.absensi.mobile.ui.common
-import android.graphics.Color
 import android.widget.TextView
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.core.animation.Anim
@@ -9,7 +8,7 @@ object Segment {
     fun render(left: TextView, right: TextView, leftSelected: Boolean) {
         listOf(left to leftSelected, right to !leftSelected).forEach { (view, selected) ->
             view.setBackgroundResource(if (selected) R.drawable.bg_chip_active else 0)
-            view.setTextColor(Color.parseColor(if (selected) "#FFFFFF" else "#737373"))
+            view.setTextColor(view.themeColor(if (selected) R.color.on_accent else R.color.muted))
         }
     }
     fun select(left: TextView, right: TextView, leftSelected: Boolean) {

@@ -1,5 +1,6 @@
 package app.nezha.absensi.mobile.data
 import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
 import app.nezha.absensi.mobile.core.util.Format
 import app.nezha.absensi.mobile.data.model.Dashboard
 import java.text.SimpleDateFormat
@@ -14,6 +15,23 @@ object AppPrefs {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
+    /** Mode tampilan: "light" (default), "dark", atau "system". */
+    fun themeMode(context: Context): String =
+        prefs(context).getString("theme_mode", "light") ?: "light"
+    fun setThemeMode(context: Context, mode: String) {
+        prefs(context).edit().putString("theme_mode", mode).apply()
+        applyTheme(context)
+    }
+    fun applyTheme(context: Context) {
+        AppCompatDelegate.setDefaultNightMode(when (themeMode(context)) {
+            "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            else -> AppCompatDelegate.MODE_NIGHT_NO
+        })
+    }
+    fun themeLabel(context: Context): String = when (themeMode(context)) {
+        "dark" -> "Gelap"; "system" -> "Mengikuti sistem"; else -> "Terang"
+    }
     fun reminderEnabled(context: Context): Boolean =
         prefs(context).getBoolean("reminder_enabled", true)
     fun setReminderEnabled(context: Context, enabled: Boolean) {

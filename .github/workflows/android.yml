@@ -42,17 +42,17 @@ jobs:
         run: |
           ls -l app/build/outputs/apk/release/
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" e-absensi-v0.1.10.apk
-          unzip -l e-absensi-v0.1.10.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
+          cp "$APK" e-absensi-v0.1.11.apk
+          unzip -l e-absensi-v0.1.11.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)" || true
       - uses: actions/upload-artifact@v4
         with:
           name: e-absensi-apk
-          path: e-absensi-v0.1.10.apk
+          path: e-absensi-v0.1.11.apk
           if-no-files-found: error
       - name: Release APK
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v0.1.10 >/dev/null 2>&1 || gh release create v0.1.10 --title "E-ABSENSI v0.1.10" --notes "E-ABSENSI v0.1.10: layout Profil seperti Gojek (hero hijau, kartu putih avatar/nama/email/telepon + pensil edit, seksi Preferensi), pull-refresh cepat semua halaman, pin kantor pin hijau lama osmdroid."
-          gh release upload v0.1.10 e-absensi-v0.1.10.apk --clobber
+          gh release view v0.1.11 >/dev/null 2>&1 || gh release create v0.1.11 --title "E-ABSENSI v0.1.11" --notes "E-ABSENSI v0.1.11: redesign Threads semua halaman (typography konsisten, layout compact), Mode Tampilan Terang/Gelap/Sistem di Pengaturan, Shared Element Transition konsisten, daftar/ganti wajah bank-style kamera lingkaran latar putih kotak wajah hijau/merah/kuning + liveness kedip."
+          gh release upload v0.1.11 e-absensi-v0.1.11.apk --clobber

@@ -20,7 +20,23 @@ pub fn notify_approvers(
     kind: &str,
     admin_only: bool,
 ) {
-    let _ = c.execute(
+    // Penerima dihitung dengan predikat yang sama persis untuk
+    // push FCM; INSERT-SELECT di bawah tetap satu pernyataan.
+    let recipients: Vec<i64> = c
+        .prepare_cached(
+            "SELECT u.id FROM users u
+             WHERE u.id<>?1
+               AND (u.role='admin'
+                    OR (?2=0 AND u.id=(SELECT supervisor_id FROM users WHERE id=?1)))",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map(params![owner_id, admin_only as i64], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        })
+        .unwrap_or_default();
+    let inserted = c.execute(
         "INSERT INTO notifications(user_id,title,body,type,created_at,updated_at)
          SELECT u.id,?2,?3,?4,datetime('now'),datetime('now')
          FROM users u
@@ -35,4 +51,13 @@ pub fn notify_approvers(
             admin_only as i64
         ],
     );
+    if inserted.is_ok() {
+        // Non-blocking: diantrekan ke thread pekerja FCM.
+        crate::services::push::dispatch(
+            recipients,
+            title,
+            body,
+            db::notification_type(kind),
+        );
+    }
 }

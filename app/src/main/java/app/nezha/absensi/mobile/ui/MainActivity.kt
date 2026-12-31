@@ -1,7 +1,6 @@
 package app.nezha.absensi.mobile.ui
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -33,6 +32,8 @@ import app.nezha.absensi.mobile.databinding.ActivityMainBinding
 import app.nezha.absensi.mobile.ui.approval.ApprovalFragment
 import app.nezha.absensi.mobile.ui.auth.AuthFragment
 import app.nezha.absensi.mobile.ui.common.AppToast
+import app.nezha.absensi.mobile.ui.common.SharedTransition
+import app.nezha.absensi.mobile.ui.common.themeColor
 import app.nezha.absensi.mobile.ui.face.FaceCameraFragment
 import app.nezha.absensi.mobile.ui.history.HistoryFragment
 import app.nezha.absensi.mobile.ui.holiday.HolidayFragment
@@ -334,14 +335,16 @@ import retrofit2.HttpException
     }
     /** Daftar/ganti wajah dari profil / sebelum absen. Ganti wajah
      *  wajib PIN dan menunggu persetujuan admin (ditangani layar wajah). */
-    fun openFaceEnroll() {
+    fun openFaceEnroll(shared: View? = null) {
         if (!authenticated) { showAuth(); return }
         openSecondary(FaceCameraFragment().apply {
             mode = FaceCameraFragment.Mode.ENROLL
             onEnrolled = { supportFragmentManager.popBackStack() }
-        })
+        }, shared, if (shared != null) "face_enroll_card" else null)
     }
-    fun openHolidays() = openSecondary(HolidayFragment())
+    fun openHolidays(shared: View? = null) =
+        openSecondary(HolidayFragment(), shared,
+            if (shared != null) "holiday_card" else null)
     /** Detail (absen/libur/tukar shift) dgn shared element transition. */
     fun openDetail(fragment: DetailFragment, shared: View?, transitionName: String) =
         openSecondary(fragment, shared, transitionName)
@@ -349,12 +352,17 @@ import retrofit2.HttpException
     fun openOfficeMap(lat: Double?, lng: Double?, shared: View? = null) =
         openSecondary(OfficeMapFragment.newInstance(lat, lng), shared,
             if (shared != null) "office_map_card" else null)
-    fun openShiftSwaps() = openSecondary(ShiftSwapFragment())
-    fun openApprovals() = openSecondary(ApprovalFragment())
+    fun openShiftSwaps(shared: View? = null) =
+        openSecondary(ShiftSwapFragment(), shared,
+            if (shared != null) "swap_card" else null)
+    fun openApprovals(shared: View? = null) =
+        openSecondary(ApprovalFragment(), shared,
+            if (shared != null) "approval_card" else null)
     /** Kamera selfie absen dengan deteksi wajah real-time. */
-    fun openFaceCapture(fragment: FaceCameraFragment) {
+    fun openFaceCapture(fragment: FaceCameraFragment, shared: View? = null) {
         if (!authenticated) { showAuth(); return }
-        openSecondary(fragment)
+        openSecondary(fragment, shared,
+            if (shared != null) "face_capture_card" else null)
     }
     fun onLoggedOut() = showAuth()
     fun selectTabPublic(tab: Int) = selectTab(tab)
@@ -379,17 +387,22 @@ import retrofit2.HttpException
                 R.anim.fade_in, R.anim.slide_out_right)
         if (shared != null && name != null) {
             shared.transitionName = name
+            // Nama yang sama diteruskan ke halaman tujuan (root-nya
+            // memasang transitionName ini lewat SharedTransition).
+            val args = Bundle(fragment.arguments ?: Bundle())
+            args.putString(SharedTransition.ARG_NAME, name)
+            fragment.arguments = args
             // MaterialContainerTransform: kartu sumber membesar jadi
             // halaman detail/peta (dan menyusut lagi saat back).
             fragment.sharedElementEnterTransition = MaterialContainerTransform().apply {
                 duration = 380
                 scrimColor = android.graphics.Color.TRANSPARENT
-                setAllContainerColors(android.graphics.Color.WHITE)
+                setAllContainerColors(themeColor(R.color.bg))
             }
             fragment.sharedElementReturnTransition = MaterialContainerTransform().apply {
                 duration = 320
                 scrimColor = android.graphics.Color.TRANSPARENT
-                setAllContainerColors(android.graphics.Color.WHITE)
+                setAllContainerColors(themeColor(R.color.bg))
             }
             tx.addSharedElement(shared, name)
             tx.setReorderingAllowed(true)
@@ -418,7 +431,7 @@ import retrofit2.HttpException
         val tabs = listOf(binding.navHome, binding.navHistory, binding.navRequest,
             binding.navReport, binding.navProfile)
         tabs.forEachIndexed { index, view ->
-            view.setColorFilter(Color.parseColor(if (index == tab) "#000000" else "#999999"))
+            view.setColorFilter(themeColor(if (index == tab) R.color.text else R.color.faint))
             view.alpha = if (index == tab) 1f else 0.7f
         }
         movePill(tabs[tab])

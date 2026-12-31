@@ -1,6 +1,5 @@
 package app.nezha.absensi.mobile.ui.common
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -44,7 +43,7 @@ class AttachmentField(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         setBackgroundResource(R.drawable.bg_input)
-        setPadding(dp(18), dp(14), dp(18), dp(14))
+        setPadding(dp(14), dp(12), dp(14), dp(12))
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
@@ -53,17 +52,17 @@ class AttachmentField(context: Context) : LinearLayout(context) {
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
         title = TextView(context).apply {
-            text = "Bukti pendukung (opsional)"; textSize = 14f
-            setTextColor(Color.parseColor("#737373"))
+            text = "Bukti pendukung (opsional)"; setTextAppearance(R.style.Text_Absensi_Secondary)
+            setTextColor(themeColor(R.color.muted))
         }
         sub = TextView(context).apply {
-            text = "Gambar, PDF, atau DOCX · maks 8 MB"; textSize = 13f
-            setTextColor(Color.BLACK); setTypeface(typeface, Typeface.BOLD)
+            text = "Gambar, PDF, atau DOCX · maks 8 MB"; setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+            setTextColor(themeColor(R.color.text)); setTypeface(typeface, Typeface.BOLD)
         }
         texts.addView(title); texts.addView(sub)
         action = TextView(context).apply {
-            text = "Pilih"; textSize = 14f
-            setTextColor(Color.BLACK); setTypeface(typeface, Typeface.BOLD)
+            text = "Pilih"; setTextAppearance(R.style.Text_Absensi_Secondary)
+            setTextColor(themeColor(R.color.text)); setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(12), dp(8), dp(4), dp(8))
             isClickable = true; isFocusable = true
             setOnClickListener { onAction() }
@@ -100,7 +99,7 @@ class AttachmentField(context: Context) : LinearLayout(context) {
         attachment = null
         title.text = "Bukti pendukung (opsional)"
         sub.text = "Gambar, PDF, atau DOCX · maks 8 MB"
-        sub.setTextColor(Color.BLACK)
+        sub.setTextColor(themeColor(R.color.text))
         action.text = "Pilih"
         progress.isVisible = false
     }
@@ -137,7 +136,7 @@ class AttachmentField(context: Context) : LinearLayout(context) {
                 progress.progress = 100
                 title.text = "Bukti terlampir · Ganti untuk mengganti, tekan lama untuk menghapus"
                 sub.text = "${result.name} · ${formatSize(result.sizeBytes)} · siap kirim"
-                sub.setTextColor(Color.BLACK)
+                sub.setTextColor(themeColor(R.color.text))
                 action.text = "Ganti"
                 // Progress selesai disembunyikan sesaat kemudian.
                 postDelayed({ if (!preparing) progress.isVisible = false }, 600)
@@ -146,7 +145,7 @@ class AttachmentField(context: Context) : LinearLayout(context) {
                 if (e is kotlinx.coroutines.CancellationException) return@onFailure
                 progress.isVisible = false
                 sub.text = e.message ?: "File tidak bisa dibaca. Coba file lain."
-                sub.setTextColor(Color.parseColor("#FF3040"))
+                sub.setTextColor(themeColor(R.color.live))
                 action.text = "Pilih"
             }
         }

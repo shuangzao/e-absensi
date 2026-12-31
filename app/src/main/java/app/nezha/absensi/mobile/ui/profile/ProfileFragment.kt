@@ -23,6 +23,7 @@ import app.nezha.absensi.mobile.databinding.FragmentProfileBinding
 import app.nezha.absensi.mobile.ui.MainActivity
 import app.nezha.absensi.mobile.ui.common.AppToast
 import app.nezha.absensi.mobile.ui.common.ConfirmSheet
+import app.nezha.absensi.mobile.ui.common.PickerSheet
 import app.nezha.absensi.mobile.data.model.User
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.bindAvatar
@@ -52,9 +53,9 @@ import kotlinx.coroutines.launch
         shimmer = Anim.shimmer(binding.skeleton.root)
         binding.menuVersionSub.text = BuildConfig.VERSION_NAME
         binding.menuFace.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openFaceEnroll() }
+            Anim.press(it); (activity as? MainActivity)?.openFaceEnroll(it) }
         binding.menuNotification.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openNotifications() }
+            Anim.press(it); (activity as? MainActivity)?.openNotifications(it) }
         binding.menuPayroll.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openReport(payroll = true) }
         binding.menuUpdate.setOnClickListener {
@@ -84,12 +85,13 @@ import kotlinx.coroutines.launch
         binding.menuPosition.setOnClickListener { Anim.press(it) }
         binding.menuSupervisor.setOnClickListener { Anim.press(it) }
         binding.menuHoliday.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openHolidays() }
+            Anim.press(it); (activity as? MainActivity)?.openHolidays(it) }
         binding.menuSwap.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openShiftSwaps() }
+            Anim.press(it); (activity as? MainActivity)?.openShiftSwaps(it) }
         binding.menuApproval.setOnClickListener {
-            Anim.press(it); (activity as? MainActivity)?.openApprovals() }
+            Anim.press(it); (activity as? MainActivity)?.openApprovals(it) }
         setupReminderToggle()
+        setupThemeMenu()
         binding.logout.setOnClickListener {
             Anim.press(it)
             ConfirmSheet.newInstance(
@@ -239,6 +241,39 @@ import kotlinx.coroutines.launch
                 }
             }
         }.show(parentFragmentManager, "edit-profile")
+    }
+    /** Pengaturan Mode Tampilan: Terang / Gelap / Mengikuti sistem.
+     *  Pilihan tersimpan dan langsung diterapkan (activity recreate). */
+    private fun setupThemeMenu() {
+        fun render() {
+            val context = context ?: return
+            binding.menuThemeSub.text = AppPrefs.themeLabel(context)
+            binding.menuThemeIcon.setImageResource(
+                if (AppPrefs.themeMode(context) == "dark")
+                    app.nezha.absensi.mobile.R.drawable.ic_sun
+                else app.nezha.absensi.mobile.R.drawable.ic_moon)
+        }
+        render()
+        binding.menuTheme.setOnClickListener {
+            Anim.press(it)
+            PickerSheet().apply {
+                sheetTitle = "Mode Tampilan"
+                items = listOf(
+                    "Terang" to "Latar putih, teks hitam",
+                    "Gelap" to "Latar hitam, teks putih",
+                    "Mengikuti Sistem" to "Sesuai pengaturan HP")
+                icons = listOf(
+                    app.nezha.absensi.mobile.R.drawable.ic_sun,
+                    app.nezha.absensi.mobile.R.drawable.ic_moon,
+                    app.nezha.absensi.mobile.R.drawable.ic_settings)
+                onPick = { index ->
+                    val mode = listOf("light", "dark", "system")[index]
+                    if (mode != AppPrefs.themeMode(requireContext())) {
+                        AppPrefs.setThemeMode(requireContext(), mode)
+                    } else render()
+                }
+            }.show(parentFragmentManager, "theme-picker")
+        }
     }
     /** Toggle pengingat absen: simpan prefs, jadwalkan/batalkan alarm,
      *  minta izin notifikasi saat dinyalakan. */

@@ -1,4 +1,11 @@
 package app.nezha.absensi.mobile
 import android.app.Application
+import app.nezha.absensi.mobile.data.AppPrefs
 import dagger.hilt.android.HiltAndroidApp
-@HiltAndroidApp class AbsensiApp : Application()
+@HiltAndroidApp class AbsensiApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // Terapkan pilihan Terang/Gelap/Sistem sebelum activity pertama.
+        AppPrefs.applyTheme(this)
+    }
+}

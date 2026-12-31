@@ -305,6 +305,15 @@ pub fn init() {
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS push_tokens(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token TEXT NOT NULL UNIQUE,
+          platform TEXT NOT NULL DEFAULT 'android',
+          device_id TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT
+        );
         CREATE TABLE IF NOT EXISTS attendance_sync_events(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -441,6 +450,10 @@ pub fn init() {
         CREATE INDEX IF NOT EXISTS notifications_user_read_idx
           ON notifications(user_id,is_read,id);
         CREATE INDEX IF NOT EXISTS tokens_user_idx ON tokens(user_id);
+        CREATE INDEX IF NOT EXISTS push_tokens_user_idx
+          ON push_tokens(user_id);
+        CREATE INDEX IF NOT EXISTS push_tokens_user_device_idx
+          ON push_tokens(user_id,device_id);
         -- Daftar per pengguna urut id DESC (riwayat pengajuan,
         -- notifikasi, tukar shift) + absensi admin per tanggal.
         CREATE INDEX IF NOT EXISTS leave_user_id_idx
@@ -675,9 +688,19 @@ pub fn notification_type(kind: &str) -> &'static str {
 }
 
 pub fn notify(c: &Connection, user_id: i64, title: &str, body: &str, kind: &str) {
-    let _ = c.execute(
+    let inserted = c.execute(
         "INSERT INTO notifications(user_id,title,body,type,created_at,updated_at)
          VALUES(?1,?2,?3,?4,datetime('now'),datetime('now'))",
         params![user_id, title, body, notification_type(kind)],
     );
+    if inserted.is_ok() {
+        // Push FCM diantrekan ke thread pekerja (non-blocking);
+        // belum dikonfigurasi = langsung kembali tanpa biaya.
+        crate::services::push::dispatch(
+            vec![user_id],
+            title,
+            body,
+            notification_type(kind),
+        );
+    }
 }

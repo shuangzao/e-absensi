@@ -43,7 +43,7 @@ class PinSheet : AppSheet() {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_sheet)
-            setPadding(dp(24), dp(12), dp(24), dp(28))
+            setPadding(dp(16), dp(12), dp(16), dp(20))
         }
         root.addView(View(ctx).apply {
             setBackgroundResource(R.drawable.bg_handle)
@@ -52,13 +52,13 @@ class PinSheet : AppSheet() {
             }
         })
         titleView = TextView(ctx).apply {
-            text = sheetTitle; textSize = 20f; setTextColor(Color.BLACK)
+            text = sheetTitle; setTextAppearance(R.style.Text_Absensi_Title); setTextColor(themeColor(R.color.text))
             setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
         }
         root.addView(titleView)
         if (sheetSubtitle.isNotBlank()) root.addView(TextView(ctx).apply {
-            text = sheetSubtitle; textSize = 13f
-            setTextColor(Color.parseColor("#737373")); gravity = Gravity.CENTER
+            text = sheetSubtitle; setTextAppearance(R.style.Text_Absensi_Caption)
+            setTextColor(themeColor(R.color.muted)); gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
@@ -79,7 +79,7 @@ class PinSheet : AppSheet() {
         }
         root.addView(dots)
         errorView = TextView(ctx).apply {
-            textSize = 13f; setTextColor(Color.parseColor("#FF3040"))
+            setTextAppearance(R.style.Text_Absensi_Caption); setTextColor(themeColor(R.color.live))
             gravity = Gravity.CENTER; isVisible = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -99,12 +99,12 @@ class PinSheet : AppSheet() {
             rowKeys.forEach { key ->
                 val cell = TextView(ctx).apply {
                     text = key; textSize = 24f; gravity = Gravity.CENTER
-                    setTextColor(Color.BLACK)
+                    setTextColor(themeColor(R.color.text))
                     if (key.isNotEmpty()) {
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL
-                            setColor(Color.parseColor("#F7F7F7"))
-                            setStroke(dp(1), Color.parseColor("#DBDBDB"))
+                            setColor(ctx.themeColor(R.color.surface))
+                            setStroke(dp(1), ctx.themeColor(R.color.hairline))
                         }
                         isClickable = true; isFocusable = true
                         contentDescription = if (key == "⌫") "Hapus digit" else "Angka $key"
@@ -120,8 +120,8 @@ class PinSheet : AppSheet() {
             root.addView(row)
         }
         root.addView(TextView(ctx).apply {
-            text = "Batal"; textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#737373"))
+            text = "Batal"; setTextAppearance(R.style.Text_Absensi_Body); gravity = Gravity.CENTER
+            setTextColor(themeColor(R.color.muted))
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(16), dp(14), dp(16), dp(6))
             isClickable = true; isFocusable = true
@@ -213,9 +213,9 @@ class PinSheet : AppSheet() {
             val filled = i < entered.length
             container.getChildAt(i).background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (filled) Color.BLACK else Color.TRANSPARENT)
+                setColor(if (filled) requireContext().themeColor(R.color.text) else Color.TRANSPARENT)
                 setStroke((2 * resources.displayMetrics.density).toInt(),
-                    if (filled) Color.BLACK else Color.parseColor("#999999"))
+                    if (filled) requireContext().themeColor(R.color.text) else requireContext().themeColor(R.color.faint))
             }
         }
     }

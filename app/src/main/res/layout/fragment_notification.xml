@@ -7,13 +7,13 @@
             <ImageView android:id="@+id/back" android:layout_width="40dp" android:layout_height="40dp" android:background="@drawable/bg_circle" android:padding="10dp"
                 android:src="@drawable/ic_chevron_left" android:contentDescription="Kembali"/>
             <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-            <TextView android:id="@+id/markRead" android:layout_width="wrap_content" android:layout_height="wrap_content" android:padding="8dp"
-                android:text="Tandai dibaca" android:textColor="@color/text" android:textSize="14sp" android:textStyle="bold"/>
+            <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/markRead" android:layout_width="wrap_content" android:layout_height="wrap_content" android:padding="8dp"
+                android:text="Tandai dibaca" android:textColor="@color/text"/>
         </LinearLayout>
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="Notifikasi"
-            android:textColor="@color/text" android:textSize="28sp" android:textStyle="bold"/>
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
-            android:text="Info terbaru untuk kamu" android:textColor="@color/muted" android:textSize="14sp"/>
+        <TextView style="@style/Text.Absensi.Title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="Notifikasi"
+            android:textColor="@color/text"/>
+        <TextView style="@style/Text.Absensi.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+            android:text="Info terbaru untuk kamu" android:textColor="@color/muted"/>
         
     </LinearLayout>
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">

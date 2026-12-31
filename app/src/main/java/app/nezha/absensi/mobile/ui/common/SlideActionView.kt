@@ -2,7 +2,6 @@ package app.nezha.absensi.mobile.ui.common
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
@@ -42,12 +41,12 @@ class SlideActionView @JvmOverloads constructor(
     init {
         background = GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#F7F7F7"))
-            setStroke(dp(1), Color.parseColor("#DBDBDB"))
+            setColor(context.themeColor(R.color.surface))
+            setStroke(dp(1), context.themeColor(R.color.hairline))
         }
         label = TextView(context).apply {
-            gravity = Gravity.CENTER; textSize = 15f
-            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER; setTextAppearance(R.style.Text_Absensi_BodyStrong)
+            setTextColor(context.themeColor(R.color.text))
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -55,14 +54,14 @@ class SlideActionView @JvmOverloads constructor(
         addView(label)
         thumbIcon = ImageView(context).apply {
             setImageResource(R.drawable.ic_chevron_right)
-            setColorFilter(Color.WHITE)
+            setColorFilter(context.themeColor(R.color.on_accent))
             setPadding(dp(12), dp(12), dp(12), dp(12))
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT,
                 LayoutParams.MATCH_PARENT)
         }
         thumb = FrameLayout(context).apply {
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(Color.BLACK)
+                shape = GradientDrawable.OVAL; setColor(context.themeColor(R.color.accent))
             }
             layoutParams = LayoutParams(dp(48), dp(48)).apply {
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
@@ -90,7 +89,7 @@ class SlideActionView @JvmOverloads constructor(
             val drawable = ContextCompat.getDrawable(
                 context, R.drawable.ic_loading_spinner)
             thumbIcon.setImageDrawable(drawable)
-            thumbIcon.setColorFilter(Color.WHITE)
+            thumbIcon.setColorFilter(context.themeColor(R.color.on_accent))
             spinner?.cancel()
             if (drawable != null) spinner = ObjectAnimator.ofInt(
                 drawable, "level", 0, 10000).apply {
@@ -100,7 +99,7 @@ class SlideActionView @JvmOverloads constructor(
         } else {
             spinner?.cancel(); spinner = null
             thumbIcon.setImageResource(R.drawable.ic_chevron_right)
-            thumbIcon.setColorFilter(Color.WHITE)
+            thumbIcon.setColorFilter(context.themeColor(R.color.on_accent))
             thumb.animate().x(dp(3).toFloat()).setDuration(160).start()
         }
         alpha = if (isEnabled || value) 1f else 0.45f

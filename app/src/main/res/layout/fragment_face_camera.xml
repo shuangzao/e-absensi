@@ -1,104 +1,109 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Verifikasi wajah gaya bank: latar putih, kamera hanya di lingkaran,
+     kotak wajah hijau/merah/kuning di atasnya, sisanya bersih. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="#000000">
-    <androidx.camera.view.PreviewView android:id="@+id/preview"
-        android:layout_width="match_parent" android:layout_height="match_parent"
-        app:scaleType="fillCenter"/>
-    <!-- Gelap di tepi supaya wajah di tengah jadi fokus -->
-    <View android:layout_width="match_parent" android:layout_height="150dp"
-        android:layout_gravity="top" android:background="#33000000"/>
-    <View android:layout_width="match_parent" android:layout_height="260dp"
-        android:layout_gravity="bottom" android:background="#66000000"/>
-
+    android:background="#FFFFFF" android:orientation="vertical"
+    android:paddingStart="12dp" android:paddingEnd="12dp"
+    android:paddingBottom="20dp">
     <LinearLayout android:layout_width="match_parent"
-        android:layout_height="match_parent" android:orientation="vertical"
-        android:paddingStart="12dp" android:paddingEnd="12dp"
-        android:paddingBottom="24dp">
-        <LinearLayout android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginTop="18dp"
-            android:orientation="horizontal" android:gravity="center_vertical">
-            <ImageView android:id="@+id/back" android:layout_width="42dp"
-                android:layout_height="42dp" android:background="@drawable/bg_circle"
-                android:padding="10dp" android:src="@drawable/ic_chevron_left"
-                android:contentDescription="Kembali"/>
-            <LinearLayout android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:layout_marginStart="12dp" android:orientation="vertical">
-                <TextView android:id="@+id/title" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:text="Daftar Wajah"
-                    android:textColor="#FFFFFF" android:textSize="20sp"
-                    android:textStyle="bold"/>
-                <TextView android:id="@+id/subtitle" android:visibility="gone" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:textColor="#CCCCCC"
-                    android:textSize="13sp"/>
-            </LinearLayout>
+        android:layout_height="wrap_content" android:layout_marginTop="14dp"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/back" android:layout_width="42dp"
+            android:layout_height="42dp" android:background="@drawable/bg_circle"
+            android:padding="10dp" android:src="@drawable/ic_chevron_left"
+            android:contentDescription="Kembali"/>
+        <LinearLayout android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="12dp" android:orientation="vertical">
+            <TextView style="@style/Text.Absensi.Title" android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="Daftar Wajah"
+                android:textColor="#000000" android:maxLines="1"
+                android:ellipsize="end"/>
+            <TextView style="@style/Text.Absensi.Caption" android:id="@+id/subtitle"
+                android:visibility="gone" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textColor="#737373"/>
         </LinearLayout>
-
-        <FrameLayout android:id="@+id/guideBox" android:layout_width="230dp"
-            android:layout_height="290dp" android:layout_gravity="center_horizontal"
-            android:layout_marginTop="28dp">
-            <View android:id="@+id/guide" android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@drawable/bg_face_guide"/>
-            <View android:id="@+id/scanLine" android:layout_width="match_parent"
-                android:layout_height="2dp" android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp" android:background="#FFFFFF"
-                android:alpha="0.85"/>
-        </FrameLayout>
-
-        <LinearLayout android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:layout_gravity="center_horizontal"
-            android:layout_marginTop="18dp" android:orientation="horizontal"
-            android:gravity="center_vertical" android:background="@drawable/bg_pill"
-            android:paddingStart="14dp" android:paddingEnd="14dp"
-            android:paddingTop="8dp" android:paddingBottom="8dp">
-            <View android:id="@+id/statusDot" android:layout_width="8dp"
-                android:layout_height="8dp" android:background="@drawable/bg_dot_gray"/>
-            <TextView android:id="@+id/status" android:layout_width="wrap_content"
-                android:layout_height="wrap_content" android:layout_marginStart="8dp"
-                android:text="Menyiapkan kamera…" android:textColor="@color/text"
-                android:textSize="13sp" android:textStyle="bold"/>
-        </LinearLayout>
-
-        <View android:layout_width="match_parent" android:layout_height="0dp"
-            android:layout_weight="1"/>
-
-        <TextView android:id="@+id/hint" android:visibility="gone" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:gravity="center"
-            android:textColor="#DDDDDD" android:textSize="13sp"
-            android:lineSpacingMultiplier="1.3"/>
-
-        <LinearLayout android:id="@+id/pinBox" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginTop="14dp"
-            android:orientation="vertical" android:background="@drawable/bg_card"
-            android:padding="14dp" android:visibility="gone">
-            <TextView android:id="@+id/pinLabel" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:textColor="@color/text"
-                android:textSize="14sp" android:textStyle="bold"/>
-            <TextView android:id="@+id/pinHint" android:visibility="gone" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                android:textColor="@color/muted" android:textSize="12sp"/>
-            <TextView android:id="@+id/pinAction" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginTop="10dp"
-                android:text="Atur PIN 6 digit" android:textColor="@color/text"
-                android:textSize="14sp" android:textStyle="bold"/>
-        </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            style="@style/Widget.Absensi.Button" android:id="@+id/capture"
-            android:layout_width="match_parent" android:layout_height="58dp"
-            android:layout_marginTop="14dp" android:text="Ambil Foto"
-            android:textSize="16sp" android:textStyle="bold"
-            android:textAllCaps="false" android:enabled="false"
-            app:backgroundTint="#FFFFFF" android:textColor="#000000"/>
-
-        <TextView android:id="@+id/logout" android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal" android:layout_marginTop="12dp"
-            android:padding="8dp" android:text="Keluar dari akun"
-            android:textColor="#FF8A94" android:textSize="14sp"
-            android:textStyle="bold" android:visibility="gone"/>
     </LinearLayout>
-</FrameLayout>
+
+    <View android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1"/>
+
+    <FrameLayout android:id="@+id/previewClip" android:layout_width="264dp"
+        android:layout_height="264dp" android:layout_gravity="center_horizontal"
+        android:background="@drawable/bg_face_circle">
+        <androidx.camera.view.PreviewView android:id="@+id/preview"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            app:scaleType="fillCenter" app:implementationMode="compatible"/>
+        <app.nezha.absensi.mobile.ui.face.FaceBoxOverlayView
+            android:id="@+id/faceBox" android:layout_width="match_parent"
+            android:layout_height="match_parent"/>
+        <View android:id="@+id/ring" android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_face_ring"/>
+    </FrameLayout>
+
+    <LinearLayout android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:layout_gravity="center_horizontal"
+        android:layout_marginTop="20dp" android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <View android:id="@+id/statusDot" android:layout_width="8dp"
+            android:layout_height="8dp" android:background="@drawable/bg_dot_gray"/>
+        <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/status"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:text="Menyiapkan kamera…"
+            android:textColor="#000000" android:maxLines="1"
+            android:ellipsize="end"/>
+    </LinearLayout>
+    <TextView style="@style/Text.Absensi.Caption" android:id="@+id/hint"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:gravity="center"
+        android:text="Posisikan wajah di dalam lingkaran"
+        android:textColor="#737373" android:maxLines="2"/>
+
+    <View android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1"/>
+
+    <LinearLayout android:id="@+id/pinBox" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="horizontal"
+        android:gravity="center_vertical" android:paddingTop="14dp"
+        android:paddingBottom="14dp" android:visibility="gone">
+        <LinearLayout android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/pinLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textColor="#000000"
+                android:maxLines="1" android:ellipsize="end"/>
+            <TextView style="@style/Text.Absensi.Caption" android:id="@+id/pinHint"
+                android:visibility="gone" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textColor="#737373"/>
+            <TextView style="@style/Text.Absensi.Caption" android:id="@+id/pinAction"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                android:text="Atur PIN 6 digit" android:textColor="#737373"
+                android:maxLines="1" android:ellipsize="end"/>
+        </LinearLayout>
+        <ImageView android:layout_width="20dp" android:layout_height="20dp"
+            android:src="@drawable/ic_chevron_right"
+            android:contentDescription="@null"/>
+    </LinearLayout>
+    <View android:id="@+id/pinDivider" android:layout_width="match_parent"
+        android:layout_height="1dp" android:background="#DBDBDB"
+        android:visibility="gone"/>
+
+    <com.google.android.material.button.MaterialButton
+        style="@style/Widget.Absensi.Button" android:id="@+id/capture"
+        android:layout_width="match_parent" android:layout_height="54dp"
+        android:layout_marginTop="14dp" android:text="Ambil Foto"
+        android:textAllCaps="false" android:enabled="false"
+        app:backgroundTint="#000000" android:textColor="#FFFFFF"/>
+
+    <TextView style="@style/Text.Absensi.SecondaryStrong" android:id="@+id/logout"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal" android:layout_marginTop="10dp"
+        android:padding="8dp" android:text="Keluar dari akun"
+        android:textColor="#FF3040" android:visibility="gone"/>
+</LinearLayout>
