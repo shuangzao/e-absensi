@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::common::*;
 use crate::infrastructure::notifications;
-use crate::repositories::{Insert, Select, Update, col, now, query, raw};
+use crate::repositories::{attendances, face as face_repo, offices};
 use crate::services::{auth as authsvc, db, face, geo};
 
 // ---------- Absensi: geofence + anti fake GPS + selfie ----------
@@ -26,8 +26,7 @@ pub(crate) struct LocationCheck {
 
 /// Validasi lokasi bersama check-in/out. Mengembalikan Err(Response)
 /// berisi alasan penolakan yang jujur (jarak & radius ikut dikirim).
-pub(crate) fn validate_location(
-    c: &rusqlite::Connection,
+pub(crate) async fn validate_location(
     user: &Value,
     body: &Value,
     reference_unix: i64,
@@ -107,27 +106,16 @@ pub(crate) fn validate_location(
             })));
         }
     }
-    let office_id = user["office_id"].as_i64()
-        .or_else(|| body["office_id"].as_i64())
-        .or_else(|| {
-            Select::table("offices")
-                .columns(vec![col("id")])
-                .order_by("id")
-                .first(c, |r| r.get(0))
-                .ok()
-        });
+    let office_id = match user["office_id"].as_i64().or_else(|| body["office_id"].as_i64()) {
+        Some(id) => Some(id),
+        None => offices::first_office_id().await,
+    };
     let Some(office_id) = office_id else {
         return Err(api_resp(503, json!({"message":"Kantor belum dikonfigurasi admin."})));
     };
-    let office = Select::table("offices")
-        .columns(vec![
-            col("name"), col("latitude"), col("longitude"), col("radius_m"),
-        ])
-        .where_eq("id", office_id)
-        .first(c, |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, i64>(3)?))
-        });
-    let Ok((office_name, olat, olng, radius)) = office else {
+    let Some((office_name, olat, olng, radius)) =
+        offices::office_geofence(office_id).await
+    else {
         return Err(api_resp(422, json!({"message":"Kantor tidak ditemukan."})));
     };
     let distance = geo::haversine_m(lat, lng, olat, olng);
@@ -141,7 +129,7 @@ pub(crate) fn validate_location(
     // Anti teleport: jarak dari absensi terakhir dibagi selisih
     // waktu tidak boleh mustahil (>300 km/jam sejauh >1 km).
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let last = last_attendance_location(c, user_id, reference_local);
+    let last = attendances::last_attendance_location(user_id, reference_local).await;
     if let Some((plat, plng, secs)) = last {
         let moved = geo::haversine_m(lat, lng, plat, plng);
         let kmh = moved / secs * 3.6;
@@ -277,35 +265,28 @@ fn valid_pin(pin: &str) -> bool {
 }
 
 pub async fn face_status(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let c = db::conn();
-    let pending: Value = pending_face_change_id(&c, user_id)
-        .map(|id| crate::application::approvals::face_change_json(&c, id))
-        .unwrap_or(json!(null));
-    let row = Select::table("face_templates")
-        .columns(vec![
-            col("dimension"), col("mode"), col("template_version"),
-            col("created_at"), col("updated_at"), raw("pin_hash IS NOT NULL"),
-        ])
-        .where_eq("user_id", user_id)
-        .first(&c, |r| Ok(json!({
-            "enrolled": true,
-            "dimension": r.get::<_, i64>(0)?,
-            "mode": r.get::<_, String>(1)?,
-            "template_version": r.get::<_, i64>(2)?,
-            "enrolled_at": r.get::<_, Option<String>>(3)?,
-            "updated_at": r.get::<_, Option<String>>(4)?,
-            "pin_set": r.get::<_, i64>(5)? == 1,
-            "threshold": face::threshold_for(&r.get::<_, String>(1)?)
-        })));
-    match row {
-        Ok(mut v) => {
-            v["pending_face_change"] = json!(!pending.is_null());
-            v["face_change_request"] = pending;
-            resp(200, v)
+    let pending: Value = match face_repo::pending_face_change_id(user_id).await {
+        Some(id) => crate::application::approvals::face_change_json(id).await,
+        None => json!(null),
+    };
+    match face_repo::face_status_row(user_id).await {
+        Some((dimension, mode, template_version, created_at, updated_at, pin_set)) => {
+            resp(200, json!({
+                "enrolled": true,
+                "dimension": dimension,
+                "mode": mode,
+                "template_version": template_version,
+                "enrolled_at": created_at,
+                "updated_at": updated_at,
+                "pin_set": pin_set,
+                "threshold": face::threshold_for(&mode),
+                "pending_face_change": !pending.is_null(),
+                "face_change_request": pending
+            }))
         }
-        Err(_) => resp(200, json!({
+        None => resp(200, json!({
             "enrolled": false, "enrolled_at": null, "pin_set": false,
             "pending_face_change": !pending.is_null(),
             "face_change_request": pending,
@@ -318,7 +299,7 @@ pub async fn face_status(request: Request) -> Response {
 /// Enroll ulang (ganti wajah): wajib PIN benar dan menjadi pengajuan
 /// pending approval admin — template lama tetap aktif sampai disetujui.
 pub async fn face_enroll(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let Some(template) = face::template_from_body(&body) else {
@@ -340,25 +321,20 @@ pub async fn face_enroll(request: Request) -> Response {
             "Foto wajah terkunci wajib dikirim saat pendaftaran wajah."),
         Err(r) => return r.into_response(),
     };
-    let c = db::conn();
     // Perangkat wajib + terikat: dari perangkat asing ditolak agar
     // wajah orang lain tidak didaftarkan ke akun ini.
-    let device = match check_device(&c, user_id, &body) {
+    let device = match check_device(user_id, &body).await {
         Ok(d) => d,
         Err(r) => return r.into_response(),
     };
-    bind_or_flag_device(&c, user_id, Some(&device));
+    bind_or_flag_device(user_id, Some(&device)).await;
     let mode = face::mode_of(&template);
     let template_json = serde_json::to_string(&template).unwrap_or_default();
     let template_hash = authsvc::sha256_hex(&template_json);
     let version = body["detail"]["template_version"].as_i64()
         .or_else(|| body["template_version"].as_i64())
         .unwrap_or(1);
-    let existing: Option<Option<String>> = Select::table("face_templates")
-        .columns(vec![col("pin_hash")])
-        .where_eq("user_id", user_id)
-        .first(&c, |r| r.get(0))
-        .ok();
+    let existing = face_repo::existing_pin_hash(user_id).await;
     let pin = pin_from_body(&body);
 
     // Belum pernah enroll: buat template + PIN.
@@ -371,30 +347,28 @@ pub async fn face_enroll(request: Request) -> Response {
             return err_code(422, "pin_invalid", "PIN wajah harus tepat 6 digit angka.");
         }
         let pin_hash = authsvc::hash_password(&pin);
-        let result = Insert::into("face_templates")
-            .value("user_id", user_id)
-            .value("template", template_json.as_str())
-            .value("template_hash", template_hash.as_str())
-            .value("selfie_hash", selfie_hash.as_deref())
-            .value("dimension", template.len() as i64)
-            .value("mode", mode)
-            .value("template_version", version)
-            .value("pin_hash", pin_hash)
-            .expr("created_at", now())
-            .expr("updated_at", now())
-            .execute(&c);
-        return match result {
-            Ok(_) => {
-                db::notify(&c, user_id, "Wajah terdaftar",
-                    "Wajah kamu sudah terdaftar dan akan diverifikasi saat absensi. PIN wajah dipakai bila kamu mengganti wajah.", "face");
-                resp(201, json!({
-                    "message": "Wajah berhasil didaftarkan.",
-                    "enrolled": true, "pin_set": true,
-                    "dimension": template.len(), "mode": mode,
-                    "template_version": version, "threshold": face::threshold_for(mode)
-                }))
-            }
-            Err(_) => resp(500, json!({"message":"Pendaftaran wajah gagal disimpan."})),
+        let saved = face_repo::insert_face_template(&face_repo::NewFaceTemplate {
+            user_id,
+            template: &template_json,
+            template_hash: &template_hash,
+            selfie_hash: selfie_hash.as_deref(),
+            dimension: template.len() as i64,
+            mode,
+            template_version: version,
+            pin_hash: &pin_hash,
+        })
+        .await;
+        return if saved {
+            db::notify(user_id, "Wajah terdaftar",
+                "Wajah kamu sudah terdaftar dan akan diverifikasi saat absensi. PIN wajah dipakai bila kamu mengganti wajah.", "face").await;
+            resp(201, json!({
+                "message": "Wajah berhasil didaftarkan.",
+                "enrolled": true, "pin_set": true,
+                "dimension": template.len(), "mode": mode,
+                "template_version": version, "threshold": face::threshold_for(mode)
+            }))
+        } else {
+            resp(500, json!({"message":"Pendaftaran wajah gagal disimpan."}))
         };
     };
 
@@ -414,65 +388,44 @@ pub async fn face_enroll(request: Request) -> Response {
         }
         None => {
             // Akun lama sebelum PIN ada: PIN yang dikirim menjadi PIN-nya.
-            let _ = Update::table("face_templates")
-                .set("pin_hash", authsvc::hash_password(&pin))
-                .set_expr("updated_at", now())
-                .where_eq("user_id", user_id)
-                .execute(&c);
+            face_repo::set_pin_hash(user_id, &authsvc::hash_password(&pin)).await;
         }
     }
     // Satu pengajuan pending per pengguna: pengajuan terbaru menggantikan.
-    let pending_id: Option<i64> = pending_face_change_id(&c, user_id);
-    let result = match pending_id {
-        Some(id) => Update::table("face_change_requests")
-            .set("new_template", template_json.as_str())
-            .set("new_template_hash", template_hash.as_str())
-            .set("selfie_hash", selfie_hash.as_deref())
-            .set("dimension", template.len() as i64)
-            .set("mode", mode)
-            .set("template_version", version)
-            .set_expr("updated_at", now())
-            .where_eq("id", id)
-            .execute(&c)
-            .map(|_| id),
-        None => Insert::into("face_change_requests")
-            .value("user_id", user_id)
-            .value("new_template", template_json.as_str())
-            .value("new_template_hash", template_hash.as_str())
-            .value("selfie_hash", selfie_hash.as_deref())
-            .value("dimension", template.len() as i64)
-            .value("mode", mode)
-            .value("template_version", version)
-            .value("status", "pending")
-            .expr("created_at", now())
-            .expr("updated_at", now())
-            .execute(&c)
-            .map(|_| c.last_insert_rowid()),
-    };
+    let result = face_repo::save_face_change(&face_repo::FaceChangeInput {
+        user_id,
+        new_template: &template_json,
+        new_template_hash: &template_hash,
+        selfie_hash: selfie_hash.as_deref(),
+        dimension: template.len() as i64,
+        mode,
+        template_version: version,
+    })
+    .await;
     match result {
-        Ok(request_id) => {
-            db::notify(&c, user_id, "Pengajuan ganti wajah terkirim",
-                "Wajah baru menunggu persetujuan admin. Wajah lama tetap dipakai sampai disetujui.", "face");
-            notifications::notify_approvers(&c, user_id, "Ganti wajah menunggu persetujuan",
+        Some(request_id) => {
+            db::notify(user_id, "Pengajuan ganti wajah terkirim",
+                "Wajah baru menunggu persetujuan admin. Wajah lama tetap dipakai sampai disetujui.", "face").await;
+            notifications::notify_approvers(user_id, "Ganti wajah menunggu persetujuan",
                 &format!("{} mengajukan ganti wajah dan menunggu persetujuan admin.",
                     user["name"].as_str().unwrap_or("Karyawan")),
-                "face", true);
+                "face", true).await;
             resp(202, json!({
                 "message": "Pengajuan ganti wajah terkirim dan menunggu persetujuan admin. Wajah lama tetap aktif.",
                 "enrolled": true, "pin_set": true, "pending_approval": true,
                 "pending_face_change": true,
-                "face_change_request": crate::application::approvals::face_change_json(&c, request_id),
+                "face_change_request": crate::application::approvals::face_change_json(request_id).await,
                 "dimension": template.len(), "mode": mode,
                 "template_version": version, "threshold": face::threshold_for(mode)
             }))
         }
-        Err(_) => resp(500, json!({"message":"Pengajuan ganti wajah gagal disimpan."})),
+        None => resp(500, json!({"message":"Pengajuan ganti wajah gagal disimpan."})),
     }
 }
 
 /// Selfie wajib untuk absensi masuk/pulang (bukti kehadiran orangnya,
 /// bukan hanya perangkatnya).
-pub(crate) fn require_selfie(c: &rusqlite::Connection, body: &Value, user_id: i64, date: &str, kind: &str)
+pub(crate) async fn require_selfie(body: &Value, user_id: i64, date: &str, kind: &str)
     -> Result<(String, String), ApiError>
 {
     match save_selfie(body, user_id, date, kind)? {
@@ -480,12 +433,7 @@ pub(crate) fn require_selfie(c: &rusqlite::Connection, body: &Value, user_id: i6
             // Anti replay: foto persis sama pernah dipakai absensi
             // siapa pun (termasuk masuk vs pulang hari yang sama)
             // = foto lama dipakai ulang, ditolak + file dihapus.
-            let reused: bool = Select::table("attendances")
-                .where_eq("selfie_in_hash", v.1.as_str())
-                .exists(c)
-                || Select::table("attendances")
-                    .where_eq("selfie_out_hash", v.1.as_str())
-                    .exists(c);
+            let reused = attendances::selfie_hash_reused(&v.1).await;
             if reused {
                 let _ = std::fs::remove_file(db::selfie_dir().join(&v.0));
                 return Err(api_err_code(422, "selfie_replay",
@@ -501,7 +449,7 @@ pub(crate) fn require_selfie(c: &rusqlite::Connection, body: &Value, user_id: i6
 /// Gerbang wajah absensi. Belum terdaftar -> face_not_enrolled;
 /// template absen hilang -> face_template_required; skor di bawah
 /// ambang -> face_mismatch. Mengembalikan skor kemiripan.
-pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
+pub(crate) async fn verify_face(user_id: i64, body: &Value)
     -> Result<(f64, String), ApiError>
 {
     if !face::face_required() {
@@ -512,11 +460,7 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
         return Err(api_err_code(422, "liveness_required",
             "Verifikasi kedip mata wajib untuk absensi. Perbarui aplikasi lalu coba lagi."));
     }
-    let enrolled = Select::table("face_templates")
-        .columns(vec![col("template"), col("mode")])
-        .where_eq("user_id", user_id)
-        .first(c, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
-    let Ok((template_json, mode)) = enrolled else {
+    let Some((template_json, mode)) = face_repo::enrolled_template(user_id).await else {
         return Err(api_err_code(422, "face_not_enrolled",
             "Wajah belum terdaftar. Daftarkan wajah dulu sebelum absensi."));
     };
@@ -541,14 +485,8 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
         &serde_json::to_string(
             &serde_json::from_str::<Vec<f64>>(&template_json).unwrap_or_default())
             .unwrap_or_default());
-    let replayed: bool = Select::table("attendances")
-        .where_eq("user_id", user_id)
-        .where_eq("face_template_hash_in", candidate_hash.as_str())
-        .exists(c)
-        || Select::table("attendances")
-            .where_eq("user_id", user_id)
-            .where_eq("face_template_hash_out", candidate_hash.as_str())
-            .exists(c);
+    let replayed =
+        attendances::face_template_hash_replayed(user_id, &candidate_hash).await;
     if candidate_hash == enrolled_hash || replayed {
         return Err(api_err_code(422, "face_replay",
             "Data wajah ini sudah pernah dipakai. Ambil selfie baru langsung dari kamera."));
@@ -567,45 +505,3 @@ pub(crate) fn verify_face(c: &rusqlite::Connection, user_id: i64, body: &Value)
     }
 }
 
-// ---------- Repository lokal ----------
-
-/// Pengajuan ganti wajah pending terbaru pengguna, bila ada.
-fn pending_face_change_id(c: &rusqlite::Connection, user_id: i64) -> Option<i64> {
-    Select::table("face_change_requests")
-        .columns(vec![col("id")])
-        .where_eq("user_id", user_id)
-        .where_expr("status='pending'")
-        .order_by("id DESC")
-        .first(c, |r| r.get::<_, i64>(0))
-        .ok()
-}
-
-/// Lokasi absensi terakhir (masuk atau pulang) sebelum waktu acuan,
-/// beserta selisih detiknya, untuk cek anti-teleport.
-///
-/// Kompleks: UNION ALL dua arah absensi dengan selisih julianday
-/// terhitung di SQL; builder tidak mendukung UNION, jadi lewat
-/// complex_first di helper repository ini saja.
-fn last_attendance_location(
-    c: &rusqlite::Connection,
-    user_id: i64,
-    reference_local: &str,
-) -> Option<(f64, f64, f64)> {
-    query::complex_first(
-        c,
-        "SELECT lat,lng,secs FROM (
-           SELECT check_in_lat AS lat,check_in_lng AS lng,
-                  (julianday(?2)-julianday(check_in_at))*86400 AS secs,
-                  check_in_at AS at FROM attendances
-            WHERE user_id=?1 AND check_in_lat IS NOT NULL
-           UNION ALL
-           SELECT check_out_lat,check_out_lng,
-                  (julianday(?2)-julianday(check_out_at))*86400,check_out_at
-             FROM attendances
-            WHERE user_id=?1 AND check_out_lat IS NOT NULL)
-         WHERE secs > 0 ORDER BY at DESC LIMIT 1",
-        &[&user_id, &reference_local],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )
-    .ok()
-}

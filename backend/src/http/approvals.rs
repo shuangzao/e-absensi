@@ -7,7 +7,6 @@ use serde_json::json;
 use crate::application::approvals;
 use crate::domain::approval::ApprovalKind;
 use crate::http::handlers::{auth, body_json, err_code, resp, unauthorized};
-use crate::services::db;
 
 fn is_approver(user: &serde_json::Value) -> bool {
     user["role"].as_str() == Some("admin")
@@ -16,23 +15,22 @@ fn is_approver(user: &serde_json::Value) -> bool {
 }
 
 pub async fn list(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     if !is_approver(&user) {
         return err_code(403, "approver_only",
             "Hanya atasan atau admin yang punya daftar approval.");
     }
-    let c = db::conn();
     let mut body = approvals::list_pending(
-        &c,
         user["id"].as_i64().unwrap_or_default(),
         user["role"].as_str().unwrap_or("karyawan"),
-    );
+    )
+    .await;
     body["message"] = json!("Daftar pengajuan yang menunggu keputusanmu.");
     resp(200, body)
 }
 
-fn decide(request: &Request, approve: bool) -> Response {
-    let Some(user) = auth(request) else { return unauthorized() };
+async fn decide(request: &Request, approve: bool) -> Response {
+    let Some(user) = auth(request).await else { return unauthorized() };
     // /api/approvals/{kind}/{id}/approve|reject
     let segments: Vec<&str> = request.path().split('/').filter(|v| !v.is_empty()).collect();
     let (Some(kind_raw), Some(id)) = (
@@ -47,16 +45,16 @@ fn decide(request: &Request, approve: bool) -> Response {
     };
     let body = body_json(request);
     let note = body["note"].as_str().unwrap_or_default().trim();
-    let c = db::conn();
     match approvals::review(
-        &c,
         user["id"].as_i64().unwrap_or_default(),
         user["role"].as_str().unwrap_or("karyawan"),
         kind,
         id,
         approve,
         note,
-    ) {
+    )
+    .await
+    {
         Ok(result) => resp(200, json!({
             "message": format!("Pengajuan {}.", result["status"].as_str().unwrap_or_default()),
             "id": id, "kind": kind.as_str(), "status": result["status"],
@@ -67,9 +65,9 @@ fn decide(request: &Request, approve: bool) -> Response {
 }
 
 pub async fn approve(request: Request) -> Response {
-    decide(&request, true)
+    decide(&request, true).await
 }
 
 pub async fn reject(request: Request) -> Response {
-    decide(&request, false)
+    decide(&request, false).await
 }

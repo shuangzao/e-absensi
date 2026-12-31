@@ -9,62 +9,39 @@
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::repositories::{Delete, Insert, Select, Update, col, now};
+use crate::repositories::holidays as holidays_repo;
 
 use crate::http::handlers::{
-    admin_user, auth, body_json, err_code, month_param, month_range, query_param, resp,
+    admin_user, auth, body_json, err_code, month_param, query_param, resp,
     unauthorized,
 };
-use crate::services::{clock, db, files};
+use crate::services::{cache, clock, files};
 
-fn holiday_select() -> Select {
-    Select::table("holidays").columns(vec![
-        col("id"), col("date"), col("name"), col("description"), col("created_by"),
-        col("created_at"), col("updated_at"), col("letter_name"), col("letter_url"),
-        col("letter_path"),
-    ])
+pub(crate) async fn holiday_json(id: i64) -> Value {
+    holidays_repo::holiday_json(id).await
 }
 
-fn holiday_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    let letter_path = r.get::<_, Option<String>>(9)?;
-    let letter_url = match files::url_of("letters", letter_path.as_deref()) {
-        Some(url) => Some(url),
-        None => r.get::<_, Option<String>>(8)?,
-    };
-    Ok(json!({
-        "id": r.get::<_, i64>(0)?, "date": r.get::<_, String>(1)?,
-        "name": r.get::<_, String>(2)?, "description": r.get::<_, String>(3)?,
-        "created_by": r.get::<_, Option<i64>>(4)?,
-        "created_at": r.get::<_, Option<String>>(5)?,
-        "updated_at": r.get::<_, Option<String>>(6)?,
-        "letter_name": r.get::<_, Option<String>>(7)?,
-        "letter_url": letter_url,
-    }))
+pub(crate) async fn holidays_data(month: &str) -> Value {
+    json!(holidays_repo::holidays_in_month(month).await)
 }
 
-pub(crate) fn holiday_json(c: &rusqlite::Connection, id: i64) -> Value {
-    holiday_select()
-        .where_eq("id", id)
-        .first(c, holiday_from_row)
-        .unwrap_or_else(|_| json!(null))
-}
-
-pub(crate) fn holidays_data(c: &rusqlite::Connection, month: &str) -> Value {
-    let (start, end) = month_range(month);
-    json!(holiday_select()
-        .where_op("date", ">=", start.as_str())
-        .where_op("date", "<", end.as_str())
-        .order_by("date")
-        .get(c, holiday_from_row))
+/// Daftar libur satu bulan lewat cache bersama (di-forget
+/// saat admin mengubah libur bulan itu).
+pub(crate) async fn holidays_cached(month: &str) -> Value {
+    let month = month.to_string();
+    cache::remember_json(&cache::holidays_key(&month), cache::LIST_TTL_MINUTES, || async move {
+        holidays_data(&month).await
+    })
+    .await
 }
 
 pub async fn list(request: Request) -> Response {
-    if auth(&request).is_none() {
+    if auth(&request).await.is_none() {
         return unauthorized();
     }
     let month = month_param(&request);
-    let c = db::conn();
-    resp(200, json!({"month": month, "holidays": holidays_data(&c, &month)}))
+    let holidays = holidays_cached(&month).await;
+    resp(200, json!({"month": month, "holidays": holidays}))
 }
 
 struct Letter {
@@ -158,8 +135,7 @@ fn letter_from_body(
     })
 }
 
-pub(crate) fn save_holiday(
-    c: &rusqlite::Connection,
+pub(crate) async fn save_holiday(
     id: Option<i64>,
     body: &Value,
     admin_id: i64,
@@ -169,7 +145,10 @@ pub(crate) fn save_holiday(
     if !clock::valid_date(date) || name.is_empty() {
         return Err(err_code(422, "validation", "Tanggal dan nama hari libur wajib valid."));
     }
-    let existing = id.map(|id| holiday_json(c, id)).filter(|v| !v.is_null());
+    let existing = match id {
+        Some(id) => Some(holiday_json(id).await).filter(|v| !v.is_null()),
+        None => None,
+    };
     if id.is_some() && existing.is_none() {
         return Err(err_code(404, "not_found", "Hari libur tidak ditemukan."));
     }
@@ -183,35 +162,35 @@ pub(crate) fn save_holiday(
             .to_string(),
     };
     let letter = letter_from_body(body, existing.as_ref(), admin_id)?;
-    // letter.* di-clone: letter.path masih dipakai untuk
-    // menghapus berkas unggahan bila penyimpanan gagal.
-    let result = match id {
-        Some(id) => Update::table("holidays")
-            .set("date", date)
-            .set("name", name)
-            .set("description", description.as_str())
-            .set("letter_name", letter.name.clone())
-            .set("letter_url", letter.url.clone())
-            .set("letter_path", letter.path.clone())
-            .set_expr("updated_at", now())
-            .where_eq("id", id)
-            .execute(c),
-        None => Insert::into("holidays")
-            .value("date", date)
-            .value("name", name)
-            .value("description", description.as_str())
-            .value("letter_name", letter.name.clone())
-            .value("letter_url", letter.url.clone())
-            .value("letter_path", letter.path.clone())
-            .value("created_by", admin_id)
-            .expr("created_at", now())
-            .expr("updated_at", now())
-            .execute(c),
-    };
+    // letter.* di-clone di repository: letter.path masih dipakai
+    // untuk menghapus berkas unggahan bila penyimpanan gagal.
+    let result = holidays_repo::save_holiday(id, &holidays_repo::HolidayInput {
+        date,
+        name,
+        description: &description,
+        letter_name: letter.name.clone(),
+        letter_url: letter.url.clone(),
+        letter_path: letter.path.clone(),
+        created_by: admin_id,
+    })
+    .await;
     match result {
-        Ok(0) => Err(err_code(404, "not_found", "Hari libur tidak ditemukan.")),
-        Ok(_) => Ok(holiday_json(c, id.unwrap_or_else(|| c.last_insert_rowid()))),
-        Err(_) => {
+        holidays_repo::SaveHolidayResult::NotFound => {
+            Err(err_code(404, "not_found", "Hari libur tidak ditemukan."))
+        }
+        holidays_repo::SaveHolidayResult::Saved(saved_id) => {
+            // Invalidasi bulan lama + baru (pindah bulan).
+            let mut months: Vec<String> = Vec::new();
+            if let Some(old) = existing.as_ref().and_then(|v| v["date"].as_str()).and_then(cache::month_of_date) {
+                months.push(old);
+            }
+            if let Some(new) = cache::month_of_date(date) {
+                if !months.contains(&new) { months.push(new); }
+            }
+            cache::forget_holiday_months(&months).await;
+            Ok(holiday_json(saved_id).await)
+        }
+        holidays_repo::SaveHolidayResult::Conflict => {
             // Berkas surat yang baru diunggah tidak jadi dirujuk.
             if body["letter_base64"].as_str().is_some_and(|v| !v.trim().is_empty()) {
                 if let Some(path) = &letter.path {
@@ -229,62 +208,58 @@ fn path_id(request: &Request, segment: usize) -> Option<i64> {
 }
 
 pub async fn admin_list(request: Request) -> Response {
-    if let Err(r) = admin_user(&request) {
+    if let Err(r) = admin_user(&request).await {
         return r;
     }
     // Tanpa month = semua libur; dengan month = bulan itu.
-    let c = db::conn();
     if query_param(&request, "month").is_some() {
         let month = month_param(&request);
-        return resp(200, json!({"month": month, "holidays": holidays_data(&c, &month)}));
+        let holidays = holidays_cached(&month).await;
+        return resp(200, json!({"month": month, "holidays": holidays}));
     }
-    resp(200, json!({"holidays": holiday_select().order_by("date").get(&c, holiday_from_row)}))
+    resp(200, json!({"holidays": holidays_repo::all_holidays().await}))
 }
 
 pub async fn admin_create(request: Request) -> Response {
-    let admin = match admin_user(&request) {
+    let admin = match admin_user(&request).await {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let c = db::conn();
-    match save_holiday(&c, None, &body_json(&request), admin["id"].as_i64().unwrap_or_default()) {
+    match save_holiday(None, &body_json(&request), admin["id"].as_i64().unwrap_or_default()).await {
         Ok(holiday) => resp(201, json!({"message":"Hari libur ditambahkan.","holiday":holiday})),
         Err(r) => r,
     }
 }
 
 pub async fn admin_update(request: Request) -> Response {
-    let admin = match admin_user(&request) {
+    let admin = match admin_user(&request).await {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let c = db::conn();
-    match save_holiday(&c, path_id(&request, 3), &body_json(&request),
-                       admin["id"].as_i64().unwrap_or_default()) {
+    match save_holiday(path_id(&request, 3), &body_json(&request),
+                       admin["id"].as_i64().unwrap_or_default()).await {
         Ok(holiday) => resp(200, json!({"message":"Hari libur diperbarui.","holiday":holiday})),
         Err(r) => r,
     }
 }
 
 pub async fn admin_delete(request: Request) -> Response {
-    if let Err(r) = admin_user(&request) {
+    if let Err(r) = admin_user(&request).await {
         return r;
     }
-    let c = db::conn();
     let Some(id) = path_id(&request, 3) else {
         return err_code(404, "not_found", "Hari libur tidak ditemukan.");
     };
-    let letter_path: Option<String> = Select::table("holidays")
-        .columns(vec![col("letter_path")])
-        .where_eq("id", id)
-        .first(&c, |r| r.get(0))
-        .ok()
-        .flatten();
-    match Delete::from("holidays").where_eq("id", id).execute(&c) {
+    let letter_path = holidays_repo::holiday_letter_path(id).await;
+    let deleted_month = holiday_json(id).await["date"].as_str().and_then(cache::month_of_date);
+    match holidays_repo::delete_holiday(id).await {
         Ok(0) => err_code(404, "not_found", "Hari libur tidak ditemukan."),
         Ok(_) => {
             if let Some(path) = letter_path {
                 files::delete_upload("letters", &path);
+            }
+            if let Some(month) = deleted_month {
+                cache::forget_holiday_months(&[month]).await;
             }
             resp(200, json!({"message":"Hari libur dihapus.","id":id}))
         }

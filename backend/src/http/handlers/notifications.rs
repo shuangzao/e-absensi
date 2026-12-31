@@ -1,47 +1,26 @@
-//! Handler notifikasi dalam aplikasi.
+//! Handler notifikasi dalam aplikasi. Akses database lewat
+//! repository (ORM/query builder bawaan).
 
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::common::*;
-use crate::repositories::{Select, Update, col, now, raw};
+use crate::repositories::{notifications as repo, push_tokens, users};
 use crate::services::{db, push};
 
 // ---------- Notifikasi ----------
 
 pub async fn notifications(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let c = db::conn();
-    let items: Vec<Value> = Select::table("notifications")
-        .columns(vec![
-            col("id"), col("title"), col("body"),
-            raw("CASE WHEN type IN ('attendance','leave','overtime','shift_swap','face','approval','system','registration','registration_approved','registration_rejected') \
-                 THEN type ELSE 'system' END"),
-            col("is_read"), col("created_at"),
-        ])
-        .where_eq("user_id", user_id)
-        .order_by("id DESC")
-        .limit(100)
-        .get(&c, |r| {
-            Ok(json!({
-                "id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,
-                "body":r.get::<_,String>(2)?,"type":r.get::<_,String>(3)?,
-                "is_read":r.get::<_,i64>(4)?==1,"read":r.get::<_,i64>(4)?==1,"created_at":r.get::<_,Option<String>>(5)?
-            }))
-        });
-    let unread: i64 = Select::table("notifications")
-        .where_eq("user_id", user_id)
-        .where_expr("is_read=0")
-        .count(&c);
+    let (items, unread) = repo::list_notifications(user_id).await;
     resp(200, json!({"notifications": items, "unread_count": unread}))
 }
 
 pub async fn read_notifications(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
-    let c = db::conn();
     // Tanpa id = tandai semua terbaca; dengan id/ids = yang disebut saja.
     let mut ids: Vec<i64> = Vec::new();
     if let Some(id) = body["id"].as_i64() {
@@ -50,16 +29,7 @@ pub async fn read_notifications(request: Request) -> Response {
     if let Some(arr) = body["ids"].as_array() {
         ids.extend(arr.iter().filter_map(|v| v.as_i64()));
     }
-    // Satu perintah ubah untuk semua id (bukan satu query per id).
-    let mut update = Update::table("notifications")
-        .set("is_read", 1i64)
-        .set_expr("updated_at", now())
-        .where_eq("user_id", user_id)
-        .where_expr("is_read=0");
-    if !ids.is_empty() {
-        update = update.where_in("id", &ids);
-    }
-    let updated = update.execute(&c).unwrap_or(0);
+    let updated = repo::mark_read(user_id, &ids).await;
     resp(200, json!({"message":"Notifikasi ditandai terbaca.","updated":updated}))
 }
 
@@ -69,7 +39,7 @@ pub async fn read_notifications(request: Request) -> Response {
 /// Idempoten (upsert per token unik); aman dipanggil tiap login dan
 /// tiap token FCM berotasi. Token tidak pernah diecho kembali.
 pub async fn register_push_token(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let token = body["token"].as_str().unwrap_or_default().trim();
@@ -83,8 +53,7 @@ pub async fn register_push_token(request: Request) -> Response {
         .as_str()
         .map(str::trim)
         .filter(|v| !v.is_empty() && v.len() <= 256);
-    let c = db::conn();
-    match push::upsert_token(&c, user_id, token, &platform, device_id) {
+    match push_tokens::upsert_token(user_id, token, &platform, device_id).await {
         Ok(()) => resp(
             200,
             json!({
@@ -105,7 +74,7 @@ pub async fn register_push_token(request: Request) -> Response {
 /// Lepas token FCM perangkat ini (logout/ganti akun): {token} atau
 /// {device_id}. Idempoten — token yang sudah tidak ada tetap 200.
 pub async fn unregister_push_token(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let token = body["token"]
@@ -123,8 +92,7 @@ pub async fn unregister_push_token(request: Request) -> Response {
             "Token atau device_id wajib dikirim.",
         );
     }
-    let c = db::conn();
-    let removed = push::remove_token(&c, user_id, token, device_id);
+    let removed = push_tokens::remove_token(user_id, token, device_id).await;
     resp(
         200,
         json!({"message":"Token push dilepas.","registered":false,"removed":removed}),
@@ -134,20 +102,15 @@ pub async fn unregister_push_token(request: Request) -> Response {
 /// Broadcast admin ke semua pengguna: notifikasi in-app + push FCM
 /// (push hanya terkirim bila Firebase terkonfigurasi di server).
 pub async fn broadcast_notification(request: Request) -> Response {
-    if let Err(resp) = admin_user(&request) { return resp; }
+    if let Err(resp) = admin_user(&request).await { return resp; }
     let body = body_json(&request);
     let title = body["title"].as_str().unwrap_or("E-ABSENSI").trim();
     let text = body["body"].as_str().unwrap_or_default().trim();
     if title.is_empty() || text.is_empty() || title.len() > 120 || text.len() > 500 {
         return err_code(422, "broadcast_invalid", "Judul dan isi notifikasi wajib diisi.");
     }
-    let c = db::conn();
-    let ids: Vec<i64> = Select::table("users")
-        .columns(vec![col("id")])
-        .where_eq("account_status", "approved")
-        .order_by("id")
-        .get(&c, |r| r.get::<_, i64>(0));
-    for id in &ids { db::notify(&c, *id, title, text, "system"); }
+    let ids = users::all_user_ids().await;
+    for id in &ids { db::notify(*id, title, text, "system").await; }
     resp(200, json!({
         "message": "Notifikasi terkirim ke semua pengguna.",
         "recipients": ids.len(),

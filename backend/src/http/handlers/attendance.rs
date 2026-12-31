@@ -6,12 +6,13 @@ use serde_json::{Value, json};
 
 use super::common::*;
 use super::face::{require_selfie, validate_location, verify_face};
-use super::presenters::{attendance_json, attendance_select, attendances_from};
 use super::requests::overtime_json;
 use crate::application::{overtime as overtime_app, recap, shift_swaps};
 use crate::domain::{attendance_policy, calendar};
 use crate::infrastructure::notifications;
-use crate::repositories::{Insert, Select, Update, col, now};
+use laravel::db::col;
+
+use crate::repositories::{attendances, offices};
 use crate::services::{clock, db};
 
 pub(crate) struct Moment {
@@ -60,51 +61,34 @@ struct ShiftInfo {
     tolerance: i64,
 }
 
-fn shift_info(c: &rusqlite::Connection, shift_id: Option<i64>) -> Option<ShiftInfo> {
-    let id = shift_id?;
-    Select::table("shifts")
-        .columns(vec![
-            col("start_time"), col("end_time"), col("late_tolerance_minutes"),
-        ])
-        .where_eq("id", id)
-        .first(c, |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
-        })
-        .ok()
-        .and_then(|(start, end, tolerance)| {
-            Some(ShiftInfo {
-                start_min: clock::parse_hhmm(&start)?,
-                end_min: clock::parse_hhmm(&end)?,
-                tolerance,
-            })
-        })
+async fn shift_info(shift_id: Option<i64>) -> Option<ShiftInfo> {
+    let (start, end, tolerance) = offices::shift_window(shift_id?).await?;
+    Some(ShiftInfo {
+        start_min: clock::parse_hhmm(&start)?,
+        end_min: clock::parse_hhmm(&end)?,
+        tolerance,
+    })
 }
 
-pub(crate) fn do_check_in(
-    c: &rusqlite::Connection,
+pub(crate) async fn do_check_in(
     user: &Value,
     body: &Value,
     moment: &Moment,
 ) -> Result<Value, ApiError> {
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let loc = validate_location(c, user, body, moment.unix,
-        &format!("{} {}", moment.date, moment.hms))?;
-    let existing: Option<(i64, Option<String>)> = Select::table("attendances")
-        .columns(vec![col("id"), col("check_in_at")])
-        .where_eq("user_id", user_id)
-        .where_eq("date", moment.date.as_str())
-        .first(c, |r| Ok((r.get(0)?, r.get(1)?)))
-        .ok();
+    let loc = validate_location(user, body, moment.unix,
+        &format!("{} {}", moment.date, moment.hms)).await?;
+    let existing = attendances::existing_check_in(user_id, &moment.date).await;
     if let Some((_, Some(_))) = existing {
         return Err(api_resp(409, json!({"message":"Kamu sudah absen masuk hari ini."})));
     }
     // Anti titip absen berlapis: perangkat terikat + wajah cocok + selfie.
-    let device = check_device(c, user_id, body)?;
-    let (face_score, face_hash) = verify_face(c, user_id, body)?;
+    let device = check_device(user_id, body).await?;
+    let (face_score, face_hash) = verify_face(user_id, body).await?;
     // Shift efektif tanggal ini (assignment tukar shift bila ada).
-    let shift_id = shift_swaps::effective_shift_id(c, user_id, &moment.date);
-    let shift = shift_info(c, shift_id);
-    let is_holiday = recap::is_holiday(c, &moment.date).is_some();
+    let shift_id = shift_swaps::effective_shift_id(user_id, &moment.date).await;
+    let shift = shift_info(shift_id).await;
+    let is_holiday = recap::is_holiday(&moment.date).await.is_some();
     let is_weekend = calendar::is_weekend(&moment.date);
     let window = shift.as_ref()
         .map(|sh| attendance_policy::shift_window(sh.start_min, sh.end_min, moment.minutes))
@@ -117,8 +101,8 @@ pub(crate) fn do_check_in(
             return Err(outside_reason_required(kind));
         }
     }
-    let selfie = require_selfie(c, body, user_id, &moment.date, "in")?;
-    bind_or_flag_device(c, user_id, Some(&device));
+    let selfie = require_selfie(body, user_id, &moment.date, "in").await?;
+    bind_or_flag_device(user_id, Some(&device)).await;
     // Telat dari jam mulai shift + toleransi; libur/weekend tidak telat.
     let (mut status, mut late_minutes) = ("hadir".to_string(), 0i64);
     if !is_holiday && !is_weekend {
@@ -132,41 +116,32 @@ pub(crate) fn do_check_in(
     }
     let note = body["note"].as_str().map(str::trim).filter(|v| !v.is_empty())
         .map(str::to_string).or_else(|| if reason.is_empty() { None } else { Some(reason.clone()) });
-    let result = Insert::into("attendances")
-        .value("user_id", user_id)
-        .value("office_id", loc.office_id)
-        .value("shift_id", shift_id)
-        .value("date", moment.date.as_str())
-        .value("check_in_at", format!("{} {}", moment.date, moment.hms))
-        .value("check_in_lat", loc.lat)
-        .value("check_in_lng", loc.lng)
-        .value("check_in_distance_m", loc.distance_m)
-        .value("status", status.as_str())
-        .value("late_minutes", late_minutes)
-        .value("selfie_in_path", selfie.0.as_str())
-        .value("selfie_in_hash", selfie.1.as_str())
-        .value("device_id", device.as_str())
-        .value("face_score", face_score)
-        .value("face_verified", 1i64)
-        .value("face_template_hash_in", face_hash.as_str())
-        .value("note", note.as_deref())
-        .value(
-            "outside_reason",
-            if outside_kind.is_some() { Some(reason.as_str()) } else { None },
-        )
-        .value("outside_kind", outside_kind)
-        .value("is_outside_hours", if outside_kind.is_some() { 1i64 } else { 0 })
+    let result = attendances::insert_check_in(&attendances::NewAttendance {
+        user_id,
+        office_id: loc.office_id,
+        shift_id,
+        date: &moment.date,
+        check_in_at: format!("{} {}", moment.date, moment.hms),
+        check_in_lat: loc.lat,
+        check_in_lng: loc.lng,
+        check_in_distance_m: loc.distance_m,
+        status: &status,
+        late_minutes,
+        selfie_in_path: &selfie.0,
+        selfie_in_hash: &selfie.1,
+        device_id: &device,
+        face_score,
+        face_template_hash_in: &face_hash,
+        note: note.as_deref(),
+        outside_reason: if outside_kind.is_some() { Some(reason.as_str()) } else { None },
+        outside_kind,
+        is_outside_hours: outside_kind.is_some(),
         // Luar jam tidak final: menunggu keputusan atasan/admin.
-        .value(
-            "approval_status",
-            if outside_kind.is_some() { "pending" } else { "approved" },
-        )
-        .expr("created_at", now())
-        .expr("updated_at", now())
-        .execute(c);
+        approval_status: if outside_kind.is_some() { "pending" } else { "approved" },
+    })
+    .await;
     match result {
-        Ok(_) => {
-            let id = c.last_insert_rowid();
+        Some(id) => {
             let note = if status == "telat" {
                 format!("Absen masuk tercatat pukul {} WIB (telat {late_minutes} menit).", moment.hms)
             } else if outside_kind.is_some() {
@@ -174,27 +149,26 @@ pub(crate) fn do_check_in(
             } else {
                 format!("Absen masuk tercatat pukul {} WIB.", moment.hms)
             };
-            db::notify(c, user_id,
+            db::notify(user_id,
                 if outside_kind.is_some() { "Absen masuk menunggu persetujuan" } else { "Absen masuk berhasil" },
-                &note, "attendance");
+                &note, "attendance").await;
             if outside_kind.is_some() {
-                notifications::notify_approvers(c, user_id,
+                notifications::notify_approvers(user_id,
                     "Absen luar jam menunggu persetujuan",
                     &format!("{} absen masuk di luar jam kerja pada {} pukul {} WIB. Alasan: {reason}",
                         user["name"].as_str().unwrap_or("Karyawan"), moment.date, moment.hms),
-                    "attendance", false);
+                    "attendance", false).await;
             }
-            Ok(attendance_json(c, id))
+            Ok(attendances::attendance_json(id).await)
         }
-        Err(_) => Err(api_resp(409, json!({"message":"Kamu sudah absen masuk hari ini."}))),
+        None => Err(api_resp(409, json!({"message":"Kamu sudah absen masuk hari ini."}))),
     }
 }
 
 pub async fn check_in(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let body = body_json(&request);
-    let c = db::conn();
-    match do_check_in(&c, &user, &body, &now_moment()) {
+    match do_check_in(&user, &body, &now_moment()).await {
         Ok(attendance) => resp(201, json!({
             "message": if attendance["approval_status"].as_str() == Some("pending") {
                 "Absen masuk di luar jam kerja tercatat dan menunggu persetujuan atasan/admin."
@@ -206,51 +180,17 @@ pub async fn check_in(request: Request) -> Response {
     }
 }
 
-struct AttendanceRow {
-    id: i64,
-    date: String,
-    check_in_at: Option<String>,
-    check_out_at: Option<String>,
-    break_start_at: Option<String>,
-    break_end_at: Option<String>,
-    break_minutes: i64,
-    shift_id: Option<i64>,
-    outside_reason: Option<String>,
-    outside_kind: Option<String>,
-    approval_status: String,
-    reviewed_by: Option<i64>,
-    reviewed_at: Option<String>,
-    review_note: Option<String>,
-}
-
-fn attendance_row(c: &rusqlite::Connection, user_id: i64, date: &str) -> Option<AttendanceRow> {
-    Select::table("attendances")
-        .columns(vec![
-            col("id"), col("date"), col("check_in_at"), col("check_out_at"),
-            col("break_start_at"), col("break_end_at"), col("break_minutes"),
-            col("shift_id"), col("outside_reason"), col("outside_kind"),
-            col("approval_status"), col("reviewed_by"), col("reviewed_at"),
-            col("review_note"),
-        ])
-        .where_eq("user_id", user_id)
-        .where_eq("date", date)
-        .first(c, |r| Ok(AttendanceRow {
-            id: r.get(0)?, date: r.get(1)?, check_in_at: r.get(2)?, check_out_at: r.get(3)?,
-            break_start_at: r.get(4)?, break_end_at: r.get(5)?, break_minutes: r.get(6)?,
-            shift_id: r.get(7)?, outside_reason: r.get(8)?, outside_kind: r.get(9)?,
-            approval_status: r.get(10)?, reviewed_by: r.get(11)?,
-            reviewed_at: r.get(12)?, review_note: r.get(13)?,
-        }))
-        .ok()
-}
+type AttendanceRow = attendances::DayRow;
 
 /// Baris absensi untuk pulang/istirahat: tanggal momen, atau kemarin
 /// yang masih terbuka (shift malam melewati tengah malam).
-fn open_attendance(c: &rusqlite::Connection, user_id: i64, date: &str) -> Option<AttendanceRow> {
-    let today = attendance_row(c, user_id, date);
-    let yesterday = calendar::add_days(date, -1)
-        .and_then(|d| attendance_row(c, user_id, &d))
-        .filter(|row| row.check_in_at.is_some() && row.check_out_at.is_none());
+async fn open_attendance(user_id: i64, date: &str) -> Option<AttendanceRow> {
+    let today = attendances::day_row(user_id, date).await;
+    let yesterday = match calendar::add_days(date, -1) {
+        Some(d) => attendances::day_row(user_id, &d).await,
+        None => None,
+    }
+    .filter(|row| row.check_in_at.is_some() && row.check_out_at.is_none());
     match today {
         Some(row) if row.check_in_at.is_some() && row.check_out_at.is_none() => Some(row),
         Some(row) => yesterday.or(Some(row)),
@@ -264,14 +204,13 @@ fn datetime_minutes(value: &str) -> Option<(String, i64)> {
     Some((date, minutes))
 }
 
-pub(crate) fn do_check_out(
-    c: &rusqlite::Connection,
+pub(crate) async fn do_check_out(
     user: &Value,
     body: &Value,
     moment: &Moment,
 ) -> Result<Value, ApiError> {
     let user_id = user["id"].as_i64().unwrap_or_default();
-    let Some(row) = open_attendance(c, user_id, &moment.date) else {
+    let Some(row) = open_attendance(user_id, &moment.date).await else {
         return Err(api_resp(409, json!({"message":"Kamu belum absen masuk hari ini."})));
     };
     let Some(check_in_at) = row.check_in_at.clone() else {
@@ -284,14 +223,16 @@ pub(crate) fn do_check_out(
         return Err(api_err_code(409, "still_on_break",
             "Kamu masih istirahat. Akhiri istirahat dulu sebelum absen pulang."));
     }
-    let loc = validate_location(c, user, body, moment.unix,
-        &format!("{} {}", moment.date, moment.hms))?;
-    check_device(c, user_id, body)?;
-    let (_, face_hash_out) = verify_face(c, user_id, body)?;
+    let loc = validate_location(user, body, moment.unix,
+        &format!("{} {}", moment.date, moment.hms)).await?;
+    check_device(user_id, body).await?;
+    let (_, face_hash_out) = verify_face(user_id, body).await?;
     // Jendela shift absensi ini (assignment tanggal absensi bila ada).
-    let shift_id = row.shift_id
-        .or_else(|| shift_swaps::effective_shift_id(c, user_id, &row.date));
-    let shift = shift_info(c, shift_id);
+    let shift_id = match row.shift_id {
+        Some(id) => Some(id),
+        None => shift_swaps::effective_shift_id(user_id, &row.date).await,
+    };
+    let shift = shift_info(shift_id).await;
     let (_, in_minutes) = datetime_minutes(&check_in_at).unwrap_or((row.date.clone(), 0));
     let window = shift.as_ref()
         .map(|sh| attendance_policy::shift_window(sh.start_min, sh.end_min, in_minutes))
@@ -303,11 +244,11 @@ pub(crate) fn do_check_out(
     if checkout_outside && reason.is_empty() {
         return Err(outside_reason_required("late_checkout"));
     }
-    let selfie = require_selfie(c, body, user_id, &row.date, "out")?;
+    let selfie = require_selfie(body, user_id, &row.date, "out").await?;
     // Jam kerja bersih = total di kantor dikurangi istirahat.
     let gross = (out_abs - in_minutes).max(0);
     let work = (gross - row.break_minutes).max(0);
-    let is_holiday = recap::is_holiday(c, &row.date).is_some();
+    let is_holiday = recap::is_holiday(&row.date).await.is_some();
     let is_weekend = calendar::is_weekend(&row.date);
     let outside_minutes = if shift.is_some() {
         attendance_policy::outside_minutes(
@@ -339,44 +280,40 @@ pub(crate) fn do_check_out(
         } else {
             (row.reviewed_by, row.reviewed_at.clone(), row.review_note.clone())
         };
-    let _ = Update::table("attendances")
-        .set("check_out_at", format!("{} {}", moment.date, moment.hms))
-        .set("check_out_lat", loc.lat)
-        .set("check_out_lng", loc.lng)
-        .set("check_out_distance_m", loc.distance_m)
-        .set("work_minutes", work)
-        .set("selfie_out_path", selfie.0.as_str())
-        .set("selfie_out_hash", selfie.1.as_str())
-        .set("outside_reason", outside_reason.as_deref())
-        .set("outside_kind", outside_kind.as_deref())
-        .set("outside_minutes", outside_minutes)
-        .set(
-            "is_outside_hours",
-            if outside_minutes > 0 || outside_kind.is_some() { 1i64 } else { 0 },
-        )
-        .set("approval_status", approval_status)
-        .set("reviewed_by", reviewed_by)
-        .set("reviewed_at", reviewed_at.as_deref())
-        .set("review_note", review_note.as_deref())
-        .set("face_template_hash_out", face_hash_out.as_str())
-        .set_expr("updated_at", now())
-        .where_eq("id", row.id)
-        .execute(c);
-    db::notify(c, user_id,
+    attendances::update_check_out(row.id, &attendances::CheckOutUpdate {
+        check_out_at: format!("{} {}", moment.date, moment.hms),
+        check_out_lat: loc.lat,
+        check_out_lng: loc.lng,
+        check_out_distance_m: loc.distance_m,
+        work_minutes: work,
+        selfie_out_path: &selfie.0,
+        selfie_out_hash: &selfie.1,
+        outside_reason: outside_reason.as_deref(),
+        outside_kind: outside_kind.as_deref(),
+        outside_minutes,
+        is_outside_hours: outside_minutes > 0 || outside_kind.is_some(),
+        approval_status,
+        reviewed_by,
+        reviewed_at: reviewed_at.as_deref(),
+        review_note: review_note.as_deref(),
+        face_template_hash_out: &face_hash_out,
+    })
+    .await;
+    db::notify(user_id,
         if approval_status == "pending" { "Absen pulang menunggu persetujuan" } else { "Absen pulang berhasil" },
         &format!("Absen pulang tercatat pukul {} WIB. Total kerja {work} menit.{}",
             moment.hms,
             if approval_status == "pending" {
                 " Absensi di luar jam kerja menunggu persetujuan atasan/admin."
             } else { "" }),
-        "attendance");
+        "attendance").await;
     if checkout_outside && approval_status == "pending" {
-        notifications::notify_approvers(c, user_id,
+        notifications::notify_approvers(user_id,
             "Absen luar jam menunggu persetujuan",
             &format!("{} absen pulang di luar jam kerja pada {} pukul {} WIB. Alasan: {}",
                 user["name"].as_str().unwrap_or("Karyawan"), row.date, moment.hms,
                 outside_reason.clone().unwrap_or_default()),
-            "attendance", false);
+            "attendance", false).await;
     }
     // Lembur luar jam pending dengan bukti selfie + lokasi pulang.
     // Indeks unik parsial attendance_id mencegah dobel.
@@ -391,7 +328,7 @@ pub(crate) fn do_check_out(
         };
         let overtime_reason = outside_reason.clone()
             .unwrap_or_else(|| "Absen di luar jam kerja".to_string());
-        if let Some(overtime_id) = overtime_app::insert_overtime(c, &overtime_app::NewOvertime {
+        if let Some(overtime_id) = overtime_app::insert_overtime(&overtime_app::NewOvertime {
             user_id,
             date: &row.date,
             start_time: &overtime_app::hhmm(start_abs),
@@ -407,28 +344,29 @@ pub(crate) fn do_check_out(
             attachment_name: None,
             attachment_path: None,
             attachment_mime: None,
-        }) {
-            overtime_outside = overtime_json(c, overtime_id);
-            db::notify(c, user_id, "Lembur luar jam diajukan",
+        })
+        .await
+        {
+            overtime_outside = overtime_json(overtime_id).await;
+            db::notify(user_id, "Lembur luar jam diajukan",
                 &format!("{outside_minutes} menit di luar jam kerja diajukan sebagai lembur dan menunggu persetujuan."),
-                "overtime");
-            notifications::notify_approvers(c, user_id, "Lembur luar jam menunggu persetujuan",
+                "overtime").await;
+            notifications::notify_approvers(user_id, "Lembur luar jam menunggu persetujuan",
                 &format!("{} absen di luar jam kerja pada {} ({outside_minutes} menit). Alasan: {overtime_reason}",
                     user["name"].as_str().unwrap_or("Karyawan"), row.date),
-                "overtime", false);
+                "overtime", false).await;
         }
     }
     Ok(json!({
-        "attendance": attendance_json(c, row.id),
+        "attendance": attendances::attendance_json(row.id).await,
         "overtime_outside_hours": overtime_outside,
     }))
 }
 
 pub async fn check_out(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let body = body_json(&request);
-    let c = db::conn();
-    match do_check_out(&c, &user, &body, &now_moment()) {
+    match do_check_out(&user, &body, &now_moment()).await {
         Ok(result) => resp(200, json!({
             "message": if result["attendance"]["approval_status"].as_str() == Some("pending") {
                 "Absen pulang di luar jam kerja tercatat dan menunggu persetujuan atasan/admin."
@@ -444,15 +382,14 @@ pub async fn check_out(request: Request) -> Response {
 
 // ---------- Jam istirahat ----------
 
-pub(crate) fn do_break_start(
-    c: &rusqlite::Connection,
+pub(crate) async fn do_break_start(
     user: &Value,
     body: &Value,
     moment: &Moment,
 ) -> Result<Value, ApiError> {
     let user_id = user["id"].as_i64().unwrap_or_default();
-    check_device(c, user_id, body)?;
-    let Some(row) = open_attendance(c, user_id, &moment.date) else {
+    check_device(user_id, body).await?;
+    let Some(row) = open_attendance(user_id, &moment.date).await else {
         return Err(api_err_code(409, "not_checked_in",
             "Kamu belum absen masuk hari ini. Istirahat hanya setelah absen masuk."));
     };
@@ -471,36 +408,34 @@ pub(crate) fn do_break_start(
         return Err(api_err_code(409, "break_already_taken",
             "Istirahat hari ini sudah selesai. Satu kali istirahat per hari."));
     }
-    let _ = Update::table("attendances")
-        .set("break_start_at", format!("{} {}", moment.date, moment.hms))
-        .set_expr("updated_at", now())
-        .where_eq("id", row.id)
-        .execute(c);
-    db::notify(c, user_id, "Istirahat dimulai",
-        &format!("Istirahat dimulai pukul {} WIB.", moment.hms), "attendance");
-    Ok(attendance_json(c, row.id))
+    attendances::update_break_start(
+        row.id,
+        format!("{} {}", moment.date, moment.hms),
+    )
+    .await;
+    db::notify(user_id, "Istirahat dimulai",
+        &format!("Istirahat dimulai pukul {} WIB.", moment.hms), "attendance").await;
+    Ok(attendances::attendance_json(row.id).await)
 }
 
 pub async fn break_start(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let body = body_json(&request);
-    let c = db::conn();
-    match do_break_start(&c, &user, &body, &now_moment()) {
+    match do_break_start(&user, &body, &now_moment()).await {
         Ok(attendance) => resp(200, json!({
             "message":"Istirahat dimulai.", "attendance": attendance })),
         Err(r) => r.into_response(),
     }
 }
 
-pub(crate) fn do_break_end(
-    c: &rusqlite::Connection,
+pub(crate) async fn do_break_end(
     user: &Value,
     body: &Value,
     moment: &Moment,
 ) -> Result<Value, ApiError> {
     let user_id = user["id"].as_i64().unwrap_or_default();
-    check_device(c, user_id, body)?;
-    let Some(row) = open_attendance(c, user_id, &moment.date) else {
+    check_device(user_id, body).await?;
+    let Some(row) = open_attendance(user_id, &moment.date).await else {
         return Err(api_err_code(409, "not_checked_in", "Kamu belum absen masuk hari ini."));
     };
     if row.check_in_at.is_none() || row.break_start_at.is_none() {
@@ -519,26 +454,25 @@ pub(crate) fn do_break_end(
     let day_diff = calendar::parse_date(&moment.date).map(|v| v.3).unwrap_or(0)
         - calendar::parse_date(&start_date).map(|v| v.3).unwrap_or(0);
     let break_minutes = (day_diff * 24 * 60 + moment.minutes - start_minutes).max(0);
-    let _ = Update::table("attendances")
-        .set("break_end_at", format!("{} {}", moment.date, moment.hms))
-        .set("break_minutes", break_minutes)
-        .set_expr("updated_at", now())
-        .where_eq("id", row.id)
-        .execute(c);
-    db::notify(c, user_id, "Istirahat selesai",
+    attendances::update_break_end(
+        row.id,
+        format!("{} {}", moment.date, moment.hms),
+        break_minutes,
+    )
+    .await;
+    db::notify(user_id, "Istirahat selesai",
         &format!("Istirahat selesai pukul {} WIB. Durasi {break_minutes} menit.", moment.hms),
-        "attendance");
+        "attendance").await;
     Ok(json!({
         "break_minutes": break_minutes,
-        "attendance": attendance_json(c, row.id),
+        "attendance": attendances::attendance_json(row.id).await,
     }))
 }
 
 pub async fn break_end(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let body = body_json(&request);
-    let c = db::conn();
-    match do_break_end(&c, &user, &body, &now_moment()) {
+    match do_break_end(&user, &body, &now_moment()).await {
         Ok(result) => resp(200, json!({
             "message":"Istirahat selesai.",
             "break_minutes": result["break_minutes"].clone(),
@@ -549,18 +483,19 @@ pub async fn break_end(request: Request) -> Response {
 }
 
 pub async fn attendance_history(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let month = month_param(&request);
     let (start, end) = month_range(&month);
-    let c = db::conn();
-    let history = attendances_from(
-        &c,
-        attendance_select()
-            .where_eq("a.user_id", user_id)
-            .where_op("a.date", ">=", start.as_str())
-            .where_op("a.date", "<", end.as_str())
-            .order_by("a.date DESC"),
-    );
+    let history = attendances::attendances_from(
+        attendances::attendance_query()
+            .filter(
+                col("a.user_id").eq(user_id)
+                    & col("a.date").ge(start.as_str())
+                    & col("a.date").lt(end.as_str()),
+            )
+            .order_by(col("a.date").desc()),
+    )
+    .await;
     resp(200, json!({"month": month, "history": history}))
 }

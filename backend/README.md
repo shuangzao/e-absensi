@@ -165,3 +165,68 @@ client tipe **Android**:
 Setelah client Web dibuat, isi `GOOGLE_WEB_CLIENT_ID` di
 `/opt/e-absensi/.env` (dan secret CI Android dengan nilai sama), lalu
 restart service. Tidak perlu perubahan kode.
+
+## Cache Redis (production)
+
+Cache baca bersama memakai API bawaan Laravel-Rust
+(`laravel::cache`, fitur Cargo `redis`; docs `cache.md` +
+`redis.md` framework), bukan client buatan sendiri. Yang
+di-cache hanya data bersama yang jarang berubah: daftar
+kantor (`GET /api/offices`), daftar shift (`GET /api/shifts`),
+daftar hari libur per bulan (`GET /api/holidays`,
+`GET /api/admin/holidays?month=`), dan pengaturan tarif
+lembur (`GET /api/admin/settings`) — TTL 10 menit, key
+`eabsensi:v1:...` di atas `CACHE_PREFIX`. Data per-pengguna
+(token, wajah, payroll pribadi) tidak pernah di-cache.
+Admin mengubah kantor/shift/libur/settings (API maupun panel)
+meng-invalidasi (`forget`) key terkait; libur yang berpindah
+bulan meng-invalidasi bulan lama dan baru.
+
+Env production (lihat `.env.example`):
+
+```ini
+CACHE_STORE=failover
+REDIS_URL=redis://127.0.0.1:6379
+REDIS_DB=0
+REDIS_CACHE_DB=1
+CACHE_PREFIX=eabsensi_cache_
+```
+
+- Tanpa `CACHE_STORE`, store bawaan `memory`: aplikasi tetap
+  jalan tanpa Redis (dev/lokal).
+- `failover` di sini didefinisikan ulang di
+  `src/config/cache.rs` menjadi redis -> memory (bawaan
+  framework database -> memory). Redis mati: operasi cache
+  jatuh ke memory dan store yang gagal dilewati 10 detik;
+  absensi tidak ikut jatuh. `CACHE_STORE=redis` juga didukung;
+  handler cache tetap fail-open (hitung dari SQLite) bila
+  store error, tetapi tanpa failover tiap request ter-cache
+  menunggu timeout koneksi Redis selama Redis mati — karena
+  itu production memakai `failover`. Catatan failover: nilai yang tertulis ke memory
+  selama Redis mati bisa muncul lagi pada outage berikutnya
+  sampai TTL habis (maks 10 menit untuk key di atas), dan
+  `forget` selama outage tidak menghapus salinan lama di Redis
+  — basi terburuk dibatasi TTL yang sama.
+- Koneksi `cache` memakai database `REDIS_CACHE_DB` (1),
+  terpisah dari `default`/`REDIS_DB` (0, lock), agar flush
+  cache tidak menghapus data lain. Jangan menaruh database di
+  `REDIS_URL` (mis. `/2`): `REDIS_DB`/`REDIS_CACHE_DB` akan
+  diabaikan framework.
+- Redis hanya bind localhost (`bind 127.0.0.1`,
+  `protected-mode yes`), port 6379 jangan dibuka ke publik.
+  Bila Redis tidak di localhost: wajib password
+  (`REDIS_URL=redis://default:<password>@host:6379`, karakter
+  `@ : / #` di-percent-encode) + jaringan privat/TLS
+  (`rediss://`).
+- `redis.conf` disarankan: `maxmemory 128mb`,
+  `maxmemory-policy allkeys-lru`, `appendonly yes`,
+  `appendfsync everysec`. Isi cache boleh hilang saat restart
+  (diisi ulang dari SQLite); AOF menjaga data non-cache.
+- Timeout: koneksi 1 detik (bawaan framework), respons
+  2 detik (`src/config/redis.rs`).
+- `GET /api/health` melaporkan `cache_store`, `cache_status`
+  (`ok`/`degraded`), `redis_configured`,
+  `redis_url_configured`, dan `redis_ping`
+  (`ok`/`error`/`skipped`, ping koneksi `cache` timeout
+  800 ms) tanpa membocorkan URL/kredensial. Health tetap
+  HTTP 200 walau Redis mati.

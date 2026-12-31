@@ -39,6 +39,8 @@ pub struct Attendance {
     pub face_score: Option<f64>,
     #[default]
     pub face_verified: bool,
+    pub face_template_hash_in: Option<String>,
+    pub face_template_hash_out: Option<String>,
     pub note: Option<String>,
     pub outside_reason: Option<String>,
     pub outside_kind: Option<String>,

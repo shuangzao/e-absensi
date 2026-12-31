@@ -7,36 +7,33 @@ use crate::application::recap;
 use crate::http::handlers::{
     admin_user, auth, month_param, resp, unauthorized, user_json, users_json,
 };
-use crate::services::db;
 
 pub async fn recap_mine(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let month = month_param(&request);
-    let c = db::conn();
     let user_id = user["id"].as_i64().unwrap_or_default();
     resp(200, json!({
         "month": month,
-        "user": user_json(&c, user_id),
-        "recap": recap::recap(&c, user_id, &month),
+        "user": user_json(user_id).await,
+        "recap": recap::recap(user_id, &month).await,
     }))
 }
 
 /// Rekap admin: semua pengguna termasuk admin dan atasan (mereka juga
 /// absen), bukan hanya role karyawan.
-pub(crate) fn admin_recap_data(c: &rusqlite::Connection, month: &str) -> Value {
+pub(crate) async fn admin_recap_data(month: &str) -> Value {
     // Semua pengguna termasuk admin dan atasan (mereka juga absen),
     // diambil batch: satu query pengguna + query gabungan rekap.
-    let users = users_json(c, "name");
-    let rows = recap::recap_all(c, month, &users);
+    let users = users_json("name").await;
+    let rows = recap::recap_all(month, &users).await;
     json!({"month": month, "rows": rows})
 }
 
 pub async fn admin_recap(request: Request) -> Response {
-    if let Err(r) = admin_user(&request) {
+    if let Err(r) = admin_user(&request).await {
         return r;
     }
     let month = month_param(&request);
-    let c = db::conn();
-    resp(200, admin_recap_data(&c, &month))
+    resp(200, admin_recap_data(&month).await)
 }
 

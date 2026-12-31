@@ -18,8 +18,8 @@ use crate::http::handlers::{
     auth, body_json, do_break_end, do_break_start, do_check_in, do_check_out, err_code,
     moment_from_unix, resp, unauthorized,
 };
-use crate::repositories::{Insert, Select, col, now};
-use crate::services::{clock, db};
+use crate::repositories::attendances;
+use crate::services::clock;
 
 const MAX_AGE_SECS: i64 = 7 * 24 * 3600;
 const MAX_FUTURE_SECS: i64 = 5 * 60;
@@ -64,7 +64,7 @@ fn payload_of(event: &Value) -> Value {
 }
 
 pub async fn sync(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let Some(events) = body["events"].as_array() else {
@@ -73,7 +73,6 @@ pub async fn sync(request: Request) -> Response {
     if events.is_empty() || events.len() > MAX_EVENTS {
         return err_code(422, "validation", "events[] harus berisi 1 sampai 100 kejadian.");
     }
-    let c = db::conn();
     let now_unix = clock::now_unix();
 
     // Terapkan kronologis menurut recorded_at; hasil dilaporkan dengan
@@ -96,11 +95,8 @@ pub async fn sync(request: Request) -> Response {
 
         // Idempoten: hasil lama dikembalikan apa adanya.
         if let Some(client_event_id) = &client_event_id {
-            if let Ok(stored) = Select::table("attendance_sync_events")
-                .columns(vec![col("result")])
-                .where_eq("user_id", user_id)
-                .where_eq("client_event_id", client_event_id.as_str())
-                .first(&c, |r| r.get::<_, String>(0))
+            if let Some(stored) =
+                attendances::sync_event_result(user_id, client_event_id).await
             {
                 let mut result: Value = serde_json::from_str(&stored).unwrap_or(json!({}));
                 result["duplicate"] = json!(true);
@@ -144,12 +140,14 @@ pub async fn sync(request: Request) -> Response {
                     let payload = payload_of(event);
                     let moment = moment_from_unix(recorded);
                     let applied = match kind {
-                        "check_in" => do_check_in(&c, &user, &payload, &moment)
+                        "check_in" => do_check_in(&user, &payload, &moment)
+                            .await
                             .map(|attendance| json!({"attendance": attendance})),
-                        "check_out" => do_check_out(&c, &user, &payload, &moment),
-                        "break_start" => do_break_start(&c, &user, &payload, &moment)
+                        "check_out" => do_check_out(&user, &payload, &moment).await,
+                        "break_start" => do_break_start(&user, &payload, &moment)
+                            .await
                             .map(|attendance| json!({"attendance": attendance})),
-                        _ => do_break_end(&c, &user, &payload, &moment),
+                        _ => do_break_end(&user, &payload, &moment).await,
                     };
                     match applied {
                         Ok(applied) => {
@@ -183,18 +181,16 @@ pub async fn sync(request: Request) -> Response {
         // Simpan hasil (diterima maupun ditolak) untuk idempotensi.
         if let Some(client_event_id) = &client_event_id {
             let attendance_id = result["attendance"]["id"].as_i64();
-            let _ = Insert::into("attendance_sync_events")
-                .or_ignore()
-                .value("user_id", user_id)
-                .value("client_event_id", client_event_id.as_str())
-                .value("kind", result["kind"].as_str().unwrap_or_default())
-                .value("recorded_at", event["recorded_at"].to_string())
-                .value("status", result["status"].as_str().unwrap_or("rejected"))
-                .value("result", result.to_string())
-                .value("attendance_id", attendance_id)
-                .expr("created_at", now())
-                .expr("updated_at", now())
-                .execute(&c);
+            attendances::insert_sync_event(&attendances::NewSyncEvent {
+                user_id,
+                client_event_id,
+                kind: result["kind"].as_str().unwrap_or_default(),
+                recorded_at: event["recorded_at"].to_string(),
+                status: result["status"].as_str().unwrap_or("rejected"),
+                result: result.to_string(),
+                attendance_id,
+            })
+            .await;
         }
         results.push(result);
     }

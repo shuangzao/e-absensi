@@ -1,4 +1,5 @@
-//! Handler autentikasi + profil/kantor/shift.
+//! Handler autentikasi + profil/kantor/shift. Akses database
+//! lewat repository (ORM/query builder bawaan Laravel-Rust).
 
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -6,14 +7,19 @@ use serde_json::{Value, json};
 use super::common::*;
 use crate::application::{recap, shift_swaps};
 use crate::domain::calendar;
-use crate::repositories::{Insert, Select, Update, col, now, query};
-use crate::services::{auth as authsvc, clock, db, push};
+use crate::repositories::{offices, push_tokens, users};
+use crate::services::{auth as authsvc, cache, clock, db, push};
 
 pub async fn health() -> Response {
-    resp(
-        200,
-        json!({"status":"ok","service":"e-absensi","runtime":"laravel-rust","version":env!("CARGO_PKG_VERSION"),"firebase_configured":crate::services::push::configured()}),
-    )
+    // Status cache/Redis ikut dilaporkan (degraded bila Redis
+    // mati), health tetap 200: failover/fail-open.
+    let mut body = json!({"status":"ok","service":"e-absensi","runtime":"laravel-rust","version":env!("CARGO_PKG_VERSION"),"firebase_configured":crate::services::push::configured()});
+    if let (Some(body), Value::Object(cache)) =
+        (body.as_object_mut(), cache::health_json().await)
+    {
+        body.extend(cache);
+    }
+    resp(200, body)
 }
 
 pub async fn register(request: Request) -> Response {
@@ -41,39 +47,39 @@ pub async fn register(request: Request) -> Response {
             return resp(422, json!({"message":"Format email tidak valid."}));
         }
     }
-    let c = db::conn();
     // Kantor & shift bawaan: yang pertama (seed). office_id/shift_id
     // eksplisit dari body dihormati bila ada di database.
-    let office_id = resolve_default_id(&c, "offices", body["office_id"].as_i64());
-    let shift_id = resolve_default_id(&c, "shifts", body["shift_id"].as_i64());
+    let office_id = offices::resolve_office_id(body["office_id"].as_i64()).await;
+    let shift_id = offices::resolve_shift_id(body["shift_id"].as_i64()).await;
     let hash = authsvc::hash_password(password);
-    match Insert::into("users")
-        .value("name", name)
-        .value("username", username.as_str())
-        .value("email", email.clone())
-        .value("password_hash", hash)
-        .value("role", "karyawan")
-        .value("position", position)
-        .value("phone", phone)
-        .value("address", address)
-        .value("division", division)
-        .value("office_id", office_id)
-        .value("shift_id", shift_id)
-        .value("base_salary", db::default_base_salary())
-        .value("account_status", "pending")
-        .expr("created_at", now())
-        .expr("updated_at", now())
-        .execute(&c)
+    match users::insert_user(&users::NewUser {
+        name,
+        username: &username,
+        email: email.as_deref(),
+        password_hash: &hash,
+        google_sub: None,
+        role: "karyawan",
+        position,
+        phone,
+        address,
+        division,
+        office_id,
+        shift_id,
+        base_salary: db::default_base_salary(),
+        account_status: "pending",
+    })
+    .await
     {
-        Ok(_) => {
-            let id = c.last_insert_rowid();
+        Some(id) => {
+            // Bukan karyawan tidak bisa langsung masuk: akun
+            // pending menunggu persetujuan admin, tanpa token.
             let device = device_id_from(&body);
-            bind_or_flag_device(&c, id, device.as_deref());
-            save_registration_push_token(&c, id, &body, device.as_deref());
-            notify_admins_registration(&c, name, email.as_deref().unwrap_or(username.as_str()));
+            bind_or_flag_device(id, device.as_deref()).await;
+            save_registration_push_token(id, &body, device.as_deref()).await;
+            notify_admins_registration(name, email.as_deref().unwrap_or(username.as_str())).await;
             resp(202, pending_registration_json(id, name, email.as_deref(), username.as_str()))
         }
-        Err(_) => resp(409, json!({"message":"Username atau email sudah dipakai."})),
+        None => resp(409, json!({"message":"Username atau email sudah dipakai."})),
     }
 }
 
@@ -83,24 +89,23 @@ pub async fn login(request: Request) -> Response {
         .or_else(|| body["email"].as_str())
         .unwrap_or_default().trim().to_lowercase();
     let password = body["password"].as_str().unwrap_or_default();
-    let c = db::conn();
-    let row = find_login_user(&c, &ident);
+    let row = users::find_login_user(&ident).await;
     let verified = match &row {
-        Ok((_, hash)) => authsvc::verify_password(password, hash),
-        Err(_) => {
+        Some((_, hash, _)) => authsvc::verify_password(password, hash),
+        None => {
             // Samakan waktu respons agar username tidak bisa ditebak dari timing.
             let _ = authsvc::verify_password(password, "s256$00$00");
             false
         }
     };
     match row {
-        Ok((id, _)) if verified => {
-            if let Some(response) = registration_gate(&c, id) {
+        Some((id, _, _)) if verified => {
+            if let Some(response) = registration_gate(id).await {
                 return response;
             }
             let device = device_id_from(&body);
-            bind_or_flag_device(&c, id, device.as_deref());
-            resp(200, json!({"token":issue_token_device(&c, id, device.as_deref()),"user":user_json(&c, id)}))
+            bind_or_flag_device(id, device.as_deref()).await;
+            resp(200, json!({"token":issue_token_device(id, device.as_deref()).await,"user":user_json(id).await}))
         }
         _ => resp(401, json!({"message":"Username atau kata sandi salah."})),
     }
@@ -160,18 +165,14 @@ pub async fn google_login(request: Request) -> Response {
     }
     let name = claims["name"].as_str().unwrap_or_default().trim();
     let name = if name.is_empty() { email.split('@').next().unwrap_or("Pengguna") } else { name };
-    let c = db::conn();
-    let existing: Option<i64> = user_id_by(&c, "google_sub", &sub)
-        .or_else(|| user_id_by(&c, "email", &email));
+    let existing = match users::user_id_by_google_sub(&sub).await {
+        Some(id) => Some(id),
+        None => users::user_id_by_email(&email).await,
+    };
     let mut newly_registered = false;
     let user_id = match existing {
         Some(id) => {
-            let _ = Update::table("users")
-                .set("google_sub", sub.as_str())
-                .set("email", email.as_str())
-                .set_expr("updated_at", now())
-                .where_eq("id", id)
-                .execute(&c);
+            users::link_google_account(id, &sub, &email).await;
             id
         }
         None => {
@@ -180,12 +181,8 @@ pub async fn google_login(request: Request) -> Response {
                 .collect::<String>().to_lowercase();
             let base = if base.len() < 3 { format!("{base}user") } else { base };
             // Username yang sudah dipakai dengan awalan sama, satu query.
-            let taken: std::collections::HashSet<String> = Select::table("users")
-                .columns(vec![col("username")])
-                .where_op("username", " LIKE ", format!("{base}%"))
-                .get(&c, |r| r.get::<_, String>(0))
-                .into_iter()
-                .collect();
+            let taken: std::collections::HashSet<String> =
+                users::usernames_with_prefix(&base).await.into_iter().collect();
             let mut username = base.clone();
             let mut suffix = 1;
             while taken.contains(&username) {
@@ -193,80 +190,43 @@ pub async fn google_login(request: Request) -> Response {
                 username = format!("{base}{suffix}");
             }
             let unusable = authsvc::hash_password(&authsvc::random_token());
-            match Insert::into("users")
-                .value("name", name)
-                .value("username", username.as_str())
-                .value("email", email.as_str())
-                .value("password_hash", unusable)
-                .value("google_sub", sub.as_str())
-                .value("role", "karyawan")
-                .value("position", "Karyawan")
-                .value("office_id", resolve_default_id(&c, "offices", None))
-                .value("shift_id", resolve_default_id(&c, "shifts", None))
-                .value("base_salary", db::default_base_salary())
-                .value("account_status", "pending")
-                .expr("created_at", now())
-                .expr("updated_at", now())
-                .execute(&c)
+            match users::insert_user(&users::NewUser {
+                name,
+                username: &username,
+                email: Some(&email),
+                password_hash: &unusable,
+                google_sub: Some(&sub),
+                role: "karyawan",
+                position: "Karyawan",
+                phone: "",
+                address: "",
+                division: "",
+                office_id: offices::resolve_office_id(None).await,
+                shift_id: offices::resolve_shift_id(None).await,
+                base_salary: db::default_base_salary(),
+                account_status: "pending",
+            })
+            .await
             {
-                Ok(_) => {
+                Some(id) => {
                     newly_registered = true;
-                    c.last_insert_rowid()
+                    id
                 }
-                Err(_) => return resp(409, json!({"message":"Akun Google gagal dibuat."})),
+                None => return resp(409, json!({"message":"Akun Google gagal dibuat."})),
             }
         }
     };
     let device = device_id_from(&body);
-    bind_or_flag_device(&c, user_id, device.as_deref());
+    bind_or_flag_device(user_id, device.as_deref()).await;
     if newly_registered {
-        save_registration_push_token(&c, user_id, &body, device.as_deref());
-        notify_admins_registration(&c, name, &email);
+        save_registration_push_token(user_id, &body, device.as_deref()).await;
+        notify_admins_registration(name, &email).await;
         return resp(202, pending_registration_json(user_id, name, Some(&email), ""));
     }
-    if let Some(response) = registration_gate(&c, user_id) {
+    if let Some(response) = registration_gate(user_id).await {
         return response;
     }
-    resp(200, json!({"token":issue_token_device(&c, user_id, device.as_deref()),"user":user_json(&c, user_id)}))
-}
-
-pub async fn me(request: Request) -> Response {
-    match auth(&request) {
-        Some(user) => {
-            let c = db::conn();
-            let office = user["office_id"].as_i64().map(|id| office_json(&c, id)).unwrap_or(json!(null));
-            let (today, _, _) = clock::now_wib();
-            let effective_shift = shift_swaps::effective_shift_id(
-                &c, user["id"].as_i64().unwrap_or_default(), &today);
-            let shift = effective_shift.map(|id| shift_json(&c, id)).unwrap_or(json!(null));
-            let face_enrolled: bool = Select::table("face_templates")
-                .where_eq("user_id", user["id"].as_i64().unwrap_or_default())
-                .exists(&c);
-            let holiday = recap::is_holiday(&c, &today);
-            resp(200, json!({"user": user_json(&c, user["id"].as_i64().unwrap_or_default()),
-                "office": office, "shift": shift, "face_enrolled": face_enrolled,
-                "date": today, "is_holiday": holiday.is_some(),
-                "holiday": holiday.map(|name| json!({"date": today, "name": name})),
-                "is_weekend": calendar::is_weekend(&today)}))
-        }
-        None => unauthorized(),
-    }
-}
-
-pub async fn offices(request: Request) -> Response {
-    if auth(&request).is_none() {
-        return unauthorized();
-    }
-    let c = db::conn();
-    resp(200, json!({"offices": offices_json(&c)}))
-}
-
-pub async fn shifts(request: Request) -> Response {
-    if auth(&request).is_none() {
-        return unauthorized();
-    }
-    let c = db::conn();
-    resp(200, json!({"shifts": shifts_json(&c)}))
+    resp(200, json!({"token":issue_token_device(user_id, device.as_deref()).await,"user":user_json(user_id).await}))
 }
 
 fn pending_registration_json(id: i64, name: &str, email: Option<&str>, username: &str) -> Value {
@@ -279,13 +239,8 @@ fn pending_registration_json(id: i64, name: &str, email: Option<&str>, username:
     })
 }
 
-fn registration_gate(c: &rusqlite::Connection, user_id: i64) -> Option<Response> {
-    let status: String = Select::table("users")
-        .columns(vec![col("account_status")])
-        .where_eq("id", user_id)
-        .first(c, |r| r.get(0))
-        .unwrap_or_else(|_| "pending".to_string());
-    match status.as_str() {
+async fn registration_gate(user_id: i64) -> Option<Response> {
+    match users::account_status_of(user_id).await.as_str() {
         "approved" => None,
         "rejected" => Some(err_code(
             403,
@@ -300,81 +255,66 @@ fn registration_gate(c: &rusqlite::Connection, user_id: i64) -> Option<Response>
     }
 }
 
-fn save_registration_push_token(
-    c: &rusqlite::Connection,
-    user_id: i64,
-    body: &Value,
-    device: Option<&str>,
-) {
+async fn save_registration_push_token(user_id: i64, body: &Value, device: Option<&str>) {
     // Token FCM disimpan sebelum akun aktif supaya notifikasi
     // diterima/ditolak benar-benar sampai ke HP pendaftar.
     if let Some(token) = body["push_token"].as_str().map(str::trim)
         .filter(|token| push::valid_token(token))
     {
-        let _ = push::upsert_token(c, user_id, token, "android", device);
+        let _ = push_tokens::upsert_token(user_id, token, "android", device).await;
     }
 }
 
-fn notify_admins_registration(c: &rusqlite::Connection, name: &str, identity: &str) {
-    let admin_ids: Vec<i64> = Select::table("users")
-        .columns(vec![col("id")])
-        .where_eq("role", "admin")
-        .where_eq("account_status", "approved")
-        .get(c, |r| r.get::<_, i64>(0));
-    for admin_id in admin_ids {
+async fn notify_admins_registration(name: &str, identity: &str) {
+    for admin_id in users::approved_admin_ids().await {
         db::notify(
-            c,
             admin_id,
             "Pendaftaran karyawan baru",
             &format!("{name} ({identity}) mendaftar dan menunggu persetujuan admin."),
             "registration",
-        );
+        ).await;
     }
 }
 
-// ---------- Repository lokal ----------
-
-/// Id eksplisit bila ada di tabel, selain itu baris pertama
-/// (seed). `table` hanya "offices"/"shifts" dari pemanggil internal.
-fn resolve_default_id(
-    c: &rusqlite::Connection,
-    table: &'static str,
-    requested: Option<i64>,
-) -> Option<i64> {
-    if let Some(id) = requested {
-        if Select::table(table).where_eq("id", id).exists(c) {
-            return Some(id);
+pub async fn me(request: Request) -> Response {
+    match auth(&request).await {
+        Some(user) => {
+            let user_id = user["id"].as_i64().unwrap_or_default();
+            let office = match user["office_id"].as_i64() {
+                Some(id) => office_json(id).await,
+                None => json!(null),
+            };
+            let (today, _, _) = clock::now_wib();
+            let effective_shift =
+                shift_swaps::effective_shift_id(user_id, &today).await;
+            let shift = match effective_shift {
+                Some(id) => shift_json(id).await,
+                None => json!(null),
+            };
+            let face_enrolled = users::face_enrolled(user_id).await;
+            let holiday = recap::is_holiday(&today).await;
+            resp(200, json!({"user": user_json(user_id).await,
+                "office": office, "shift": shift, "face_enrolled": face_enrolled,
+                "date": today, "is_holiday": holiday.is_some(),
+                "holiday": holiday.map(|name| json!({"date": today, "name": name})),
+                "is_weekend": calendar::is_weekend(&today)}))
         }
+        None => unauthorized(),
     }
-    Select::table(table)
-        .columns(vec![col("id")])
-        .order_by("id")
-        .first(c, |r| r.get::<_, i64>(0))
-        .ok()
 }
 
-/// Id pengguna menurut kolom unik (`google_sub`/`email`, internal).
-fn user_id_by(c: &rusqlite::Connection, column: &'static str, value: &str) -> Option<i64> {
-    Select::table("users")
-        .columns(vec![col("id")])
-        .where_eq(column, value)
-        .first(c, |r| r.get(0))
-        .ok()
+pub async fn offices(request: Request) -> Response {
+    if auth(&request).await.is_none() {
+        return unauthorized();
+    }
+    let offices = cache::remember_json(cache::OFFICES_KEY, cache::LIST_TTL_MINUTES, || async { json!(offices_json().await) }).await;
+    resp(200, json!({"offices": offices}))
 }
 
-/// Pengguna untuk login menurut username ATAU email.
-///
-/// Kompleks: kondisi OR dengan satu parameter yang sama tidak bisa
-/// disusun builder (where digabung AND), jadi lewat complex_first
-/// di helper repository ini saja.
-fn find_login_user(
-    c: &rusqlite::Connection,
-    ident: &str,
-) -> rusqlite::Result<(i64, String)> {
-    query::complex_first(
-        c,
-        "SELECT id,password_hash FROM users WHERE username=?1 OR email=?1",
-        &[&ident],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-    )
+pub async fn shifts(request: Request) -> Response {
+    if auth(&request).await.is_none() {
+        return unauthorized();
+    }
+    let shifts = cache::remember_json(cache::SHIFTS_KEY, cache::LIST_TTL_MINUTES, || async { json!(shifts_json().await) }).await;
+    resp(200, json!({"shifts": shifts}))
 }

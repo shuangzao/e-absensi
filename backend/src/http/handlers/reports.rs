@@ -1,119 +1,26 @@
-//! Handler payroll dan laporan bulanan.
+//! Handler payroll dan laporan bulanan. Statistik dari
+//! repository stats (aggregate builder/ORM bawaan).
 
+use laravel::db::col;
 use laravel::prelude::*;
 use serde_json::json;
 
 use super::common::*;
-use super::presenters::{attendance_select, attendances_from};
 use crate::infrastructure::settings;
-use crate::repositories::{Select, col, raw};
+use crate::repositories::{attendances, stats};
 use crate::services::db;
 
-// ---------- Payroll & laporan ----------
-
-pub(crate) struct MonthStats {
-    pub(crate) present_days: i64,
-    pub(crate) late_days: i64,
-    pub(crate) late_minutes: i64,
-    pub(crate) work_minutes: i64,
-    pub(crate) leave_days: i64,
-    pub(crate) overtime_hours_approved: f64,
-    pub(crate) overtime_amount_approved: i64,
-    pub(crate) overtime_hours_pending: f64,
-    pub(crate) overtime_amount_pending: i64,
-    pub(crate) break_minutes: i64,
-    pub(crate) break_days: i64,
-}
-
-pub(crate) fn month_stats(c: &rusqlite::Connection, user_id: i64, month: &str) -> MonthStats {
-    // Tiga query gabungan (absensi final, izin, lembur per status),
-    // bukan satu query per angka. Absensi pending/ditolak dan
-    // lembur terkait absensi non-final tidak dihitung.
-    let (start, end) = month_range(month);
-    // Agregat absensi final lewat builder (kolom raw ekspresi SUM).
-    let attendance = Select::table("attendances")
-        .columns(vec![
-            raw("COALESCE(SUM(check_in_at IS NOT NULL),0)"),
-            raw("COALESCE(SUM(status='telat'),0)"),
-            raw("COALESCE(SUM(late_minutes),0)"),
-            raw("COALESCE(SUM(work_minutes),0)"),
-            raw("COALESCE(SUM(break_minutes),0)"),
-            raw("COALESCE(SUM(break_end_at IS NOT NULL),0)"),
-        ])
-        .where_eq("user_id", user_id)
-        .where_op("date", ">=", start.as_str())
-        .where_op("date", "<", end.as_str())
-        .where_expr("approval_status='approved'")
-        .first(c, |r| {
-            Ok((
-                r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
-            ))
-        })
-        .unwrap_or_default();
-    let leave_days: i64 = Select::table("leave_requests")
-        .where_eq("user_id", user_id)
-        .where_op("start_date", ">=", start.as_str())
-        .where_op("start_date", "<", end.as_str())
-        .where_expr("status='disetujui'")
-        .count(c);
-    let (mut overtime_hours_approved, mut overtime_amount_approved) = (0.0f64, 0i64);
-    let (mut overtime_hours_pending, mut overtime_amount_pending) = (0.0f64, 0i64);
-    // Agregat lembur per status JOIN absensi lewat builder.
-    let overtime_rows = Select::table("overtimes o")
-        .columns(vec![
-            col("o.status"),
-            raw("COALESCE(SUM(o.hours),0)"),
-            raw("COALESCE(SUM(o.amount),0)"),
-        ])
-        .join("LEFT JOIN attendances a ON a.id=o.attendance_id")
-        .where_eq("o.user_id", user_id)
-        .where_op("o.date", ">=", start.as_str())
-        .where_op("o.date", "<", end.as_str())
-        .where_expr("(o.attendance_id IS NULL OR a.approval_status='approved')")
-        .group_by("o.status")
-        .get(c, |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, i64>(2)?))
-        });
-    for (status, hours, amount) in overtime_rows {
-        match status.as_str() {
-            "disetujui" => {
-                overtime_hours_approved = hours;
-                overtime_amount_approved = amount;
-            }
-            "pending" => {
-                overtime_hours_pending = hours;
-                overtime_amount_pending = amount;
-            }
-            _ => {}
-        }
-    }
-    MonthStats {
-        present_days: attendance.0,
-        late_days: attendance.1,
-        late_minutes: attendance.2,
-        work_minutes: attendance.3,
-        leave_days,
-        overtime_hours_approved,
-        overtime_amount_approved,
-        overtime_hours_pending,
-        overtime_amount_pending,
-        break_minutes: attendance.4,
-        break_days: attendance.5,
-    }
-}
-
 pub async fn payroll(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let month = month_param(&request);
-    let c = db::conn();
-    let s = month_stats(&c, user_id, &month);
+    let (start, end) = month_range(&month);
+    let s = stats::month_stats(user_id, &start, &end).await;
     let base_salary = user["base_salary"].as_i64().unwrap_or_else(db::default_base_salary);
     // Potongan telat: per menit = gaji pokok / (22 hari x 8 jam x 60 menit).
     let per_minute = base_salary as f64 / (22.0 * 8.0 * 60.0);
     let late_deduction = (per_minute * s.late_minutes as f64).round() as i64;
-    let rates = settings::overtime_rates(&c);
+    let rates = settings::overtime_rates().await;
     let total = base_salary - late_deduction + s.overtime_amount_approved;
     resp(200, json!({
         "month": month, "period": month,
@@ -149,25 +56,22 @@ pub async fn payroll(request: Request) -> Response {
 }
 
 pub async fn monthly_report(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let month = month_param(&request);
-    let c = db::conn();
-    let s = month_stats(&c, user_id, &month);
     let (start, end) = month_range(&month);
-    let days = attendances_from(
-        &c,
-        attendance_select()
-            .where_eq("a.user_id", user_id)
-            .where_op("a.date", ">=", start.as_str())
-            .where_op("a.date", "<", end.as_str())
-            .order_by("a.date ASC"),
-    );
-    let leave_count: i64 = Select::table("leave_requests")
-        .where_eq("user_id", user_id)
-        .where_op("start_date", ">=", start.as_str())
-        .where_op("start_date", "<", end.as_str())
-        .count(&c);
+    let s = stats::month_stats(user_id, &start, &end).await;
+    let days = attendances::attendances_from(
+        attendances::attendance_query()
+            .filter(
+                col("a.user_id").eq(user_id)
+                    & col("a.date").ge(start.as_str())
+                    & col("a.date").lt(end.as_str()),
+            )
+            .order_by(col("a.date").asc()),
+    )
+    .await;
+    let leave_count = stats::leave_count_in_month(user_id, &start, &end).await;
     resp(200, json!({
         "month": month,
         "present": s.present_days, "late": s.late_days,
@@ -201,4 +105,3 @@ pub async fn monthly_report(request: Request) -> Response {
         "days": days
     }))
 }
-

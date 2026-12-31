@@ -8,7 +8,6 @@ mod dashboard;
 mod face;
 mod notifications;
 mod profile;
-pub(crate) mod presenters;
 mod reports;
 mod requests;
 
@@ -26,7 +25,7 @@ pub use notifications::{
     broadcast_notification, notifications, read_notifications, register_push_token,
     unregister_push_token,
 };
-pub(crate) use presenters::{attendance_json, attendances_json};
+pub(crate) use crate::repositories::attendances::attendance_json;
 pub use reports::{monthly_report, payroll};
 pub use requests::{create_leave, create_overtime, list_leave, list_overtime};
-pub(crate) use requests::{leave_json, leaves_json, overtime_json, overtimes_json};
+pub(crate) use requests::{leave_json, overtime_json};

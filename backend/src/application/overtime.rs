@@ -1,13 +1,11 @@
-//! Use-case lembur: simpan pengajuan beserta snapshot breakdown tarif
-//! (gaji, pembagi, pengali saat pengajuan dibuat) supaya perubahan
-//! settings sesudahnya tidak mengubah upah yang sudah diajukan.
-
-use rusqlite::Connection;
-
-use crate::repositories::{Insert, Select, col, now};
+//! Use-case lembur: simpan pengajuan beserta snapshot breakdown
+//! tarif (gaji, pembagi, pengali saat pengajuan dibuat) supaya
+//! perubahan settings sesudahnya tidak mengubah upah yang sudah
+//! diajukan. Akses database lewat repository.
 
 use crate::domain::payroll::{OvertimeBreakdown, overtime_breakdown};
 use crate::infrastructure::settings;
+use crate::repositories::{leave_overtime, users};
 
 pub struct NewOvertime<'a> {
     pub user_id: i64,
@@ -27,54 +25,48 @@ pub struct NewOvertime<'a> {
     pub attachment_mime: Option<&'a str>,
 }
 
-pub fn breakdown_for(c: &Connection, base_salary: i64, hours: f64) -> OvertimeBreakdown {
-    overtime_breakdown(base_salary, hours, settings::overtime_rates(c))
+pub async fn breakdown_for(base_salary: i64, hours: f64) -> OvertimeBreakdown {
+    overtime_breakdown(base_salary, hours, settings::overtime_rates().await)
 }
 
 /// Sisipkan lembur pending. Mengembalikan id, atau None bila gagal
-/// (mis. lembur luar jam untuk absensi yang sama sudah ada — indeks
-/// unik parsial menjaganya agar tidak dobel).
-pub fn insert_overtime(c: &Connection, item: &NewOvertime<'_>) -> Option<i64> {
-    let base_salary: i64 = Select::table("users")
-        .columns(vec![col("base_salary")])
-        .where_eq("id", item.user_id)
-        .first(c, |r| r.get(0))
-        .unwrap_or_else(|_| crate::services::db::default_base_salary());
+/// (mis. lembur luar jam untuk absensi yang sama sudah ada —
+/// indeks unik parsial menjaganya agar tidak dobel).
+pub async fn insert_overtime(item: &NewOvertime<'_>) -> Option<i64> {
+    let base_salary = users::base_salary_of(item.user_id)
+        .await
+        .unwrap_or_else(crate::services::db::default_base_salary);
     let hours = (item.minutes as f64 / 60.0 * 100.0).round() / 100.0;
-    let b = breakdown_for(c, base_salary, hours);
-    Insert::into("overtimes")
-        .value("user_id", item.user_id)
-        .value("date", item.date)
-        .value("start_time", item.start_time)
-        .value("end_time", item.end_time)
-        .value("hours", b.hours)
-        .value("reason", item.reason)
-        .value("status", "pending")
-        .value("amount", b.amount)
-        .value("source", item.source)
-        .value("attendance_id", item.attendance_id)
-        .value("minutes", item.minutes)
-        .value("evidence_selfie_path", item.evidence_selfie_path)
-        .value("evidence_selfie_hash", item.evidence_selfie_hash)
-        .value("evidence_lat", item.evidence_lat)
-        .value("evidence_lng", item.evidence_lng)
-        .value("base_salary_snapshot", b.base_salary)
-        .value("rate_divisor", b.rates.divisor)
-        .value("first_multiplier", b.rates.first_multiplier)
-        .value("next_multiplier", b.rates.next_multiplier)
-        .value("hourly_rate", b.hourly_rate)
-        .value("first_hours", b.first_hours)
-        .value("next_hours", b.next_hours)
-        .value("first_amount", b.first_amount)
-        .value("next_amount", b.next_amount)
-        .value("attachment_name", item.attachment_name)
-        .value("attachment_path", item.attachment_path)
-        .value("attachment_mime", item.attachment_mime)
-        .expr("created_at", now())
-        .expr("updated_at", now())
-        .execute(c)
-    .ok()
-    .map(|_| c.last_insert_rowid())
+    let b = breakdown_for(base_salary, hours).await;
+    leave_overtime::insert_overtime(&leave_overtime::NewOvertimeRow {
+        user_id: item.user_id,
+        date: item.date,
+        start_time: item.start_time,
+        end_time: item.end_time,
+        hours: b.hours,
+        reason: item.reason,
+        amount: b.amount,
+        source: item.source,
+        attendance_id: item.attendance_id,
+        minutes: item.minutes,
+        evidence_selfie_path: item.evidence_selfie_path,
+        evidence_selfie_hash: item.evidence_selfie_hash,
+        evidence_lat: item.evidence_lat,
+        evidence_lng: item.evidence_lng,
+        base_salary_snapshot: b.base_salary,
+        rate_divisor: b.rates.divisor,
+        first_multiplier: b.rates.first_multiplier,
+        next_multiplier: b.rates.next_multiplier,
+        hourly_rate: b.hourly_rate,
+        first_hours: b.first_hours,
+        next_hours: b.next_hours,
+        first_amount: b.first_amount,
+        next_amount: b.next_amount,
+        attachment_name: item.attachment_name,
+        attachment_path: item.attachment_path,
+        attachment_mime: item.attachment_mime,
+    })
+    .await
 }
 
 /// "HH:MM" dari menit absolut (boleh melewati tengah malam).

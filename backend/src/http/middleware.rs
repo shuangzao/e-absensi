@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::admin::ADMIN_COOKIE;
-use crate::services::db;
+use crate::repositories::users;
 
 /// Middleware Inertia panel admin: props bersama `name` + `auth.user`
 /// (admin yang login lewat cookie, atau null di halaman login).
@@ -11,10 +11,11 @@ pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
-        let user = request
-            .cookie(ADMIN_COOKIE)
-            .and_then(|token| db::user_by_token(token.trim()))
-            .filter(|user| user["role"].as_str() == Some("admin"));
+        let user = match request.cookie(ADMIN_COOKIE) {
+            Some(token) => users::user_by_token(token.trim()).await,
+            None => None,
+        }
+        .filter(|user| user["role"].as_str() == Some("admin"));
         Ok(props! {
             name => "E-Absensi Admin",
             auth => json!({ "user": user }),

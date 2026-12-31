@@ -35,6 +35,27 @@ pub fn now_wib() -> (String, i64, String) {
     )
 }
 
+/// Timestamp UTC "YYYY-MM-DD HH:MM:SS" — format yang sama dengan
+/// `datetime('now')` SQLite yang selama ini tersimpan di kolom
+/// created_at/updated_at/reviewed_at/expires_at dan terkirim ke
+/// klien. Query builder menulis string ini apa adanya agar format
+/// data lama dan JSON tidak berubah.
+pub fn format_unix_utc(unix: i64) -> String {
+    let days = unix.div_euclid(86_400);
+    let secs = unix.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+pub fn now_utc_string() -> String {
+    format_unix_utc(now_unix())
+}
+
 pub fn month_wib() -> String {
     now_wib().0[..7].to_string()
 }

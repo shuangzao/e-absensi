@@ -5,18 +5,19 @@
 //! employee_number, division, gaji, kantor, shift) hanya boleh
 //! diubah admin; mengirimnya ke PATCH /api/me ditolak 422 agar
 //! tidak ada perubahan diam-diam yang membingungkan klien.
+//! Akses database lewat repository pengguna.
 
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::common::*;
-use crate::repositories::{Select, Update, col, now};
-use crate::services::{db, files};
+use crate::repositories::users;
+use crate::services::files;
 
 const EDITABLE: [&str; 3] = ["name", "phone", "address"];
 
 pub async fn update_me(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let Some(object) = body.as_object() else {
@@ -74,35 +75,24 @@ pub async fn update_me(request: Request) -> Response {
             return err_code(422, "validation", "Nomor telepon tidak valid.");
         }
     }
-    let c = db::conn();
-    let current = user_json(&c, user_id);
+    let current = user_json(user_id).await;
     if current.is_null() {
         return unauthorized();
     }
-    let _ = Update::table("users")
-        .set(
-            "name",
-            name.unwrap_or_else(|| current["name"].as_str().unwrap_or_default().to_string()),
-        )
-        .set(
-            "phone",
-            phone.unwrap_or_else(|| current["phone"].as_str().unwrap_or_default().to_string()),
-        )
-        .set(
-            "address",
-            address
-                .unwrap_or_else(|| current["address"].as_str().unwrap_or_default().to_string()),
-        )
-        .set_expr("updated_at", now())
-        .where_eq("id", user_id)
-        .execute(&c);
-    resp(200, json!({"message": "Profil diperbarui.", "user": user_json(&c, user_id)}))
+    users::update_profile(
+        user_id,
+        &name.unwrap_or_else(|| current["name"].as_str().unwrap_or_default().to_string()),
+        &phone.unwrap_or_else(|| current["phone"].as_str().unwrap_or_default().to_string()),
+        &address.unwrap_or_else(|| current["address"].as_str().unwrap_or_default().to_string()),
+    )
+    .await;
+    resp(200, json!({"message": "Profil diperbarui.", "user": user_json(user_id).await}))
 }
 
 /// POST /api/me/avatar {image_base64, mime}: JPEG/PNG/WebP maks
 /// 2 MB, magic bytes harus cocok dengan mime yang diklaim.
 pub async fn upload_avatar(request: Request) -> Response {
-    let Some(user) = auth(&request) else { return unauthorized() };
+    let Some(user) = auth(&request).await else { return unauthorized() };
     let user_id = user["id"].as_i64().unwrap_or_default();
     let body = body_json(&request);
     let Some(image_base64) = body["image_base64"].as_str().filter(|v| !v.trim().is_empty()) else {
@@ -126,22 +116,12 @@ pub async fn upload_avatar(request: Request) -> Response {
     ) else {
         return err_code(500, "server_error", "Avatar gagal disimpan di server.");
     };
-    let c = db::conn();
-    let old: Option<String> = Select::table("users")
-        .columns(vec![col("avatar_path")])
-        .where_eq("id", user_id)
-        .first(&c, |r| r.get(0))
-        .ok()
-        .flatten();
-    let _ = Update::table("users")
-        .set("avatar_path", filename.as_str())
-        .set_expr("updated_at", now())
-        .where_eq("id", user_id)
-        .execute(&c);
+    let old = users::avatar_path_of(user_id).await;
+    users::set_avatar_path(user_id, &filename).await;
     if let Some(old) = old.filter(|v| *v != filename) {
         files::delete_upload("avatars", &old);
     }
-    let user = user_json(&c, user_id);
+    let user = user_json(user_id).await;
     resp(200, json!({
         "message": "Avatar diperbarui.",
         "avatar_url": user["avatar_url"].clone(),

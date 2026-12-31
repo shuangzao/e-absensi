@@ -1,16 +1,15 @@
 //! Pengaturan aplikasi (tabel app_settings, kunci-nilai).
-//! Saat ini: tarif lembur yang bisa diubah admin.
+//! Saat ini: tarif lembur yang bisa diubah admin. Akses database
+//! lewat repositories::settings (ORM/query builder bawaan).
 
-use rusqlite::Connection;
-
-use crate::repositories::{Insert, Select, col, now};
 use serde_json::{Value, json};
 
 use crate::domain::payroll::OvertimeRates;
+use crate::repositories::settings as repo;
 
-pub const KEY_DIVISOR: &str = "overtime_divisor";
-pub const KEY_FIRST: &str = "overtime_first_multiplier";
-pub const KEY_NEXT: &str = "overtime_next_multiplier";
+pub const KEY_DIVISOR: &str = repo::KEY_DIVISOR;
+pub const KEY_FIRST: &str = repo::KEY_FIRST;
+pub const KEY_NEXT: &str = repo::KEY_NEXT;
 
 /// Cache tarif di memori: dibaca di jalur payroll/lembur,
 /// ditulis hanya lewat set_overtime_rates (proses yang sama),
@@ -18,20 +17,14 @@ pub const KEY_NEXT: &str = "overtime_next_multiplier";
 static RATES_CACHE: std::sync::RwLock<Option<OvertimeRates>> =
     std::sync::RwLock::new(None);
 
-pub fn overtime_rates(c: &Connection) -> OvertimeRates {
+pub async fn overtime_rates() -> OvertimeRates {
     if let Some(rates) = *RATES_CACHE.read().unwrap() {
         return rates;
     }
     let d = OvertimeRates::default();
-    // Tiga kunci tarif; builder where_in hanya untuk i64, jadi
-    // tiap kunci dibaca satu query sederhana (hasilnya di-cache).
     let mut rates = d.clone();
     for key in [KEY_DIVISOR, KEY_FIRST, KEY_NEXT] {
-        let value: Option<String> = Select::table("app_settings")
-            .columns(vec![col("value")])
-            .where_eq("key", key)
-            .first(c, |r| r.get(0))
-            .ok();
+        let value = repo::setting_value(key).await;
         if let Some(parsed) = value.and_then(|v| v.trim().parse::<f64>().ok()) {
             match key {
                 KEY_DIVISOR => rates.divisor = parsed,
@@ -46,27 +39,19 @@ pub fn overtime_rates(c: &Connection) -> OvertimeRates {
     rates
 }
 
-pub fn set_overtime_rates(c: &Connection, rates: OvertimeRates) {
+pub async fn set_overtime_rates(rates: OvertimeRates) {
     for (key, value) in [
         (KEY_DIVISOR, rates.divisor),
         (KEY_FIRST, rates.first_multiplier),
         (KEY_NEXT, rates.next_multiplier),
     ] {
-        let _ = Insert::into("app_settings")
-            .value("key", key)
-            .value("value", value.to_string())
-            .expr("created_at", now())
-            .expr("updated_at", now())
-            .on_conflict(
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')",
-            )
-            .execute(c);
+        repo::set_setting(key, &value.to_string()).await;
     }
     *RATES_CACHE.write().unwrap() = Some(rates);
 }
 
-pub fn settings_json(c: &Connection) -> Value {
-    let r = overtime_rates(c);
+pub async fn settings_json() -> Value {
+    let r = overtime_rates().await;
     json!({
         "overtime": {
             "divisor": r.divisor,

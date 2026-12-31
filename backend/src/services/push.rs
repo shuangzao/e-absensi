@@ -8,31 +8,33 @@
 //!
 //! Tanpa konfigurasi yang sah, modul ini diam total: notifikasi dalam
 //! aplikasi tetap dibuat, push tidak dikirim, dan tidak ada thread
-//! yang dijalankan. Pengiriman berjalan di thread pekerja khusus
-//! lewat antrean terbatas, jadi request HTTP tidak pernah menunggu
-//! Google. Token yang dijawab FCM `UNREGISTERED` dihapus dari tabel.
+//! yang dijalankan. Pengiriman berjalan sebagai task Laravel-Rust
+//! (`laravel::task::spawn`, konteks aplikasi ikut terbawa sehingga
+//! query ORM token bekerja) dengan antrean terbatas, jadi request
+//! HTTP tidak pernah menunggu Google. Token yang dijawab FCM
+//! `UNREGISTERED` dihapus dari tabel lewat repository.
 //!
 //! Log hanya memuat status/kode error dan user_id — tidak pernah
 //! token perangkat, access token, JWT, atau private key.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::repositories::{Delete, Insert, Select, col, now, query};
+use crate::repositories::push_tokens;
 
 const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 /// Batas antrean push; penuh = job dibuang + dicatat, request tetap jalan.
 const QUEUE_CAPACITY: usize = 256;
 /// Token per pengguna yang dikirimi (terbaru dulu); sisanya basi.
-const MAX_TOKENS_PER_USER: i64 = 10;
+const MAX_TOKENS_PER_USER: u64 = 10;
+/// Pengiriman FCM bersamaan maksimum.
+const MAX_CONCURRENT_JOBS: usize = 4;
 
 struct Config {
     project_id: String,
@@ -185,68 +187,7 @@ pub fn normalize_platform(platform: Option<&str>) -> Option<String> {
     }
 }
 
-/// Upsert token: token unik global. Token yang sama didaftarkan akun
-/// lain (HP berganti pemilik) berpindah kepemilikan. Bila device_id
-/// diketahui, token lama perangkat+akun yang sama dibuang (rotasi
-/// token FCM tidak menumpuk baris basi).
-pub fn upsert_token(
-    c: &Connection,
-    user_id: i64,
-    token: &str,
-    platform: &str,
-    device_id: Option<&str>,
-) -> rusqlite::Result<()> {
-    Insert::into("push_tokens")
-        .value("user_id", user_id)
-        .value("token", token)
-        .value("platform", platform)
-        .value("device_id", device_id)
-        .expr("created_at", now())
-        .expr("updated_at", now())
-        .on_conflict(
-            "ON CONFLICT(token) DO UPDATE SET \
-             user_id=excluded.user_id, \
-             platform=excluded.platform, \
-             device_id=COALESCE(excluded.device_id,push_tokens.device_id), \
-             updated_at=datetime('now')",
-        )
-        .execute(c)?;
-    if let Some(device) = device_id {
-        // Kompleks: builder Delete tidak punya operator <> berparameter.
-        let _ = query::complex_execute(
-            c,
-            "DELETE FROM push_tokens
-             WHERE user_id=?1 AND device_id=?2 AND token<>?3",
-            &[&user_id, &device, &token],
-        );
-    }
-    Ok(())
-}
-
-/// Lepas token milik pengguna ini (logout/ganti akun). Idempoten:
-/// mengembalikan jumlah baris terhapus, 0 bukan error.
-pub fn remove_token(
-    c: &Connection,
-    user_id: i64,
-    token: Option<&str>,
-    device_id: Option<&str>,
-) -> usize {
-    match (token, device_id) {
-        (Some(token), _) => Delete::from("push_tokens")
-            .where_eq("user_id", user_id)
-            .where_eq("token", token)
-            .execute(c)
-            .unwrap_or(0),
-        (None, Some(device)) => Delete::from("push_tokens")
-            .where_eq("user_id", user_id)
-            .where_eq("device_id", device)
-            .execute(c)
-            .unwrap_or(0),
-        (None, None) => 0,
-    }
-}
-
-// ---------- Dispatch async (antrean + thread pekerja) ----------
+// ---------- Dispatch async (task bawaan + antrean terbatas) ----------
 
 struct Job {
     user_ids: Vec<i64>,
@@ -255,90 +196,62 @@ struct Job {
     kind: String,
 }
 
-static QUEUE: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
+/// Jumlah job yang sedang antre/berjalan; penuh = job dibuang.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
+static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static SEMAPHORE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
 
 /// Antrekan push untuk penerima notifikasi yang baru dibuat.
 /// Tidak pernah memblokir pemanggil: belum dikonfigurasi = langsung
-/// kembali; antrean penuh = job dibuang dan dicatat.
+/// kembali; antrean penuh = job dibuang dan dicatat. Task bawaan
+/// Laravel-Rust membawa konteks aplikasi, jadi query ORM token di
+/// dalamnya bekerja (thread/runtime terpisah akan kehilangan
+/// konteks itu).
 pub fn dispatch(user_ids: Vec<i64>, title: &str, body: &str, kind: &str) {
     if user_ids.is_empty() || !configured() {
         return;
     }
-    let sender = QUEUE.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
-        let spawned = std::thread::Builder::new()
-            .name("fcm-push".to_string())
-            .spawn(move || worker(rx));
-        match spawned {
-            Ok(_) => Some(tx),
-            Err(_) => {
-                eprintln!("[push] thread pekerja FCM gagal dijalankan");
-                None
-            }
-        }
-    });
-    let Some(sender) = sender else { return };
+    if PENDING.fetch_add(1, Ordering::Relaxed) >= QUEUE_CAPACITY {
+        PENDING.fetch_sub(1, Ordering::Relaxed);
+        eprintln!("[push] antrean penuh, push dibuang");
+        return;
+    }
     let job = Job {
         user_ids,
         title: title.to_string(),
         body: body.to_string(),
         kind: kind.to_string(),
     };
-    match sender.try_send(job) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            eprintln!("[push] antrean penuh, push dibuang");
-        }
-        Err(TrySendError::Disconnected(_)) => {
-            eprintln!("[push] thread pekerja FCM berhenti, push dibuang");
-        }
-    }
-}
-
-fn worker(rx: std::sync::mpsc::Receiver<Job>) {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(_) => {
-            eprintln!("[push] runtime FCM gagal dibuat");
-            return;
-        }
-    };
-    // Klien bersama + timeout keras: DNS/IPv6 yang menggantung di
-    // VPS tidak boleh membekukan pengiriman berikutnya.
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(8))
-        .build()
-        .unwrap_or_default();
-    while let Ok(job) = rx.recv() {
-        runtime.block_on(process(&client, job));
-    }
+    laravel::task::spawn(async move {
+        let semaphore = SEMAPHORE
+            .get_or_init(|| tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS));
+        let _permit = semaphore.acquire().await;
+        // Klien bersama + timeout keras: DNS/IPv6 yang menggantung
+        // di VPS tidak boleh membekukan pengiriman berikutnya.
+        let client = CLIENT.get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(3))
+                .timeout(Duration::from_secs(8))
+                .build()
+                .unwrap_or_default()
+        });
+        process(client, job).await;
+        PENDING.fetch_sub(1, Ordering::Relaxed);
+    });
 }
 
 async fn process(client: &reqwest::Client, job: Job) {
     let Some(cfg) = config() else { return };
-    // Kumpulkan token semua penerima dulu (satu query per pengguna,
-    // indeks user_id); tidak ada token = tidak ada panggilan Google.
+    // Kumpulkan token semua penerima dulu lewat repository
+    // (query builder bawaan); tidak ada token = tidak ada
+    // panggilan Google.
     let mut targets: Vec<(i64, i64, String)> = Vec::new(); // (user_id, row_id, token)
-    {
-        let c = crate::services::db::conn();
-        for user_id in &job.user_ids {
-            let rows = Select::table("push_tokens")
-                .columns(vec![col("id"), col("token")])
-                .where_eq("user_id", *user_id)
-                .order_by("updated_at DESC, id DESC")
-                .limit(MAX_TOKENS_PER_USER)
-                .get(&c, |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                });
-            targets.extend(
-                rows.into_iter()
-                    .map(|(row_id, token)| (*user_id, row_id, token)),
-            );
-        }
+    for user_id in &job.user_ids {
+        let rows = push_tokens::tokens_for_user(*user_id, MAX_TOKENS_PER_USER).await;
+        targets.extend(
+            rows.into_iter()
+                .map(|(row_id, token)| (*user_id, row_id, token)),
+        );
     }
     if targets.is_empty() {
         return;
@@ -376,12 +289,7 @@ async fn process(client: &reqwest::Client, job: Job) {
         }
     }
     if !stale.is_empty() {
-        let c = crate::services::db::conn();
-        for row_id in &stale {
-            let _ = Delete::from("push_tokens")
-                .where_eq("id", *row_id)
-                .execute(&c);
-        }
+        push_tokens::delete_tokens(&stale).await;
         eprintln!("[push] {} token UNREGISTERED dihapus", stale.len());
     }
 }
@@ -653,41 +561,141 @@ mod tests {
 
     #[test]
     fn upsert_rotasi_dan_pindah_pemilik() {
-        let c = Connection::open_in_memory().expect("db memori");
-        // Kompleks: DDL skema tes, bukan query data.
-        query::complex_execute(
-            &c,
-            "CREATE TABLE push_tokens(
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               user_id INTEGER NOT NULL,
-               token TEXT NOT NULL UNIQUE,
-               platform TEXT NOT NULL DEFAULT 'android',
-               device_id TEXT,
-               created_at TEXT, updated_at TEXT)",
-            &[],
-        )
-        .expect("skema tes");
-        let count = |c: &Connection| -> i64 {
-            Select::table("push_tokens").count(c)
-        };
-        upsert_token(&c, 1, "token-lama-1234567890", "android", Some("device-1"))
-            .expect("upsert awal");
-        // Rotasi token di perangkat yang sama: baris lama dibuang.
-        upsert_token(&c, 1, "token-baru-1234567890", "android", Some("device-1"))
-            .expect("upsert rotasi");
-        assert_eq!(count(&c), 1);
-        // Token sama didaftarkan akun lain: kepemilikan berpindah.
-        upsert_token(&c, 2, "token-baru-1234567890", "android", Some("device-1"))
-            .expect("upsert pindah");
-        assert_eq!(count(&c), 1);
-        let owner: i64 = Select::table("push_tokens")
-            .columns(vec![col("user_id")])
-            .first(&c, |r| r.get(0))
-            .expect("pemilik");
-        assert_eq!(owner, 2);
-        // Unregister hanya menghapus milik sendiri, idempoten.
-        assert_eq!(remove_token(&c, 1, Some("token-baru-1234567890"), None), 0);
-        assert_eq!(remove_token(&c, 2, Some("token-baru-1234567890"), None), 1);
-        assert_eq!(remove_token(&c, 2, Some("token-baru-1234567890"), None), 0);
+        // Database SQLite sementara + migrasi bawaan + repository
+        // ORM, persis jalur aplikasi (tanpa akses database langsung).
+        let dir = std::env::temp_dir().join(format!(
+            "eabsensi-push-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("push.sqlite");
+        let _ = std::fs::remove_file(&db_path);
+        let app = crate::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_env("EABSENSI_DB", db_path.to_string_lossy().to_string())
+            .create();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime tes");
+        runtime.block_on(app.scope(async || {
+            laravel::db::migrate().await.expect("migrasi tes");
+            // Pengguna induk untuk FK push_tokens.user_id.
+            let mut user_ids = Vec::new();
+            for name in ["push-satu", "push-dua"] {
+                let id = crate::repositories::users::insert_user(
+                    &crate::repositories::users::NewUser {
+                        name,
+                        username: name,
+                        email: None,
+                        password_hash: "x",
+                        google_sub: None,
+                        role: "karyawan",
+                        position: "Karyawan",
+                        phone: "",
+                        address: "",
+                        division: "",
+                        office_id: None,
+                        shift_id: None,
+                        base_salary: 1,
+                        account_status: "approved",
+                    },
+                )
+                .await
+                .expect("pengguna tes");
+                user_ids.push(id);
+            }
+            let (satu, dua) = (user_ids[0], user_ids[1]);
+            let count = |user_id: i64| async move {
+                push_tokens::tokens_for_user(user_id, 10).await.len()
+            };
+            push_tokens::upsert_token(satu, "token-lama-1234567890", "android", Some("device-1"))
+                .await
+                .expect("upsert awal");
+            // Rotasi token di perangkat yang sama: baris lama dibuang.
+            push_tokens::upsert_token(satu, "token-baru-1234567890", "android", Some("device-1"))
+                .await
+                .expect("upsert rotasi");
+            assert_eq!(count(satu).await, 1);
+            // Token sama didaftarkan akun lain: kepemilikan berpindah.
+            push_tokens::upsert_token(dua, "token-baru-1234567890", "android", Some("device-1"))
+                .await
+                .expect("upsert pindah");
+            assert_eq!(count(satu).await, 0);
+            assert_eq!(count(dua).await, 1);
+            // Unregister hanya menghapus milik sendiri, idempoten.
+            assert_eq!(
+                push_tokens::remove_token(satu, Some("token-baru-1234567890"), None).await,
+                0
+            );
+            assert_eq!(
+                push_tokens::remove_token(dua, Some("token-baru-1234567890"), None).await,
+                1
+            );
+            assert_eq!(
+                push_tokens::remove_token(dua, Some("token-baru-1234567890"), None).await,
+                0
+            );
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn registrasi_pending_diputuskan_admin() {
+        let dir = std::env::temp_dir().join(format!(
+            "eabsensi-registration-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("registration.sqlite");
+        let _ = std::fs::remove_file(&db_path);
+        let app = crate::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_env("EABSENSI_DB", db_path.to_string_lossy().to_string())
+            .create();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime tes");
+        runtime.block_on(app.scope(async || {
+            laravel::db::migrate().await.expect("migrasi tes");
+            use crate::repositories::users;
+            let mk = |name: &'static str, status: &'static str| async move {
+                users::insert_user(&users::NewUser {
+                    name,
+                    username: name,
+                    email: None,
+                    password_hash: "x",
+                    google_sub: None,
+                    role: "karyawan",
+                    position: "Karyawan",
+                    phone: "",
+                    address: "",
+                    division: "",
+                    office_id: None,
+                    shift_id: None,
+                    base_salary: 1,
+                    account_status: status,
+                })
+                .await
+                .expect("pengguna tes")
+            };
+            let admin = mk("reg-admin", "approved").await;
+            let pending = mk("reg-pending", "pending").await;
+            assert_eq!(users::account_status_of(pending).await, "pending");
+            assert_eq!(users::pending_registrations_count().await, 1);
+            // Token sesi pending tidak boleh lolos gerbang token.
+            let token = users::issue_token(pending, None).await;
+            assert!(users::user_by_token(&token).await.is_none());
+            assert!(users::decide_registration(pending, true, admin, "").await);
+            assert_eq!(users::account_status_of(pending).await, "approved");
+            assert!(users::user_by_token(&token).await.is_some());
+            assert!(users::user_json(pending).await["employee_number"]
+                .as_str()
+                .is_some_and(|v| v.starts_with("EMP-")));
+            // Keputusan kedua ditolak (sudah tidak pending).
+            assert!(!users::decide_registration(pending, false, admin, "").await);
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

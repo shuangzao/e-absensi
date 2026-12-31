@@ -1,50 +1,39 @@
-//! Rekap bulanan otomatis per pengguna: hari kerja Senin-Jumat minus
-//! hari libur, hadir, telat, izin disetujui, alpa, lembur (jam +
-//! rupiah dari amount tersimpan), dan istirahat.
+//! Rekap bulanan otomatis per pengguna: hari kerja Senin-Jumat
+//! minus hari libur, hadir, telat, izin disetujui, alpa, lembur
+//! (jam + rupiah dari amount tersimpan), dan istirahat.
 //!
 //! Hanya absensi final (approval_status='approved') yang dihitung:
 //! absen luar jam yang pending belum final, yang ditolak tidak
 //! dihitung. Lembur yang menempel pada absensi non-final juga
 //! tidak dihitung.
 //!
-//! Alpa dihitung hanya dari hari kerja yang sudah lewat (<= hari ini
-//! WIB) dikurangi hadir pada hari kerja itu dan izin disetujui pada
-//! hari kerja itu, supaya hari kerja yang belum tiba tidak dihitung
-//! alpa. Untuk bulan lampau seluruh hari kerja dihitung.
+//! Alpa dihitung hanya dari hari kerja yang sudah lewat (<= hari
+//! ini WIB) dikurangi hadir pada hari kerja itu dan izin
+//! disetujui pada hari kerja itu, supaya hari kerja yang belum
+//! tiba tidak dihitung alpa. Untuk bulan lampau seluruh hari
+//! kerja dihitung.
 //!
-//! Rekap semua pengguna (admin) memakai query gabungan per tabel,
-//! bukan query per pengguna.
+//! Rekap semua pengguna (admin) memakai query gabungan per tabel
+//! dari repository, bukan query per pengguna.
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::Connection;
-
-use crate::repositories::{Select, col, raw};
 use serde_json::{Value, json};
 
 use crate::domain::calendar;
+use crate::repositories::{holidays, recap as repo};
 use crate::services::clock;
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-pub fn holiday_dates(c: &Connection, month: &str) -> Vec<(String, String)> {
-    let (start, end) = clock::month_range(month);
-    Select::table("holidays")
-        .columns(vec![col("date"), col("name")])
-        .where_op("date", ">=", start.as_str())
-        .where_op("date", "<", end.as_str())
-        .order_by("date")
-        .get(c, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+pub async fn holiday_dates(month: &str) -> Vec<(String, String)> {
+    holidays::holiday_dates(month).await
 }
 
-pub fn is_holiday(c: &Connection, date: &str) -> Option<String> {
-    Select::table("holidays")
-        .columns(vec![col("name")])
-        .where_eq("date", date)
-        .first(c, |r| r.get::<_, String>(0))
-        .ok()
+pub async fn is_holiday(date: &str) -> Option<String> {
+    holidays::is_holiday(date).await
 }
 
 struct MonthContext {
@@ -53,9 +42,9 @@ struct MonthContext {
     elapsed: Vec<String>,
 }
 
-fn month_context(c: &Connection, month: &str) -> MonthContext {
+async fn month_context(month: &str) -> MonthContext {
     let (today, _, _) = clock::now_wib();
-    let holidays = holiday_dates(c, month);
+    let holidays = holiday_dates(month).await;
     let holiday_set: HashSet<&str> = holidays.iter().map(|(d, _)| d.as_str()).collect();
     let workdays: Vec<String> = calendar::month_dates(month)
         .into_iter()
@@ -147,9 +136,7 @@ fn build_recap(user_id: i64, month: &str, ctx: &MonthContext, data: &UserData) -
     })
 }
 
-type AttendanceRow = (i64, String, String, i64, i64, i64, Option<String>);
-
-fn apply_attendance(data: &mut UserData, row: &AttendanceRow) {
+fn apply_attendance(data: &mut UserData, row: &repo::AttendanceRow) {
     data.present_dates.insert(row.1.clone());
     if row.2 == "telat" {
         data.late_days += 1;
@@ -162,69 +149,23 @@ fn apply_attendance(data: &mut UserData, row: &AttendanceRow) {
     }
 }
 
-fn attendance_select(start: &str, end: &str) -> Select {
-    Select::table("attendances")
-        .columns(vec![
-            col("user_id"), col("date"), col("status"), col("late_minutes"),
-            col("work_minutes"), col("break_minutes"), col("break_end_at"),
-        ])
-        .where_op("date", ">=", start)
-        .where_op("date", "<", end)
-        .where_expr("check_in_at IS NOT NULL")
-        .where_eq("approval_status", "approved")
-}
-
-fn overtime_sum_select(start: &str, end: &str) -> Select {
-    Select::table("overtimes o")
-        .columns(vec![
-            col("o.user_id"), col("o.status"),
-            raw("COALESCE(SUM(o.hours),0)"), raw("COALESCE(SUM(o.amount),0)"),
-        ])
-        .join("LEFT JOIN attendances a ON a.id=o.attendance_id")
-        .where_op("o.date", ">=", start)
-        .where_op("o.date", "<", end)
-        .where_expr("(o.attendance_id IS NULL OR a.approval_status='approved')")
-}
-
-fn attendance_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttendanceRow> {
-    Ok((
-        r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
-        r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?,
-        r.get::<_, Option<String>>(6)?,
-    ))
-}
-
-fn overtime_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, String, f64, i64)> {
-    Ok((
-        r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
-        r.get::<_, f64>(2)?, r.get::<_, i64>(3)?,
-    ))
-}
-
-pub fn recap(c: &Connection, user_id: i64, month: &str) -> Value {
-    let ctx = month_context(c, month);
+pub async fn recap(user_id: i64, month: &str) -> Value {
+    let ctx = month_context(month).await;
     let (start, end) = clock::month_range(month);
     let mut data = UserData::default();
 
-    for row in attendance_select(&start, &end)
-        .where_eq("user_id", user_id)
-        .get(c, attendance_row)
-    {
+    for row in repo::attendance_rows(&start, &end, Some(user_id)).await {
         apply_attendance(&mut data, &row);
     }
 
-    data.leave_ranges = Select::table("leave_requests")
-        .columns(vec![col("start_date"), col("end_date")])
-        .where_eq("user_id", user_id)
-        .where_eq("status", "disetujui")
-        .where_op("start_date", "<", end.as_str())
-        .where_op("end_date", ">=", start.as_str())
-        .get(c, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+    data.leave_ranges = repo::approved_leave_ranges(&start, &end, Some(user_id))
+        .await
+        .into_iter()
+        .map(|(_, s, e)| (s, e))
+        .collect();
 
-    for (_, status, hours, amount) in overtime_sum_select(&start, &end)
-        .where_eq("o.user_id", user_id)
-        .group_by("o.status")
-        .get(c, overtime_row)
+    for (_, status, hours, amount) in
+        repo::overtime_sums(&start, &end, Some(user_id)).await
     {
         data.overtime_hours.insert(status.clone(), hours);
         data.overtime_amount.insert(status, amount);
@@ -236,30 +177,21 @@ pub fn recap(c: &Connection, user_id: i64, month: &str) -> Value {
 /// Rekap semua pengguna untuk admin: satu query per tabel
 /// (absensi, izin, lembur) lalu digabung di memori per pengguna.
 /// `users` adalah JSON pengguna dari presenter batch (satu query).
-pub fn recap_all(c: &Connection, month: &str, users: &[Value]) -> Vec<Value> {
-    let ctx = month_context(c, month);
+pub async fn recap_all(month: &str, users: &[Value]) -> Vec<Value> {
+    let ctx = month_context(month).await;
     let (start, end) = clock::month_range(month);
     let mut by_user: HashMap<i64, UserData> = HashMap::new();
 
-    for row in attendance_select(&start, &end).get(c, attendance_row) {
+    for row in repo::attendance_rows(&start, &end, None).await {
         apply_attendance(by_user.entry(row.0).or_default(), &row);
     }
 
-    let leave_rows: Vec<(i64, String, String)> = Select::table("leave_requests")
-        .columns(vec![col("user_id"), col("start_date"), col("end_date")])
-        .where_eq("status", "disetujui")
-        .where_op("start_date", "<", end.as_str())
-        .where_op("end_date", ">=", start.as_str())
-        .get(c, |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-        });
-    for (user_id, s, e) in leave_rows {
+    for (user_id, s, e) in repo::approved_leave_ranges(&start, &end, None).await {
         by_user.entry(user_id).or_default().leave_ranges.push((s, e));
     }
 
-    for (user_id, status, hours, amount) in overtime_sum_select(&start, &end)
-        .group_by("o.user_id,o.status")
-        .get(c, overtime_row)
+    for (user_id, status, hours, amount) in
+        repo::overtime_sums(&start, &end, None).await
     {
         let data = by_user.entry(user_id).or_default();
         data.overtime_hours.insert(status.clone(), hours);
