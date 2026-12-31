@@ -105,14 +105,13 @@ abstract class ThreadsCheckableView @JvmOverloads constructor(
         return true
     }
 
-    override fun onCreateAccessibilityNodeInfo(): AccessibilityNodeInfo {
-        val info = super.onCreateAccessibilityNodeInfo()
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
         info.isCheckable = true
         info.isChecked = checkedState
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             info.stateDescription = if (checkedState) "Aktif" else "Nonaktif"
         }
-        return info
     }
 
     override fun onDetachedFromWindow() {
@@ -439,13 +438,12 @@ class ThreadsSliderView @JvmOverloads constructor(
         }
     }
 
-    override fun onCreateAccessibilityNodeInfo(): AccessibilityNodeInfo {
-        val info = super.onCreateAccessibilityNodeInfo()
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
         info.className = "android.widget.SeekBar"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             info.stateDescription = value.toString()
         }
-        return info
     }
 
     override fun onDetachedFromWindow() {
