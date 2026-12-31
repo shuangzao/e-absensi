@@ -84,6 +84,48 @@
     <style name="Widget.Absensi.Button.Outline.Danger" parent="Widget.Absensi.Button.Outline">
         <item name="android:textColor">@color/btn_danger_text</item>
     </style>
+    <!-- Komponen reusable XML (padanan ThreadsComponents.kt):
+         input permukaan bg di atas card surface, card surface beda
+         dari background halaman, label field, chip, segmented.
+         Warna semua dari token tema standar light/dark. -->
+    <style name="Widget.Absensi.Input" parent="android:Widget.EditText">
+        <item name="android:background">@drawable/bg_input</item>
+        <item name="android:textAppearance">@style/Text.Absensi.Body</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textColorHint">@color/faint</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:gravity">center_vertical|start</item>
+    </style>
+    <style name="Widget.Absensi.Card">
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">16dp</item>
+    </style>
+    <style name="Widget.Absensi.Label">
+        <item name="android:textAppearance">@style/Text.Absensi.Caption</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="Widget.Absensi.Chip">
+        <item name="android:background">@drawable/bg_chip</item>
+        <item name="android:textAppearance">@style/Text.Absensi.SecondaryStrong</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+    </style>
+    <style name="Widget.Absensi.Segmented">
+        <item name="android:background">@drawable/bg_segment</item>
+        <item name="android:padding">4dp</item>
+        <item name="android:minHeight">46dp</item>
+    </style>
+    <style name="Widget.Absensi.Segmented.Item">
+        <item name="android:textAppearance">@style/Text.Absensi.SecondaryStrong</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:gravity">center</item>
+    </style>
 
     <!-- Typography Threads konsisten: satu keluarga, ukuran tetap,
          line-height rapat, tanpa font padding ekstra (spasi aneh). -->
