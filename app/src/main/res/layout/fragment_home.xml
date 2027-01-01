@@ -19,9 +19,8 @@
                     <TextView style="@style/Text.Absensi.Caption" android:id="@+id/dateLine" android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:textColor="@color/muted"/>
                 </LinearLayout>
-                <FrameLayout android:layout_width="44dp" android:layout_height="44dp">
-                    <ImageView android:id="@+id/bell" android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/bg_circle"
-                        android:padding="11dp" android:src="@drawable/ic_bell" android:contentDescription="Notifikasi" android:transitionName="bell"/>
+                <FrameLayout android:layout_width="40dp" android:layout_height="40dp">
+                    <ImageView style="@style/Widget.Absensi.IconButton" android:id="@+id/bell" android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic_bell" android:contentDescription="Notifikasi" android:transitionName="bell"/>
                     <View android:id="@+id/bellBadge" android:layout_width="10dp" android:layout_height="10dp" android:layout_gravity="top|end"
                         android:layout_marginTop="4dp" android:layout_marginEnd="4dp" android:background="@drawable/bg_dot_red" android:visibility="gone"/>
                 </FrameLayout>

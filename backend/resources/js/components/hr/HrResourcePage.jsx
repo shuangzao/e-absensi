@@ -1877,7 +1877,7 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
         .filter((x) => x.att);
     return (
         <div className="hr-sheet">
-            <h2>Detail</h2>
+            <h2>{row?.title ?? row?.name ?? 'Detail'}</h2>
             {decision ? <div className="hr-decision" role="status">{decision}</div> : null}
             {(row?.paid_by_label
                 ?? (personLabel(row, 'paid_by')

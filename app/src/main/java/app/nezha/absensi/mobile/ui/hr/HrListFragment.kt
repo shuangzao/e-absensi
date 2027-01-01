@@ -232,13 +232,13 @@ import kotlinx.coroutines.withContext
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             isClickable = true; isFocusable = true
             contentDescription = item.title
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
+                bottomMargin = dp(12)
             }
         }
         card.addView(ImageView(ctx).apply {
@@ -259,6 +259,7 @@ import kotlinx.coroutines.withContext
             setTextColor(themeColor(R.color.text))
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
         val sub = listOfNotNull(
             item.employeeName?.takeIf { it.isNotBlank() },
@@ -266,7 +267,7 @@ import kotlinx.coroutines.withContext
                 ?.let { "Dipinjam $it" },
             item.subtitle?.takeIf { it.isNotBlank() },
             item.attachmentName?.takeIf { it.isNotBlank() }
-                ?.let { "Lampiran: $it" },
+                ?.let { "Ada lampiran" },
             item.createdAt?.let { Format.dateShort(it) }
         ).joinToString(" · ")
         if (sub.isNotBlank()) texts.addView(TextView(ctx).apply {
@@ -274,9 +275,10 @@ import kotlinx.coroutines.withContext
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
             maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) }
         })
         // Label tahap alur bertingkat tampil di daftar, mis.
         // "Tahap 1 dari 2 · Menunggu Atasan (Supervisor)".
@@ -305,7 +307,7 @@ import kotlinx.coroutines.withContext
         if (!item.status.isNullOrBlank()) {
             card.addView(TextView(ctx).apply {
                 text = Format.statusLabel(item.status)
-                setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+                setTextAppearance(R.style.Text_Absensi_MicroStrong)
                 setTextColor(themeColor(when (item.status.lowercase()) {
                     "approved", "disetujui", "paid", "dibayar", "completed",
                     "selesai", "active", "aktif" -> R.color.green
@@ -315,7 +317,7 @@ import kotlinx.coroutines.withContext
                     else -> R.color.muted
                 }))
                 setBackgroundResource(R.drawable.bg_chip)
-                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setPadding(dp(10), dp(4), dp(10), dp(4))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT).apply {

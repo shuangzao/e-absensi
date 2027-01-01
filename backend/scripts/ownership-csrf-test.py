@@ -64,7 +64,7 @@ status, _, body = jcall('POST', '/api/auth/login',
                         {'username': ADMIN_USER, 'password': ADMIN_PASS})
 check('login admin API', status == 200, f'{status} {body}')
 admin = body.get('token')
-check('health versi 0.2.4', jcall('GET', '/api/health')[2].get('version') == '0.2.4',
+check('health versi 0.2.5', jcall('GET', '/api/health')[2].get('version') == '0.2.5',
       str(jcall('GET', '/api/health')[2]))
 
 

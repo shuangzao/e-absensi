@@ -135,12 +135,53 @@
         <item name="android:lineSpacingMultiplier">1.22</item>
         <item name="android:letterSpacing">0</item>
     </style>
+    <!-- Header halaman sekunder (redesign 2027-01-01): satu pola
+         bersama back button + pill role + judul halaman, dipakai
+         Layanan Karyawan/Menu HR dan semua halaman sekunder.
+         Back: target 40dp, lingkaran visual 36dp, ikon Lucide 18dp.
+         Pill role ringkas sejajar, tidak mendominasi judul. -->
+    <style name="Widget.Absensi.IconButton" parent="">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:background">@drawable/bg_icon_button</item>
+        <item name="android:padding">11dp</item>
+        <item name="android:scaleType">centerInside</item>
+    </style>
+    <style name="Widget.Absensi.RolePill" parent="Text.Absensi.MicroStrong">
+        <item name="android:background">@drawable/bg_role_pill</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">11dp</item>
+        <item name="android:paddingTop">5dp</item>
+        <item name="android:paddingBottom">5dp</item>
+        <item name="android:drawableStart">@drawable/ic_role_dot</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="Text.Absensi.PageTitle" parent="Text.Absensi">
+        <item name="android:textSize">24sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.12</item>
+        <item name="android:letterSpacing">-0.01</item>
+    </style>
     <style name="Text.Absensi.Display" parent="Text.Absensi">
         <item name="android:textSize">28sp</item><item name="android:textStyle">bold</item>
         <item name="android:lineSpacingMultiplier">1.12</item>
     </style>
     <style name="Text.Absensi.Title" parent="Text.Absensi">
         <item name="android:textSize">20sp</item><item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+        <item name="android:letterSpacing">-0.01</item>
+    </style>
+    <!-- Teks panjang terbaca (isi pengumuman/keterangan): 15sp
+         line-height longgar, tidak berdempetan. -->
+    <style name="Text.Absensi.BodyText" parent="Text.Absensi">
+        <item name="android:textSize">15sp</item>
+        <item name="android:lineSpacingMultiplier">1.45</item>
+    </style>
+    <!-- Label bagian kecil di atas judul (eyebrow). -->
+    <style name="Text.Absensi.Eyebrow" parent="Text.Absensi">
+        <item name="android:textSize">12sp</item><item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.08</item>
         <item name="android:lineSpacingMultiplier">1.15</item>
     </style>
     <style name="Text.Absensi.Headline" parent="Text.Absensi">

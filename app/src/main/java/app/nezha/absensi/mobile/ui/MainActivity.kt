@@ -555,10 +555,11 @@ import retrofit2.HttpException
             if (distance < 1f) return@post
             pillAnimator?.cancel()
             // Makin jauh lompatannya, makin terasa melarnya (dibatasi).
-            val stretch = (distance / pill.width * 0.16f).coerceIn(0.10f, 0.42f)
+            val stretch = (distance / pill.width * 0.12f).coerceIn(0.08f, 0.28f)
             pillAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 420
-                interpolator = android.view.animation.OvershootInterpolator(0.9f)
+                duration = 380
+                interpolator =
+                    app.nezha.absensi.mobile.core.animation.Anim.EASE_SPRING
                 addUpdateListener { anim ->
                     val f = anim.animatedValue as Float
                     pill.x = startX + (endX - startX) * f

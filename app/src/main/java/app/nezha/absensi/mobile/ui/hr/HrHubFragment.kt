@@ -139,21 +139,21 @@ import kotlinx.coroutines.launch
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    if (rowIndex > 0) topMargin = dp(10)
+                    if (rowIndex > 0) topMargin = dp(12)
                 }
             }
             rowFeatures.forEachIndexed { colIndex, feature ->
                 row.addView(menuCard(feature, current).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (colIndex > 0) marginStart = dp(10)
+                        if (colIndex > 0) marginStart = dp(12)
                     }
                 })
             }
             if (rowFeatures.size == 1) {
                 row.addView(View(requireContext()).apply {
                     layoutParams = LinearLayout.LayoutParams(
-                        0, 1, 1f).apply { marginStart = dp(10) }
+                        0, 1, 1f).apply { marginStart = dp(12) }
                 })
             }
             binding.menuGrid.addView(row)
@@ -167,7 +167,7 @@ import kotlinx.coroutines.launch
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(18), dp(18), dp(18), dp(18))
             isClickable = true; isFocusable = true
             contentDescription = feature.title
         }
@@ -186,7 +186,7 @@ import kotlinx.coroutines.launch
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
         })
         card.addView(TextView(ctx).apply {
             // Subtitle menyesuaikan hak buat role ini, tanpa teks basa-basi.
@@ -198,7 +198,7 @@ import kotlinx.coroutines.launch
             maxLines = 2
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) }
         })
         card.setOnClickListener {
             Anim.press(it)

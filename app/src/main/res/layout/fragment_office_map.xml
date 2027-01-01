@@ -57,9 +57,9 @@
         android:layout_height="wrap_content" android:orientation="horizontal"
         android:gravity="center_vertical" android:paddingStart="12dp"
         android:paddingEnd="12dp" android:paddingTop="12dp">
-        <ImageView android:id="@+id/back" android:layout_width="42dp"
-            android:layout_height="42dp" android:background="@drawable/bg_circle_white"
-            android:elevation="4dp" android:padding="10dp"
+        <ImageView android:id="@+id/back" android:layout_width="40dp"
+            android:layout_height="40dp" android:background="@drawable/bg_icon_button_map"
+            android:elevation="4dp" android:padding="11dp"
             android:src="@drawable/ic_chevron_left"
             android:contentDescription="Kembali"/>
         <LinearLayout android:layout_width="wrap_content"
@@ -79,7 +79,7 @@
 
     <!-- Tombol pusatkan: nempel di atas sheet, ikut bergerak saat sheet ditarik. -->
     <ImageView android:id="@+id/recenter" android:layout_width="46dp"
-        android:layout_height="46dp" android:background="@drawable/bg_circle_white"
+        android:layout_height="46dp" android:background="@drawable/bg_icon_button_map"
         android:elevation="4dp" android:padding="11dp"
         android:src="@drawable/ic_locate" android:contentDescription="Pusatkan peta"
         android:layout_gravity="bottom|end"

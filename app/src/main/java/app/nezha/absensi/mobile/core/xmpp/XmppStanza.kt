@@ -138,7 +138,7 @@ object XmppStanza {
             attachmentOf(stanzaInner)
         // Pesan lampiran tanpa body tetap pesan (caption kosong).
         val body = bodyOf(stanzaInner) ?: bodyOf(outerInner)
-            ?: attachmentNameEarly?.let { "Lampiran: $it" }
+            ?: if (attachmentNameEarly != null) "Lampiran" else null
             ?: if (attachmentUrlEarly != null) "Lampiran" else return null
         val type = stanzaAttrs["type"] ?: outerAttrs["type"]
         val groupChat = type == "groupchat"

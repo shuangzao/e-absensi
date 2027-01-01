@@ -74,16 +74,17 @@ object AppToast {
         toast.layoutParams = params
         toast.elevation = 512f * density
         toast.translationZ = 512f * density
-        toast.alpha = 0f; toast.translationY = 36f; toast.scaleX = 0.94f; toast.scaleY = 0.94f
+        toast.alpha = 0f; toast.translationY = 16f * density; toast.scaleX = 0.96f; toast.scaleY = 0.96f
         decor.addView(toast); current = toast
         toast.bringToFront()
         decor.requestLayout(); decor.invalidate()
         toast.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-            .setDuration(300).setInterpolator(android.view.animation.DecelerateInterpolator())
+            .setDuration(app.nezha.absensi.mobile.core.animation.Anim.DURATION_BASE)
+            .setInterpolator(app.nezha.absensi.mobile.core.animation.Anim.EASE_SPRING)
             .withEndAction {
                 toast.postDelayed({
                     if (current !== toast) return@postDelayed
-                    toast.animate().alpha(0f).translationY(24f).setDuration(260)
+                    toast.animate().alpha(0f).translationY(12f * density).setDuration(200)
                         .withEndAction {
                             (toast.parent as? ViewGroup)?.removeView(toast)
                             if (current === toast) current = null

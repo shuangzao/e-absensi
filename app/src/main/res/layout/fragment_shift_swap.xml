@@ -5,10 +5,8 @@
     android:orientation="vertical" android:background="@color/bg">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical"
-        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="16dp">
-        <ImageView android:id="@+id/back" android:layout_width="42dp" android:layout_height="42dp"
-            android:background="@drawable/bg_circle" android:padding="10dp"
-            android:src="@drawable/ic_chevron_left" android:contentDescription="Kembali"/>
+        android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="16dp">
+        <ImageView style="@style/Widget.Absensi.IconButton" android:id="@+id/back" android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/ic_chevron_left" android:contentDescription="Kembali"/>
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:layout_marginStart="12dp"
             android:orientation="vertical">

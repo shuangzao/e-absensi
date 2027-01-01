@@ -93,12 +93,10 @@ abstract class AppSheet : BottomSheetDialogFragment() {
         toastHost = null
         super.onDestroyView()
     }
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        view.alpha = 0f; view.translationY = 48f
-        view.animate().alpha(1f).translationY(0f).setDuration(320)
-            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-    }
+    // Tanpa animasi alpha/geser tambahan di view: window dialog
+    // bottom sheet sudah menganimasikan slide-up-nya sendiri.
+    // Animasi ganda (window + view, kurva berbeda) adalah sumber
+    // patah-patah saat sheet dibuka di HP kelas bawah.
 }
 
 /**

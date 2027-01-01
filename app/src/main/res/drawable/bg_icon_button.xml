@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tombol ikon header (back/bell/nav bulan): lingkaran visual 36dp
+     di dalam target sentuh 40dp (inset 2dp), permukaan surface
+     Threads-like tanpa stroke kasar, ripple halus saat ditekan.
+     Light #F2F2F2 di atas putih, dark #1A1A1A di atas hitam. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:left="2dp" android:top="2dp" android:right="2dp" android:bottom="2dp">
+        <ripple android:color="@color/surface2">
+            <item android:id="@android:id/mask">
+                <shape android:shape="oval"><solid android:color="@android:color/white"/></shape>
+            </item>
+            <item>
+                <shape android:shape="oval"><solid android:color="@color/surface"/></shape>
+            </item>
+        </ripple>
+    </item>
+</layer-list>

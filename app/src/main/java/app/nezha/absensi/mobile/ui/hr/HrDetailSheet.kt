@@ -70,14 +70,14 @@ class HrDetailSheet : AppSheet() {
         })
         content.addView(TextView(ctx).apply {
             text = feature.title.uppercase()
-            setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+            setTextAppearance(R.style.Text_Absensi_Eyebrow)
             setTextColor(themeColor(R.color.muted))
         })
         content.addView(TextView(ctx).apply {
             text = data.title
             setTextAppearance(R.style.Text_Absensi_Title)
             setTextColor(themeColor(R.color.text))
-            layoutParams = topMargin(4)
+            layoutParams = topMargin(6)
         })
         if (!data.status.isNullOrBlank()) {
             content.addView(TextView(ctx).apply {
@@ -156,8 +156,16 @@ class HrDetailSheet : AppSheet() {
             setPadding(dp(14), dp(6), dp(14), dp(6))
             layoutParams = topMargin(14)
         }
-        val rows = data.fields.ifEmpty {
+        val allRows = data.fields.ifEmpty {
             listOfNotNull(data.subtitle?.let { "Keterangan" to it })
+        }
+        // Teks panjang (isi pengumuman, keterangan, catatan) bukan
+        // nilai rata-kanan di kartu metadata: blok penuh tersendiri
+        // dengan line-height longgar supaya jelas terbaca.
+        val longLabels = setOf("Keterangan", "Isi", "Catatan",
+            "Alasan", "Deskripsi", "Catatan persetujuan")
+        val (longRows, rows) = allRows.partition { (label, value) ->
+            label in longLabels || value.length > 90
         }
         rows.forEachIndexed { index, (label, value) ->
             if (index > 0) card.addView(View(ctx).apply {
@@ -190,6 +198,26 @@ class HrDetailSheet : AppSheet() {
             card.addView(row)
         }
         if (rows.isNotEmpty()) content.addView(card)
+        longRows.forEach { (label, value) ->
+            val block = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(dp(16), dp(14), dp(16), dp(16))
+                layoutParams = topMargin(12)
+            }
+            block.addView(TextView(ctx).apply {
+                text = label.uppercase()
+                setTextAppearance(R.style.Text_Absensi_Eyebrow)
+                setTextColor(themeColor(R.color.muted))
+            })
+            block.addView(TextView(ctx).apply {
+                text = value
+                setTextAppearance(R.style.Text_Absensi_BodyText)
+                setTextColor(themeColor(R.color.text))
+                layoutParams = topMargin(8)
+            })
+            content.addView(block)
+        }
 
         if (data.questions.isNotEmpty()) {
             content.addView(TextView(ctx).apply {
@@ -215,15 +243,14 @@ class HrDetailSheet : AppSheet() {
             }
         }
         // Bukti utama, bukti pembayaran, dan bukti pengembalian
-        // adalah berkas terpisah: tombolnya pun terpisah berlabel.
-        fun fileButton(label: String, url: String?,
-                       name: String?, size: Long?) {
+        // adalah berkas terpisah: tombolnya pun terpisah, tetapi
+        // labelnya cukup "Buka Lampiran" (perintah Dadan
+        // 2027-01-01): tanpa nama file dan tanpa ukuran, yang
+        // membuat tombol membungkus beberapa baris.
+        fun fileButton(url: String?) {
             val resolved = resolveServerUrl(url) ?: return
-            val detail = listOfNotNull(name,
-                Format.fileSize(size).ifBlank { null })
-                .joinToString(" · ")
             content.addView(ctx.threadsButton(
-                if (detail.isNotBlank()) "$label · $detail" else label,
+                "Buka Lampiran",
                 ThreadsButtonVariant.OUTLINE) {
                 runCatching {
                     startActivity(Intent(Intent.ACTION_VIEW,
@@ -240,16 +267,9 @@ class HrDetailSheet : AppSheet() {
                 }
             })
         }
-        fileButton(
-            if (feature == HrFeature.ASSETS && data.loanId != null)
-                "Buka Bukti Serah Terima" else "Buka Lampiran",
-            data.attachmentUrl ?: data.fileUrl,
-            data.attachmentName ?: data.fileName, data.attachmentSize)
-        fileButton("Buka Bukti Pembayaran", data.paymentProofUrl,
-            data.paymentProofName, data.paymentProofSize)
-        fileButton("Buka Bukti Pengembalian",
-            data.returnAttachmentUrl, data.returnAttachmentName,
-            data.returnAttachmentSize)
+        fileButton(data.attachmentUrl ?: data.fileUrl)
+        fileButton(data.paymentProofUrl)
+        fileButton(data.returnAttachmentUrl)
         if (feature == HrFeature.ASSETS) {
             val borrowed = data.status?.lowercase() in
                 setOf("borrowed", "dipinjam", "loaned")

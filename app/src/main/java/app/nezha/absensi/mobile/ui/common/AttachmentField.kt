@@ -144,8 +144,9 @@ class AttachmentField(context: Context) : LinearLayout(context) {
         lastError = null
         title.text = "$fieldLabel terlampir · ketuk Ganti untuk " +
             "mengganti, tekan lama untuk menghapus"
-        sub.text = "${result.name} · " +
-            "${AttachmentRules.formatSize(result.sizeBytes)} · siap kirim"
+        // Tanpa nama file/ukuran (perintah Dadan 2027-01-01):
+        // nama panjang membungkus beberapa baris dan jelek.
+        sub.text = "Lampiran terpilih · siap kirim"
         sub.setTextColor(themeColor(R.color.text))
         action.text = "Ganti"
     }
@@ -189,7 +190,7 @@ class AttachmentField(context: Context) : LinearLayout(context) {
     }
 
     private fun lostMessage(): String =
-        "File ${lostName ?: "lampiran"} tidak bisa diakses lagi " +
+        "Lampiran tidak bisa diakses lagi " +
             "(izin/file hilang). Pilih ulang file-nya, atau tekan " +
             "lama untuk menghapus lampiran. Isian lain tetap aman."
 

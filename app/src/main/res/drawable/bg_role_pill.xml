@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pill role header: permukaan surface tanpa stroke, seimbang
+     dengan tombol back 36dp visual (tinggi pill ~26dp). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="999dp"/><solid android:color="@color/surface"/>
+</shape>

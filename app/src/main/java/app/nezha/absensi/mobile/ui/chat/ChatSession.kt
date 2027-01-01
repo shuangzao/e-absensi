@@ -142,7 +142,7 @@ data class ChatMessage(
         attachment: app.nezha.absensi.mobile.data.model.Attachment
     ): Boolean {
         val uploaded = repo.uploadAttachment(attachment, purpose = "chat")
-        val body = caption.ifBlank { "Lampiran: ${attachment.name}" }
+        val body = caption.ifBlank { "Lampiran" }
         return send(toJid, body, groupChat,
             attachmentUrl = uploaded.url,
             attachmentName = uploaded.name ?: attachment.name)

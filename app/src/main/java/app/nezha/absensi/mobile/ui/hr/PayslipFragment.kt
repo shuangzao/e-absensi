@@ -247,7 +247,7 @@ import kotlinx.coroutines.withContext
                 slip.employeeName?.takeIf { it.isNotBlank() },
                 slip.status?.let { Format.statusLabel(it) },
                 slip.payDate?.let { "Bayar ${Format.dateShort(it)}" },
-                slip.attachmentName?.let { "Lampiran: $it" }
+                slip.attachmentName?.let { "Ada lampiran" }
             ).joinToString(" · ").ifBlank { "Terkunci" }
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
@@ -442,7 +442,7 @@ class PayslipDetailSheet : AppSheet() {
         data.period?.let { rows += "Periode" to Format.periodLabel(it) }
         data.employeeName?.let { rows += "Karyawan" to it }
         data.payDate?.let { rows += "Tanggal bayar" to Format.dateShort(it) }
-        data.attachmentName?.let { rows += "Lampiran" to it }
+        data.attachmentName?.let { rows += "Lampiran" to "Ada lampiran" }
         data.status?.let { rows += "Status" to Format.statusLabel(it) }
         if (rows.isNotEmpty()) {
             val card = LinearLayout(ctx).apply {

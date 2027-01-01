@@ -405,7 +405,7 @@ object JsonParse {
             items += ApprovalItem("leave", item.long("id") ?: 0, nameOf(item),
                 "Izin / Cuti",
                 listOf(range, item.str("reason", "alasan"),
-                    item.str("attachment_name")?.let { "Bukti: $it" })
+                    item.str("attachment_name")?.let { "Ada bukti" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
                 item.str("status"),
                 workflowLabel = workflowLabel(item),
@@ -421,7 +421,7 @@ object JsonParse {
                             app.nezha.absensi.mobile.core.util.Format.timeOf(it) }
                         .ifBlank { null },
                     item.str("reason", "alasan"),
-                    item.str("attachment_name")?.let { "Bukti: $it" })
+                    item.str("attachment_name")?.let { "Ada bukti" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
                 item.str("status"),
                 workflowLabel = workflowLabel(item),
@@ -613,20 +613,16 @@ object JsonParse {
         }
         if (questions.isNotEmpty())
             add("Pertanyaan", "${questions.size} pertanyaan")
-        add("Lampiran", listOfNotNull(attachmentName,
-            fmt.fileSize(attachmentSize).ifBlank { null })
-            .joinToString(" · ").ifBlank { null }
-            ?: if (attachmentUrl != null) "Ada lampiran" else null)
-        add("Bukti pembayaran", listOfNotNull(paymentProofName,
-            fmt.fileSize(paymentProofSize).ifBlank { null })
-            .joinToString(" · ").ifBlank { null }
-            ?: if (paymentProofUrl != null) "Ada bukti pembayaran"
+        // Tanpa nama file/ukuran di tampilan (perintah Dadan
+        // 2027-01-01); berkasnya dibuka lewat tombol
+        // "Buka Lampiran" di sheet detail.
+        add("Lampiran", if (attachmentName != null ||
+            attachmentUrl != null) "Ada lampiran" else null)
+        add("Bukti pembayaran", if (paymentProofName != null ||
+            paymentProofUrl != null) "Ada bukti pembayaran" else null)
+        add("Bukti pengembalian", if (returnAttachmentName != null ||
+            returnAttachmentUrl != null) "Ada bukti pengembalian"
             else null)
-        add("Bukti pengembalian", listOfNotNull(returnAttachmentName,
-            fmt.fileSize(returnAttachmentSize).ifBlank { null })
-            .joinToString(" · ").ifBlank { null }
-            ?: if (returnAttachmentUrl != null)
-                "Ada bukti pengembalian" else null)
         add("Keterangan", o.str("description", "deskripsi", "reason", "alasan",
             "note", "notes", "catatan", "body", "isi", "content", "detail"))
         add("Catatan persetujuan", o.str("approval_note", "decision_note",

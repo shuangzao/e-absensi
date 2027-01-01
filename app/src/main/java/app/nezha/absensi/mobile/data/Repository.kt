@@ -662,7 +662,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
             val input = runCatching {
                 context.contentResolver.openInputStream(uri)
             }.getOrNull() ?: error(
-                "Lampiran ${attachment.name} tidak bisa diakses lagi " +
+                "Lampiran tidak bisa diakses lagi " +
                     "(izin/file hilang). Pilih ulang file-nya.")
             input.use { stream ->
                 val output = java.io.ByteArrayOutputStream()

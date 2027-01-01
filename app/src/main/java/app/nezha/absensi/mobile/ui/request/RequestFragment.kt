@@ -144,7 +144,7 @@ import kotlinx.coroutines.launch
                         RequestRow(RequestAdapter.ICON_LEAVE,
                             Format.leaveTypeLabel(item.type),
                             listOf(range, item.reason,
-                                item.attachmentName?.let { "Bukti: $it" })
+                                item.attachmentName?.let { "Ada bukti" })
                                 .filter { !it.isNullOrBlank() }
                                 .joinToString(" · "),
                             item.status)
@@ -166,7 +166,7 @@ import kotlinx.coroutines.launch
                             "Lembur ${Format.dateShort(item.date)}",
                             "${Format.timeOf(item.startTime)} – ${Format.timeOf(item.endTime)}$hours" +
                                 (item.reason?.let { " · $it" } ?: "") +
-                                (item.attachmentName?.let { " · Bukti: $it" } ?: ""),
+                                (item.attachmentName?.let { " · Ada bukti" } ?: ""),
                             item.status)
                     })
                     showEmpty(ui.data.isEmpty(),

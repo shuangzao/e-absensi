@@ -80,7 +80,7 @@ object Granular {
         val seen = seenKeys.getOrPut(anchor) { mutableSetOf() }
         // Delay berjenjang dibatasi 120ms: item jauh tidak diam
         // membeku lalu muncul terlambat sesudah transisi selesai.
-        if (seen.add(key)) Anim.enter(view, delay.coerceIn(0L, 120L))
+        if (seen.add(key)) Anim.enter(view, delay.coerceIn(0L, 90L))
         else { view.animate().cancel(); view.alpha = 1f; view.translationY = 0f }
     }
 }

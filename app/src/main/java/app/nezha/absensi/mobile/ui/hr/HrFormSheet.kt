@@ -368,58 +368,60 @@ import kotlinx.coroutines.withTimeoutOrNull
         // Fallback kompatibel data lama bila options kosong
         // sebagian: rekan/kantor/divisi/aset/tugas endpoint lama,
         // semuanya paralel dalam satu batas waktu loadOptions.
-        var merged = fresh
+        val base = fresh
+        var merged = base
         supervisorScope {
-            val jobs = mutableListOf<kotlinx.coroutines.Deferred<() -> HrOptions?>>()
-            if (merged.employees.isEmpty()) jobs += async {
+            val jobs = mutableListOf<
+                kotlinx.coroutines.Deferred<HrOptions?>>()
+            if (base.employees.isEmpty()) jobs += async {
                 val colleagues = runCatching { repo.colleagues() }
                     .getOrDefault(emptyList())
-                if (colleagues.isEmpty()) null else ({ merged.copy(
+                if (colleagues.isEmpty()) null else base.copy(
                     employees = colleagues.map { c ->
                         HrOption(id = c.id, value = c.id.toString(),
                             label = c.name,
                             subtitle = listOfNotNull(c.position, c.division,
                                 c.shiftName).joinToString(" · ")
                                 .ifBlank { null })
-                    }) })
+                    })
             }
-            if (merged.offices.isEmpty()) jobs += async {
+            if (base.offices.isEmpty()) jobs += async {
                 val offices = runCatching { repo.offices() }
                     .getOrDefault(emptyList())
-                if (offices.isEmpty()) null else ({ merged.copy(
+                if (offices.isEmpty()) null else base.copy(
                     offices = offices.map { o ->
                         HrOption(id = o.id, value = o.id.toString(),
                             label = o.name, subtitle = o.address)
-                    }) })
+                    })
             }
-            if (merged.divisions.isEmpty()) jobs += async {
+            if (base.divisions.isEmpty()) jobs += async {
                 val divisions = runCatching { repo.hrItems("divisions") }
                     .getOrDefault(emptyList())
-                if (divisions.isEmpty()) null else ({ merged.copy(
+                if (divisions.isEmpty()) null else base.copy(
                     divisions = divisions.filter { it.id > 0 }.map { d ->
                         HrOption(id = d.id, value = d.id.toString(),
                             label = d.title, subtitle = d.subtitle)
-                    }) })
+                    })
             }
-            if (merged.assets.isEmpty() &&
+            if (base.assets.isEmpty() &&
                 feature == HrFeature.ASSETS && assetMode == "borrow") {
                 jobs += async {
                     val assets = runCatching { repo.hrItems("assets") }
                         .getOrDefault(emptyList())
-                    if (assets.isEmpty()) null else ({ merged.copy(
+                    if (assets.isEmpty()) null else base.copy(
                         assets = assets.filter { it.id > 0 }.map { a ->
                             HrOption(id = a.id, value = a.id.toString(),
                                 label = a.title,
                                 subtitle = a.status?.let {
                                     Format.statusLabel(it) })
-                        }) })
+                        })
                 }
             }
-            if (merged.tasks.isEmpty() && feature == HrFeature.PROGRESS) {
+            if (base.tasks.isEmpty() && feature == HrFeature.PROGRESS) {
                 jobs += async {
                     val tasks = runCatching { repo.hrItems("tasks") }
                         .getOrDefault(emptyList())
-                    if (tasks.isEmpty()) null else ({ merged.copy(
+                    if (tasks.isEmpty()) null else base.copy(
                         tasks = tasks.filter { it.id > 0 }.map { t ->
                             HrOption(id = t.id, value = t.id.toString(),
                                 label = t.title,
@@ -427,13 +429,12 @@ import kotlinx.coroutines.withTimeoutOrNull
                                     t.employeeName,
                                     t.status?.let { Format.statusLabel(it) })
                                     .joinToString(" · ").ifBlank { null })
-                        }) })
+                        })
                 }
             }
             // Terapkan hasil fallback satu per satu di atas merged
             // terbaru supaya tidak saling menimpa.
-            jobs.awaitAll().forEach { apply ->
-                val next = apply?.invoke()
+            jobs.awaitAll().forEach { next ->
                 if (next != null) {
                     merged = merged.copy(
                         employees = next.employees.ifEmpty { merged.employees },

@@ -212,7 +212,7 @@ import app.nezha.absensi.mobile.ui.common.userMessage
         })
         if (!message.attachmentUrl.isNullOrBlank()) {
             wrap.addView(TextView(ctx).apply {
-                text = "Lampiran: ${message.attachmentName ?: "berkas"} · Ketuk untuk membuka"
+                text = "Buka Lampiran"
                 setTextAppearance(R.style.Text_Absensi_CaptionStrong)
                 setTextColor(themeColor(R.color.accent))
                 setBackgroundResource(R.drawable.bg_card)
