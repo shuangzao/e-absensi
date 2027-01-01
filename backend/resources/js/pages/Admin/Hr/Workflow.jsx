@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw, Zap } from 'lucide-react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -981,12 +982,15 @@ export default function Workflow() {
             actions={(
                 <span className="row-actions">
                     <Button label="Muat ulang" variant="ghost"
+                        icon={<RefreshCw size={16} aria-hidden="true" />}
                         onClick={() => {
                             definitions.load();
                             instances.load();
                             delegations.load();
                         }} />
-                    <Button label="Jalankan eskalasi jatuh tempo"
+                    <Button label="Jalankan eskalasi"
+                        tooltip="Jalankan eskalasi jatuh tempo"
+                        icon={<Zap size={16} aria-hidden="true" />}
                         variant="primary" isLoading={escalating}
                         onClick={runEscalation} />
                 </span>
@@ -1104,7 +1108,9 @@ export default function Workflow() {
                                 tenggat, delegasi, dan eskalasi.
                             </p>
                         </div>
-                        <Button label="Jalankan eskalasi jatuh tempo"
+                        <Button label="Jalankan eskalasi"
+                            tooltip="Jalankan eskalasi jatuh tempo"
+                            icon={<Zap size={16} aria-hidden="true" />}
                             variant="secondary" isLoading={escalating}
                             onClick={runEscalation} />
                     </div>
@@ -1277,6 +1283,8 @@ export default function Workflow() {
                 onOpenChange={(open) => { if (!open && !busy) setEditing(null); }}
                 side="end"
                 width="min(620px, 100vw)"
+                padding={0}
+                experimental={{ isFullWidthOnMobile: true }}
                 label="Ubah workflow persetujuan"
             >
                 {editing ? (
@@ -1301,7 +1309,7 @@ export default function Workflow() {
                     }
                 }}
                 purpose="form"
-                width="min(520px, 92vw)"
+                width="min(520px, calc(100vw - 24px))"
             >
                 {creatingDelegation ? (
                     <DelegationForm
@@ -1328,7 +1336,7 @@ export default function Workflow() {
                     }
                 }}
                 purpose="form"
-                width="min(480px, 92vw)"
+                width="min(480px, calc(100vw - 24px))"
             >
                 {deletingDelegation ? (
                     <div className="hr-confirm">

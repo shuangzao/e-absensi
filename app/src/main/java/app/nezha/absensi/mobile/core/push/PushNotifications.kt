@@ -25,6 +25,10 @@ object PushNotifications {
     const val CHANNEL_ID = "absensi_push"
     const val EXTRA_PUSH_TYPE = "push_type"
     const val EXTRA_NOTIFICATION_ID = "notification_id"
+    const val EXTRA_TARGET_TYPE = "target_type"
+    const val EXTRA_TARGET_ID = "target_id"
+    const val EXTRA_PUSH_TITLE = "push_title"
+    const val EXTRA_PUSH_BODY = "push_body"
     private const val PREFS = "push"
     private const val KEY_TOKEN = "fcm_token"
 

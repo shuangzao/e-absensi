@@ -71,7 +71,7 @@ function OfficeForm({ office, onDone }) {
                     {Object.values(form.errors).join(' ')}
                 </div>
             ) : null}
-            <div className="row-actions">
+            <div className="row-actions hr-sheet-actions">
                 <Button label={form.processing ? 'Menyimpan...'
                     : office ? 'Simpan' : 'Tambah kantor'}
                     variant="primary" type="submit" isLoading={form.processing} />
@@ -140,6 +140,8 @@ export default function Offices({ offices }) {
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
                 side="end"
                 width="min(560px, 100vw)"
+                padding={0}
+                experimental={{ isFullWidthOnMobile: true }}
                 label={editing === 'new' ? 'Tambah kantor' : 'Ubah kantor'}
             >
                 {editing !== null ? (
@@ -156,7 +158,7 @@ export default function Offices({ offices }) {
             </Drawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
-                purpose="form" width="min(440px, 92vw)">
+                purpose="form" width="min(440px, calc(100vw - 24px))">
                 {deleting ? (
                     <div className="hr-confirm">
                         <h2>Hapus kantor ini?</h2>

@@ -2,11 +2,11 @@ import { router } from '@inertiajs/react';
 import { durationMinutes } from '../../lib/format.js';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { SegmentedControl } from '@astryxdesign/core/SegmentedControl';
-import { SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useState } from 'react';
 import AdminLayout, { StatusBadge, rupiah } from '../../layouts/AdminLayout.jsx';
-import { AttachmentBlock } from '../../components/hr/HrResourcePage.jsx';
+import {
+    AttachmentBlock, ResponsiveSegmented,
+} from '../../components/hr/HrResourcePage.jsx';
 
 // Approval Terpadu: satu halaman untuk absensi luar jam, izin/cuti,
 // lembur (termasuk absen lembur luar jam — bukan menu terpisah),
@@ -161,13 +161,12 @@ export default function Approvals({
         <AdminLayout title="Approval Terpadu"
             sub="Setujui atau tolak absensi luar jam, izin/cuti, lembur (termasuk luar jam kerja), tukar shift, dan ganti wajah. Atasan memutuskan bawahan langsungnya lewat aplikasi; ganti wajah hanya admin.">
             <div className="panel">
-                <SegmentedControl label="Jenis approval" layout="fill"
-                    value={section} onChange={setSection}>
-                    {sections.map(([key, label, count]) => (
-                        <SegmentedControlItem key={key} value={key}
-                            label={count > 0 ? `${label} (${count})` : label} />
-                    ))}
-                </SegmentedControl>
+                <ResponsiveSegmented label="Jenis approval"
+                    options={sections.map(([key, label, count]) => ({
+                        value: key,
+                        label: count > 0 ? `${label} (${count})` : label,
+                    }))}
+                    value={section} onChange={setSection} />
             </div>
 
             {show('attendance') ? (
@@ -314,7 +313,7 @@ export default function Approvals({
 
             <Dialog isOpen={decision !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDecision(null); }}
-                purpose="form" width="min(440px, 92vw)">
+                purpose="form" width="min(440px, calc(100vw - 24px))">
                 {decision ? (
                     <div className="hr-confirm">
                         <h2>{decision.verb === 'approve'

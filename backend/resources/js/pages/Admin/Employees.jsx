@@ -209,7 +209,7 @@ function EditEmployee({ employee, employees, offices, shifts, divisions, onDone 
                     {' '}Form tetap terbuka; perbaiki lalu simpan lagi.
                 </div>
             ) : null}
-            <div className="row-actions">
+            <div className="row-actions hr-sheet-actions">
                 <Button label={form.processing ? 'Menyimpan...' : 'Simpan'}
                     variant="primary" type="submit" isLoading={form.processing} />
                 <Button label="Batal" variant="ghost" isDisabled={form.processing}
@@ -438,6 +438,8 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
                 side="end"
                 width="min(620px, 100vw)"
+                padding={0}
+                experimental={{ isFullWidthOnMobile: true }}
                 label="Ubah karyawan"
             >
                 {editing ? (
@@ -460,7 +462,7 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
             </Drawer>
             <Dialog isOpen={confirm !== null}
                 onOpenChange={(open) => { if (!open && !busy) setConfirm(null); }}
-                purpose="form" width="min(440px, 92vw)">
+                purpose="form" width="min(440px, calc(100vw - 24px))">
                 {confirm ? (
                     <div className="hr-confirm">
                         <h2>{confirm.title}</h2>

@@ -3,6 +3,7 @@ import '@astryxdesign/core/astryx.css';
 import '../css/app.css';
 import { createInertiaApp, http } from '@inertiajs/react';
 import { Theme, defineTheme } from '@astryxdesign/core/theme';
+import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import { createRoot } from 'react-dom/client';
 import { csrfToken, refreshCsrf } from './lib/api.js';
 
@@ -39,6 +40,106 @@ const eAbsensiTheme = defineTheme({
         '--font-family-heading': 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     },
 });
+
+// Bahasa antarmuka panel: Indonesia. Astryx belum mengirim katalog
+// id-ID, jadi teks internal komponen (Required, Select a time,
+// Search…, Clear, Close, Loading, pagination, kalender, menu
+// mobile) diterjemahkan lewat jalur resmi InternationalizationProvider
+// + overrides — bukan modifikasi komponen dan bukan override CSS.
+// Kunci yang tidak tercantum jatuh ke katalog Inggris bawaan, jadi
+// daftar ini mencakup semua komponen yang dipakai panel.
+const ID_OVERRIDES = {
+    id: {
+        '@astryx.field.required': 'Wajib diisi',
+        '@astryx.field.optional': 'Opsional',
+        '@astryx.slider.required': 'Wajib diisi',
+        '@astryx.fileInput.required': 'Wajib diisi',
+        '@astryx.step.optional': 'Opsional',
+        '@astryx.selector.placeholder': 'Pilih…',
+        '@astryx.selector.searchPlaceholder': 'Cari…',
+        '@astryx.selector.searchOptions': 'Cari pilihan',
+        '@astryx.selector.emptySearchResults': 'Tidak ada hasil pencarian',
+        '@astryx.selector.clearLabel': 'Kosongkan {label}',
+        '@astryx.multiSelector.selectPlaceholder': 'Pilih…',
+        '@astryx.multiSelector.searchPlaceholder': 'Cari…',
+        '@astryx.multiSelector.searchOptions': 'Cari pilihan',
+        '@astryx.multiSelector.selectAll': 'Pilih semua',
+        '@astryx.multiSelector.clearAll': 'Kosongkan {label}',
+        '@astryx.multiSelector.emptySearchResults': 'Tidak ada hasil pencarian',
+        '@astryx.multiSelector.selectionCleared': 'Pilihan dikosongkan',
+        '@astryx.typeahead.searchPlaceholder': 'Cari…',
+        '@astryx.typeahead.emptySearchResults': 'Tidak ada hasil pencarian',
+        '@astryx.typeahead.loading': 'Memuat',
+        '@astryx.typeahead.searchResults': 'Hasil pencarian',
+        '@astryx.typeahead.selectionCleared': '{label} dikosongkan',
+        '@astryx.typeahead.clearSelection': 'Kosongkan pilihan',
+        '@astryx.dateInput.placeholder': 'Pilih tanggal',
+        '@astryx.dateInput.dialogLabel': 'Pilih tanggal',
+        '@astryx.dateInput.closeCalendar': 'Tutup kalender',
+        '@astryx.dateInput.toggleCalendarClose': 'Tutup kalender',
+        '@astryx.dateInput.clear': 'Kosongkan {label}',
+        '@astryx.dateInput.doneChoosingMonth': 'Selesai',
+        '@astryx.dateInput.chooseMonthYear': '{monthYear}, pilih bulan dan tahun',
+        '@astryx.dateRangeInput.dialogLabel': 'Pilih rentang tanggal',
+        '@astryx.dateTimeInput.placeholder': 'Pilih tanggal',
+        '@astryx.dateTimeInput.timePlaceholder': 'Pilih jam',
+        '@astryx.dateTimeInput.dialogLabel': 'Pilih tanggal dan jam',
+        '@astryx.timeInput.placeholder': 'Pilih jam',
+        '@astryx.timeInput.clearLabel': 'Kosongkan {label}',
+        '@astryx.calendar.previousMonth': 'Bulan sebelumnya',
+        '@astryx.calendar.nextMonth': 'Bulan berikutnya',
+        '@astryx.calendar.rangeStartAnnounce':
+            'Tanggal mulai {date}. Pilih tanggal selesai.',
+        '@astryx.calendar.rangeClearedAnnounce':
+            'Tanggal mulai {date} dikosongkan. Pilih tanggal mulai.',
+        '@astryx.fileInput.placeholder': 'Pilih berkas',
+        '@astryx.fileInput.placeholderMultiple': 'Pilih berkas',
+        '@astryx.fileInput.dropHint': 'Letakkan berkas di sini',
+        '@astryx.fileInput.clearLabel': 'Kosongkan {label}',
+        '@astryx.textInput.clearLabel': 'Kosongkan {label}',
+        '@astryx.numberInput.clearLabel': 'Kosongkan {label}',
+        '@astryx.inputClearButton.tooltip': 'Kosongkan',
+        '@astryx.token.remove': 'Hapus {label}',
+        '@astryx.button.loading': 'Memuat',
+        '@astryx.spinner.loading': 'Memuat',
+        '@astryx.switch.loading': 'Memuat',
+        '@astryx.dialog.close': 'Tutup',
+        '@astryx.popover.close': 'Tutup popover',
+        '@astryx.alertDialog.cancel': 'Batal',
+        '@astryx.searchField.cancel': 'Batal',
+        '@astryx.dropdownMenu.label': 'Menu',
+        '@astryx.dropdownMenu.back': 'Kembali',
+        '@astryx.dropdownMenu.backTo': 'Kembali ke {parent}',
+        '@astryx.mobileNav.closeNavigation': 'Tutup navigasi',
+        '@astryx.sideNav.heading.openMenu': '{heading}, buka menu',
+        '@astryx.sideNav.heading.dialogLabel': 'Menu navigasi',
+        '@astryx.sideNavItem.submenuLabel': 'Submenu {label}',
+        '@astryx.topNav.heading.openMenu':
+            '{hasHeading, select, true {{heading}, } other {}}Buka menu',
+        '@astryx.topNav.heading.dialogLabel': 'Menu navigasi',
+        '@astryx.pagination.label': 'Navigasi halaman',
+        '@astryx.pagination.previous': 'Ke halaman sebelumnya',
+        '@astryx.pagination.next': 'Ke halaman berikutnya',
+        '@astryx.pagination.previousBy':
+            'Mundur {step, number} {step, plural, one {halaman} other {halaman}}',
+        '@astryx.pagination.nextBy':
+            'Maju {step, number} {step, plural, one {halaman} other {halaman}}',
+        '@astryx.pagination.first': 'Ke halaman pertama',
+        '@astryx.pagination.last': 'Ke halaman terakhir',
+        '@astryx.pagination.goToPage': 'Ke halaman {page, number}',
+        '@astryx.pagination.goToPageInput': 'Ke halaman',
+        '@astryx.pagination.pageLabel': 'Halaman',
+        '@astryx.pagination.pageIndicators': 'Indikator halaman',
+        '@astryx.pagination.itemsPerPage': 'Baris per halaman',
+        '@astryx.pagination.pageOfTotal':
+            'Halaman {current, number} dari {total, number}',
+        '@astryx.pagination.pageAnnounce': 'Halaman {current, number}',
+        '@astryx.appShell.skipToContent': 'Lewati ke konten',
+        '@astryx.appShell.mobileNavigation': 'Navigasi',
+        '@astryx.stepper.previousStep': 'Langkah sebelumnya',
+        '@astryx.stepper.nextStep': 'Langkah berikutnya',
+    },
+};
 
 // CSRF rute web (Inertia): @inertiajs/core membaca cookie
 // XSRF-TOKEN segar pada tiap permintaan dan mengirimnya sebagai
@@ -77,9 +178,12 @@ createInertiaApp({
     },
     setup({ el, App, props }) {
         createRoot(el).render(
-            <Theme theme={eAbsensiTheme} mode="light">
-                <App {...props} />
-            </Theme>,
+            <InternationalizationProvider locale="id-ID"
+                overrides={ID_OVERRIDES}>
+                <Theme theme={eAbsensiTheme} mode="light">
+                    <App {...props} />
+                </Theme>
+            </InternationalizationProvider>,
         );
     },
     progress: { color: '#0b6b4f', delay: 100 },

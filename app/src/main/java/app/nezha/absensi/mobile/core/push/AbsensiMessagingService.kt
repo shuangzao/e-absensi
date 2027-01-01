@@ -52,10 +52,13 @@ class AbsensiMessagingService : FirebaseMessagingService() {
         val body = data["body"] ?: message.notification?.body ?: ""
         val type = data["type"] ?: "system"
         val notificationId = data["notification_id"]?.toLongOrNull()
-        show(title, body, type, notificationId)
+        show(title, app.nezha.absensi.mobile.core.util.Format
+            .humanizeMinutesInText(body), type, notificationId,
+            data["target_type"], data["target_id"]?.toLongOrNull())
     }
 
-    private fun show(title: String, body: String, type: String, id: Long?) {
+    private fun show(title: String, body: String, type: String, id: Long?,
+                     targetType: String? = null, targetId: Long? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 this, Manifest.permission.POST_NOTIFICATIONS
@@ -70,6 +73,10 @@ class AbsensiMessagingService : FirebaseMessagingService() {
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(PushNotifications.EXTRA_PUSH_TYPE, type)
+                putExtra(PushNotifications.EXTRA_PUSH_TITLE, title)
+                putExtra(PushNotifications.EXTRA_PUSH_BODY, body)
+                targetType?.let { putExtra(PushNotifications.EXTRA_TARGET_TYPE, it) }
+                targetId?.let { putExtra(PushNotifications.EXTRA_TARGET_ID, it) }
                 id?.let { putExtra(PushNotifications.EXTRA_NOTIFICATION_ID, it) }
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

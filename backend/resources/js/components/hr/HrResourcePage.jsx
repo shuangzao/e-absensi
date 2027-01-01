@@ -62,6 +62,64 @@ export { serverMessage };
 // unggah XHR, NumberInput, TextInput/TextArea. Tidak ada select
 // native dan tidak ada ketik ID manual di form mana pun.
 
+// Lebar viewport sempit (HP): segmented banyak opsi / label panjang
+// kepotong ("Re… No… Ti… Me…" laporan Dadan 2027-01-01). Komposisi
+// aplikasi saja: di layar sempit opsi dibungkus grid 2 kolom (baris
+// SegmentedControl Astryx apa adanya, nilai yang sama), label utuh.
+// Tanpa override CSS internal Astryx.
+export function useNarrowViewport(maxWidth = 640) {
+    const query = `(max-width: ${maxWidth}px)`;
+    const [narrow, setNarrow] = useState(
+        () => typeof window !== 'undefined'
+            && window.matchMedia(query).matches);
+    useEffect(() => {
+        const mql = window.matchMedia(query);
+        const onChange = (e) => setNarrow(e.matches);
+        setNarrow(mql.matches);
+        mql.addEventListener('change', onChange);
+        return () => mql.removeEventListener('change', onChange);
+    }, [query]);
+    return narrow;
+}
+
+export function ResponsiveSegmented({ label, options, value, onChange }) {
+    const narrow = useNarrowViewport(640);
+    const longest = Math.max(0, ...options.map((o) => String(o.label).length));
+    const total = options.reduce((n, o) => n + String(o.label).length, 0);
+    // Ambang konservatif: 4+ opsi, label >11 karakter, atau total
+    // label panjang tidak muat satu baris di drawer HP 390px ke bawah.
+    const wrap = narrow && options.length > 2
+        && (options.length >= 4 || longest > 11 || total > 30);
+    if (!wrap) {
+        return (
+            <SegmentedControl label={label} layout="fill"
+                value={value} onChange={onChange}>
+                {options.map((o) => (
+                    <SegmentedControlItem key={o.value} value={o.value}
+                        label={o.label} />
+                ))}
+            </SegmentedControl>
+        );
+    }
+    const rows = [];
+    for (let i = 0; i < options.length; i += 2) {
+        rows.push(options.slice(i, i + 2));
+    }
+    return (
+        <div className="hr-segmented-grid" role="group" aria-label={label}>
+            {rows.map((row, i) => (
+                <SegmentedControl key={i} label={label} layout="fill"
+                    value={value} onChange={onChange}>
+                    {row.map((o) => (
+                        <SegmentedControlItem key={o.value} value={o.value}
+                            label={o.label} />
+                    ))}
+                </SegmentedControl>
+            ))}
+        </div>
+    );
+}
+
 const STATUS_VARIANT = {
     pending: 'warning', draft: 'neutral', active: 'success',
     approved: 'success', disetujui: 'success', published: 'success',
@@ -1500,6 +1558,8 @@ export default function HrResourcePage(config) {
                 onOpenChange={(open) => { if (!open && !busy) setSheet(null); }}
                 side="end"
                 width="min(560px, 100vw)"
+                padding={0}
+                experimental={{ isFullWidthOnMobile: true }}
                 label={sheet?.mode === 'detail'
                     ? `Detail ${title}`
                     : `${sheet?.mode === 'edit' ? 'Ubah' : 'Buat'} ${title}`}
@@ -1515,6 +1575,7 @@ export default function HrResourcePage(config) {
                         mode={sheet.mode}
                         busy={busy}
                         serverError={sheetError}
+                        heading={`${sheet.mode === 'edit' ? 'Ubah' : 'Buat'} ${title}`}
                         submitLabel={sheet.mode === 'edit' ? 'Simpan perubahan' : 'Buat data'}
                         onCancel={() => { if (!busy) setSheet(null); }}
                         onSubmit={submitSheet}
@@ -1528,7 +1589,7 @@ export default function HrResourcePage(config) {
                     if (!open && !busy) { setConfirm(null); setNote(''); setConfirmError(''); }
                 }}
                 purpose="form"
-                width="min(480px, 92vw)"
+                width="min(480px, calc(100vw - 24px))"
             >
                 {confirm ? (
                     <ConfirmForm
@@ -2064,18 +2125,13 @@ function FieldInput({ field: f, value, error, initial, onChange }) {
         return (
             <div className="field">
                 <span>{f.label}{f.required ? ' *' : ''}</span>
-                <SegmentedControl
+                <ResponsiveSegmented
                     label={f.label}
-                    layout="fill"
+                    options={options}
                     value={value === null || value === undefined || value === ''
                         ? (options[0]?.value ?? '') : String(value)}
                     onChange={(v) => onChange(v)}
-                >
-                    {options.map((o) => (
-                        <SegmentedControlItem key={o.value} value={o.value}
-                            label={o.label} />
-                    ))}
-                </SegmentedControl>
+                />
                 {f.hint ? <small className="hr-hint">{f.hint}</small> : null}
                 {error ? <small className="hr-field-error" role="alert">{error}</small> : null}
             </div>
@@ -2478,15 +2534,15 @@ function ComponentsEditor({ field: f, value, error, onChange }) {
                         width="100%"
                         onChange={(v) => update(i, { name: v })}
                     />
-                    <SegmentedControl
+                    <ResponsiveSegmented
                         label="Jenis komponen"
-                        layout="fill"
+                        options={[
+                            { value: 'earning', label: 'Pendapatan' },
+                            { value: 'deduction', label: 'Potongan' },
+                        ]}
                         value={c.type === 'deduction' ? 'deduction' : 'earning'}
                         onChange={(v) => update(i, { type: v })}
-                    >
-                        <SegmentedControlItem value="earning" label="Pendapatan" />
-                        <SegmentedControlItem value="deduction" label="Potongan" />
-                    </SegmentedControl>
+                    />
                     <NumberInput
                         label="Nominal (Rp)"
                         value={c.amount === '' || c.amount === null
@@ -2521,7 +2577,7 @@ function ComponentsEditor({ field: f, value, error, onChange }) {
     );
 }
 
-function ResourceForm({ fields, initial, mode, busy, serverError, submitLabel, onCancel, onSubmit }) {
+function ResourceForm({ fields, initial, mode, busy, serverError, heading, submitLabel, onCancel, onSubmit }) {
     const [values, setValues] = useState(() => Object.fromEntries(
         fields.map((f) => [f.name, fieldInitial(f, initial)]),
     ));
@@ -2551,7 +2607,7 @@ function ResourceForm({ fields, initial, mode, busy, serverError, submitLabel, o
 
     return (
         <form className="hr-sheet" onSubmit={submit} noValidate>
-            <h2>{submitLabel}</h2>
+            <h2>{heading ?? submitLabel}</h2>
             {fields
                 .filter((f) => !f.showWhen || f.showWhen(values))
                 .map((f) => (

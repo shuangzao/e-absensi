@@ -450,7 +450,7 @@ export default function EmployeeLifecycle({ employee }) {
                     if (!open && !deleting) setConfirmDelete(null);
                 }}
                 purpose="form"
-                width="min(440px, 92vw)"
+                width="min(440px, calc(100vw - 24px))"
             >
                 {confirmDelete ? (
                     <div className="hr-confirm">

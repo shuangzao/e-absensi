@@ -194,6 +194,8 @@ struct Job {
     title: String,
     body: String,
     kind: String,
+    target_type: Option<String>,
+    target_id: Option<i64>,
 }
 
 /// Jumlah job yang sedang antre/berjalan; penuh = job dibuang.
@@ -208,6 +210,18 @@ static SEMAPHORE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
 /// dalamnya bekerja (thread/runtime terpisah akan kehilangan
 /// konteks itu).
 pub fn dispatch(user_ids: Vec<i64>, title: &str, body: &str, kind: &str) {
+    dispatch_target(user_ids, title, body, kind, None, None);
+}
+
+/// Push dengan target deep link di data payload FCM.
+pub fn dispatch_target(
+    user_ids: Vec<i64>,
+    title: &str,
+    body: &str,
+    kind: &str,
+    target_type: Option<String>,
+    target_id: Option<i64>,
+) {
     if user_ids.is_empty() || !configured() {
         return;
     }
@@ -221,6 +235,8 @@ pub fn dispatch(user_ids: Vec<i64>, title: &str, body: &str, kind: &str) {
         title: title.to_string(),
         body: body.to_string(),
         kind: kind.to_string(),
+        target_type,
+        target_id,
     };
     laravel::task::spawn(async move {
         let semaphore = SEMAPHORE
@@ -264,9 +280,10 @@ async fn process(client: &reqwest::Client, job: Job) {
         let client = client.clone();
         let access_token = access_token.clone();
         let (title, body, kind) = (job.title.clone(), job.body.clone(), job.kind.clone());
+        let (target_type, target_id) = (job.target_type.clone(), job.target_id);
         tasks.spawn(async move {
             let outcome =
-                send_one(&client, cfg, &access_token, &token, &title, &body, &kind).await;
+                send_one(&client, cfg, &access_token, &token, &title, &body, &kind, target_type.as_deref(), target_id).await;
             (user_id, row_id, outcome)
         });
     }
@@ -301,12 +318,26 @@ enum SendOutcome {
     Failed(String),
 }
 
-fn fcm_payload(token: &str, title: &str, body: &str, kind: &str) -> Value {
+fn fcm_payload(
+    token: &str,
+    title: &str,
+    body: &str,
+    kind: &str,
+    target_type: Option<&str>,
+    target_id: Option<i64>,
+) -> Value {
+    let mut data = json!({ "type": kind });
+    if let Some(t) = target_type {
+        data["target_type"] = json!(t);
+    }
+    if let Some(id) = target_id {
+        data["target_id"] = json!(id.to_string());
+    }
     json!({
         "message": {
             "token": token,
             "notification": { "title": title, "body": body },
-            "data": { "type": kind },
+            "data": data,
             "android": { "priority": "HIGH" }
         }
     })
@@ -347,6 +378,8 @@ async fn send_one(
     title: &str,
     body: &str,
     kind: &str,
+    target_type: Option<&str>,
+    target_id: Option<i64>,
 ) -> SendOutcome {
     let url = format!(
         "https://fcm.googleapis.com/v1/projects/{}/messages:send",
@@ -356,7 +389,7 @@ async fn send_one(
         .post(url)
         .bearer_auth(access_token)
         .timeout(Duration::from_secs(5))
-        .json(&fcm_payload(token, title, body, kind))
+        .json(&fcm_payload(token, title, body, kind, target_type, target_id))
         .send()
         .await;
     let response = match response {
@@ -528,7 +561,7 @@ mod tests {
 
     #[test]
     fn payload_fcm_v1() {
-        let p = fcm_payload("tok", "Judul", "Isi", "approval");
+        let p = fcm_payload("tok", "Judul", "Isi", "approval", Some("leave"), Some(7));
         assert_eq!(p["message"]["token"], "tok");
         assert_eq!(p["message"]["notification"]["title"], "Judul");
         assert_eq!(p["message"]["data"]["type"], "approval");

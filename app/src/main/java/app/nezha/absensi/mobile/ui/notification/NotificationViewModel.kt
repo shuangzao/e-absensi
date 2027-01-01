@@ -45,6 +45,19 @@ import kotlinx.coroutines.launch
                     "Gagal memperbarui notifikasi: ${e.userMessage()}"
             }
     }
+    /** Tandai satu notifikasi terbaca saat dibuka (optimistic). */
+    fun markOneRead(item: AppNotification) {
+        if (item.read || item.id <= 0) return
+        (_state.value as? UiState.Success)?.let { ui ->
+            _state.value = UiState.Success(ui.data.map {
+                if (it.id == item.id) it.copy(read = true) else it
+            })
+        }
+        viewModelScope.launch {
+            runCatching { repo.markNotificationRead(item.id) }
+                .onFailure { refresh() }
+        }
+    }
     fun markAllRead(onDone: () -> Unit) {
         if (_busy.value) return
         _busy.value = true

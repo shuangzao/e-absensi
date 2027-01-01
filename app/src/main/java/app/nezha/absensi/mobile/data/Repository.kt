@@ -474,6 +474,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
     private fun parseNotifications(root: JsonElement) =
         JsonParse.array(root, "notifications", "data").map { JsonParse.notification(it) }
     suspend fun markNotificationsRead() { api.markNotificationsRead() }
+    suspend fun markNotificationRead(id: Long) {
+        if (id <= 0) return
+        api.markNotificationsRead(com.google.gson.JsonObject().apply {
+            addProperty("id", id)
+        })
+    }
 
     // ---- kalender libur ----
     suspend fun holidays(month: String): List<Holiday> {

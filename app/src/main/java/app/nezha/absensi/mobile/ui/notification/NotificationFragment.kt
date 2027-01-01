@@ -26,15 +26,11 @@ import kotlinx.coroutines.launch
     private val binding get() = _binding!!
     private val viewModel: NotificationViewModel by viewModels()
     private val adapter = NotificationAdapter { item ->
-        // Klik notifikasi tukar shift -> halaman tukar shift (tombol
-        // Terima/Tolak rekan ada di daftar + detailnya).
-        if (item.type == "registration_approved")
-            (activity as? app.nezha.absensi.mobile.ui.MainActivity)
-                ?.selectTabPublic(4)
-        else if (item.type?.contains("swap") == true ||
-            item.title.contains("tukar shift", ignoreCase = true))
-            (activity as? app.nezha.absensi.mobile.ui.MainActivity)
-                ?.openShiftSwaps()
+        // Klik notifikasi membuka konteks tujuannya langsung
+        // (detail pengajuan/absensi/HR), ditandai terbaca.
+        viewModel.markOneRead(item)
+        (activity as? app.nezha.absensi.mobile.ui.MainActivity)
+            ?.openNotification(item)
     }
     private var shimmer: android.animation.ObjectAnimator? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {

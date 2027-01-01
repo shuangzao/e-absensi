@@ -325,7 +325,7 @@ check('kantor/shift/libur/pengaturan input Astryx (slider/time/date/upload surat
     && read('resources/js/pages/Admin/Holidays.jsx').includes('mode="dropzone"')
     && read('resources/js/pages/Admin/Settings.jsx').includes('@astryxdesign/core/NumberInput'));
 check('approval terpadu segmented + konfirmasi + lampiran, tanpa hash mentah',
-    read('resources/js/pages/Admin/Approvals.jsx').includes('SegmentedControl')
+    read('resources/js/pages/Admin/Approvals.jsx').includes('ResponsiveSegmented')
     && read('resources/js/pages/Admin/Approvals.jsx').includes('AttachmentBlock')
     && !read('resources/js/pages/Admin/Approvals.jsx').includes('_hash'));
 
@@ -486,6 +486,29 @@ check('CSS responsif HP/tablet + tabel kartu berlabel + reduced motion',
 check('tanpa override internal Astryx di CSS aplikasi',
     !/astryx/i.test(appCss.replace(/\/\*[\s\S]*?\*\//g, ''))
     && !/\[data-astryx/.test(appCss));
+
+// Mobile drawer/form/header 2027-01-01 (laporan Dadan): segmented
+// membungkus grid 2 kolom, drawer lebar penuh HP, aksi halaman di
+// baris judul (bukan TopNav), teks internal Astryx bahasa Indonesia
+// lewat InternationalizationProvider resmi.
+check('segmented responsif grid 2 kolom di layar sempit (label tidak kepotong)',
+    engine.includes('ResponsiveSegmented')
+    && engine.includes('useNarrowViewport')
+    && engine.includes('hr-segmented-grid')
+    && appCss.includes('.hr-segmented-grid'));
+check('drawer lebar penuh mobile + padding sheet tunggal',
+    allJs.filter(([, src]) => src.includes('<Drawer'))
+        .every(([, src]) => src.includes('isFullWidthOnMobile')
+            && src.includes('padding={0}')));
+check('aksi halaman di baris judul, bukan endContent TopNav',
+    layout.includes('hr-page-actions')
+    && !layout.includes('endContent={actions'));
+check('teks internal Astryx bahasa Indonesia via i18n overrides resmi',
+    appJsx.includes('InternationalizationProvider')
+    && appJsx.includes('locale="id-ID"')
+    && appJsx.includes("'@astryx.field.required': 'Wajib diisi'")
+    && appJsx.includes("'@astryx.timeInput.placeholder': 'Pilih jam'")
+    && appJsx.includes("'@astryx.dateTimeInput.timePlaceholder': 'Pilih jam'"));
 
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

@@ -86,12 +86,31 @@ async fn seed_admin() {
 /// Buat notifikasi dalam aplikasi + antrekan push FCM
 /// (non-blocking; belum dikonfigurasi = langsung kembali).
 pub async fn notify(user_id: i64, title: &str, body: &str, kind: &str) {
-    if notifications::insert_notification(user_id, title, body, kind).await {
-        crate::services::push::dispatch(
+    notify_target(user_id, title, body, kind, None, None).await;
+}
+
+/// Notifikasi dengan target deep link: payload push dan daftar
+/// in-app sama-sama membawa target_type+target_id.
+pub async fn notify_target(
+    user_id: i64,
+    title: &str,
+    body: &str,
+    kind: &str,
+    target_type: Option<&str>,
+    target_id: Option<i64>,
+) {
+    if notifications::insert_notification_target(
+        user_id, title, body, kind, target_type, target_id,
+    )
+    .await
+    {
+        crate::services::push::dispatch_target(
             vec![user_id],
             title,
             body,
             notifications::notification_type(kind),
+            target_type.map(str::to_string),
+            target_id,
         );
     }
 }

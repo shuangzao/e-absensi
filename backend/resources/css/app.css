@@ -107,9 +107,24 @@ button:focus-visible,
     color: var(--muted); margin: 7px 0 0; max-width: 72ch;
     overflow-wrap: anywhere;
 }
+/* Baris judul + aksi halaman: desktop sejajar kanan, HP menumpuk
+   di bawah judul dan membungkus — tidak pernah menimpa judul/
+   hamburger (aksi tidak lagi di TopNav, laporan Dadan 2027-01-01). */
+.hr-page-head-row {
+    display: flex; flex-wrap: wrap; gap: 12px 18px;
+    align-items: flex-start; justify-content: space-between;
+}
+.hr-page-head-text { flex: 1 1 320px; min-width: min(320px, 100%); }
+.hr-page-actions {
+    flex: 0 1 auto; min-width: 0; max-width: 100%;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    justify-content: flex-end; padding-top: 2px;
+}
 .hr-topnav-title {
     font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em;
     color: var(--ink-950);
+    display: block; max-width: 62vw;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
 /* Identitas pengguna di kaki sidenav (markup aplikasi). */
@@ -356,13 +371,31 @@ form.grid {
 
 /* ---------- Sheet / drawer / detail ---------- */
 
-.hr-sheet { display: grid; gap: 16px; padding: 24px; overflow-y: auto; }
+/* Drawer dirender padding={0} + lebar penuh di mobile (prop resmi
+   Astryx), jadi .hr-sheet satu-satunya sumber padding sheet:
+   konsisten, tidak dobel sempit. */
+.hr-sheet { display: grid; gap: 16px; padding: 26px 28px 28px; min-width: 0; }
 .hr-sheet h2 {
     margin: 0; font-size: 20px; line-height: 1.25; font-weight: 800;
     letter-spacing: -0.02em; color: var(--ink-950);
     overflow-wrap: anywhere;
 }
-.hr-sheet-actions { justify-content: flex-end; padding-top: 8px; }
+.hr-sheet > * { min-width: 0; max-width: 100%; }
+/* Aksi simpan/batal menempel di kaki sheet saat form panjang
+   digulir, dengan latar permukaan agar tidak tertutup isian. */
+.hr-sheet-actions {
+    grid-column: 1 / -1;
+    position: sticky; bottom: 0; z-index: 2;
+    justify-content: flex-end;
+    margin: 4px -28px -28px; padding: 14px 28px 18px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+}
+/* Segmented yang membungkus jadi grid 2 kolom di layar sempit
+   (komposisi aplikasi: dua baris SegmentedControl Astryx apa
+   adanya, label utuh tidak kepotong). */
+.hr-segmented-grid { display: grid; gap: 8px; min-width: 0; }
+.hr-segmented-grid > * { min-width: 0; max-width: 100%; }
 .hr-detail { display: grid; gap: 0; margin: 0; }
 .hr-detail > div {
     display: grid; grid-template-columns: 168px 1fr; gap: 14px;
@@ -383,7 +416,8 @@ form.grid {
     font-size: 15px; line-height: 1.65;
 }
 .hr-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 8px 0 0; }
-.hr-confirm { display: grid; gap: 14px; padding: 8px; }
+.hr-confirm { display: grid; gap: 14px; padding: 4px 2px; min-width: 0; }
+.hr-confirm > * { min-width: 0; max-width: 100%; }
 .hr-confirm h2 { margin: 0; font-size: 18px; letter-spacing: -0.015em; }
 .hr-confirm p { margin: 0; color: var(--muted); }
 .hr-confirm-actions { justify-content: flex-end; }
@@ -548,8 +582,16 @@ form.grid {
 @media (max-width: 760px) {
     .hr-main > * { margin-inline: 14px; }
     .hr-main > *:last-child { margin-bottom: 22px; }
-    .hr-page-head { padding-top: 20px; margin-bottom: 16px; }
+    .hr-page-head { padding-top: 18px; margin-bottom: 16px; }
     .hr-page-head h1 { font-size: 23px; }
+    .hr-page-head .sub { font-size: 14px; }
+    .hr-page-head-row { gap: 12px; }
+    .hr-page-head-text { flex-basis: 100%; }
+    /* Aksi utama HP: baris sendiri di bawah judul, tombol ukuran
+       wajar membungkus — bukan raksasa selebar layar, bukan
+       menimpa judul. */
+    .hr-page-actions { justify-content: flex-start; padding-top: 0; }
+    .hr-breadcrumb { font-size: 12px; row-gap: 2px; }
     .panel { padding: 16px; border-radius: var(--radius); }
     .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .stat-card { padding: 14px; }
@@ -558,7 +600,18 @@ form.grid {
     .hr-filter { flex: 1 1 100%; }
     .hr-search { min-width: 0; flex: 1 1 100%; }
     .hr-detail > div { grid-template-columns: 1fr; gap: 2px; padding: 9px 0; }
-    .hr-sheet { padding: 18px; }
+    .hr-sheet { padding: 20px 18px 22px; gap: 15px; }
+    .hr-sheet h2 { font-size: 19px; }
+    .hr-sheet-actions {
+        margin: 2px -18px -22px; padding: 12px 18px 16px;
+        justify-content: stretch;
+    }
+    /* Batal + simpan berbagi lebar kaki sheet: target sentuh besar,
+       label utuh, tidak tertutup isian. */
+    .hr-sheet-actions > * { flex: 1 1 0; min-width: 0; }
+    .hr-confirm-actions { justify-content: stretch; }
+    .hr-confirm-actions > * { flex: 1 1 0; min-width: 0; }
+    .row-actions { row-gap: 8px; }
     .hr-toast-stack { right: 12px; left: 12px; bottom: 12px; }
     .hr-toast { max-width: none; }
 
@@ -606,6 +659,9 @@ form.grid {
 }
 
 @media (max-width: 480px) {
+    .hr-main > * { margin-inline: 12px; }
+    .panel { padding: 14px; }
+    form.grid, .lc-form-grid { grid-template-columns: 1fr; }
     .hr-period-grid { grid-template-columns: 1fr; }
     .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hr-pagination { justify-content: center; text-align: center; }

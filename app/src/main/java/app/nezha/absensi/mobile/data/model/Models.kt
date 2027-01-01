@@ -114,7 +114,9 @@ data class MonthlyReport(
 data class AppNotification(
     val id: Long = 0, val title: String = "", val body: String = "",
     val createdAt: String? = null, val read: Boolean = false,
-    val type: String? = null
+    val type: String? = null,
+    /** Target deep link dari server: jenis + id baris tujuan. */
+    val targetType: String? = null, val targetId: Long? = null
 )
 
 /** Status pendaftaran wajah dari GET api/face/status. */

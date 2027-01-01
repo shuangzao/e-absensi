@@ -163,11 +163,13 @@ pub async fn create_leave(request: Request) -> Response {
                 .map(|(a, b)| b.3 - a.3 + 1);
             let workflow =
                 crate::application::workflow::start("leave", id, user_id, None, days).await;
-            db::notify(
+            db::notify_target(
                 user_id,
                 "Pengajuan terkirim",
                 &format!("Pengajuan {kind} {start} s.d. {end} menunggu persetujuan."),
                 "leave",
+                Some("leave"),
+                Some(id),
             )
             .await;
             notifications::notify_approvers(

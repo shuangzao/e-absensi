@@ -57,6 +57,9 @@ import kotlinx.coroutines.withContext
         get() = HrFeature.byKey(arguments?.getString(ARG_FEATURE))
             ?: HrFeature.WFH
     private var items: List<HrItem> = emptyList()
+    private var targetOpened = false
+    private val targetId: Long?
+        get() = arguments?.getLong(ARG_TARGET_ID, 0L)?.takeIf { it > 0 }
     private var loadedOnce = false
     /** Sesi lembur aktif saya (null = belum mulai). */
     private var activeOvertime: HrItem? = null
@@ -190,6 +193,7 @@ import kotlinx.coroutines.withContext
                     items = fresh; loadedOnce = true
                     updateAddButton()
                     render()
+                    openTargetIfNeeded()
                 }
                 .onFailure { e ->
                     if (_binding == null) return@onFailure
@@ -232,18 +236,24 @@ import kotlinx.coroutines.withContext
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            foreground = ctx.obtainStyledAttributes(
+                intArrayOf(android.R.attr.selectableItemBackground))
+                .let { val d = it.getDrawable(0); it.recycle(); d }
+            clipToOutline = true
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            minimumHeight = dp(72)
             isClickable = true; isFocusable = true
             contentDescription = item.title
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(12)
+                bottomMargin = dp(10)
             }
         }
         card.addView(ImageView(ctx).apply {
-            setImageResource(feature.icon)
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+            setImageResource(app.nezha.absensi.mobile.ui.common.ListCards
+                .categoryIcon(item.title, item.fields, feature.icon))
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
             contentDescription = null
         })
         val texts = LinearLayout(ctx).apply {
@@ -253,82 +263,90 @@ import kotlinx.coroutines.withContext
                 marginStart = dp(12)
             }
         }
-        texts.addView(TextView(ctx).apply {
+        // Baris judul: judul satu baris ellipsis + satu pill status.
+        val titleRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(ctx).apply {
             text = item.title
             setTextAppearance(R.style.Text_Absensi_BodyStrong)
             setTextColor(themeColor(R.color.text))
             setTypeface(typeface, Typeface.BOLD)
-            maxLines = 2
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        if (!item.status.isNullOrBlank()) titleRow.addView(
+            app.nezha.absensi.mobile.ui.common.ListCards
+                .statusPill(ctx, item.status))
+        texts.addView(titleRow)
+        // Subjudul satu baris: nama · tanggal, tidak membungkus aneh.
         val sub = listOfNotNull(
             item.employeeName?.takeIf { it.isNotBlank() },
-            item.holderName?.takeIf { it.isNotBlank() }
-                ?.let { "Dipinjam $it" },
-            item.subtitle?.takeIf { it.isNotBlank() },
-            item.attachmentName?.takeIf { it.isNotBlank() }
-                ?.let { "Ada lampiran" },
             item.createdAt?.let { Format.dateShort(it) }
         ).joinToString(" · ")
         if (sub.isNotBlank()) texts.addView(TextView(ctx).apply {
             text = sub
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
-            maxLines = 2
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) }
         })
-        // Label tahap alur bertingkat tampil di daftar, mis.
-        // "Tahap 1 dari 2 · Menunggu Atasan (Supervisor)".
-        if (!item.workflowLabel.isNullOrBlank()) texts.addView(TextView(ctx).apply {
-            text = item.workflowLabel
-            setTextAppearance(R.style.Text_Absensi_CaptionStrong)
-            setTextColor(themeColor(R.color.amber))
-            maxLines = 2
+        // Meta satu baris muted: keterangan item/peminjam/lampiran.
+        val meta = listOfNotNull(
+            item.holderName?.takeIf { it.isNotBlank() }
+                ?.let { "Dipinjam $it" },
+            item.subtitle?.takeIf { it.isNotBlank() },
+            item.attachmentName?.takeIf { it.isNotBlank() }
+                ?.let { "Ada lampiran" }
+        ).joinToString(" · ")
+        if (meta.isNotBlank()) texts.addView(TextView(ctx).apply {
+            text = meta
+            setTextAppearance(R.style.Text_Absensi_Caption)
+            setTextColor(themeColor(R.color.muted))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
         })
-        // Jejak persetujuan tampil langsung di daftar, bukan cuma detail.
-        if (!item.approvalTrail.isNullOrBlank()) texts.addView(TextView(ctx).apply {
-            text = item.approvalTrail
-            setTextAppearance(R.style.Text_Absensi_CaptionStrong)
-            setTextColor(themeColor(
-                if (item.status?.lowercase() in setOf("rejected", "ditolak"))
-                    R.color.live else R.color.green))
-            maxLines = 2
+        // Tahap alur / jejak keputusan: teks kecil muted satu baris,
+        // status tidak didobel (sudah ada pill di baris judul).
+        val trail = item.workflowLabel?.takeIf { it.isNotBlank() }
+            ?: app.nezha.absensi.mobile.ui.common.ListCards
+                .decisionLine(item.approvalTrail)
+        if (!trail.isNullOrBlank()) texts.addView(TextView(ctx).apply {
+            text = trail
+            setTextAppearance(R.style.Text_Absensi_Caption)
+            setTextColor(themeColor(R.color.faint))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
         })
         card.addView(texts)
-        if (!item.status.isNullOrBlank()) {
-            card.addView(TextView(ctx).apply {
-                text = Format.statusLabel(item.status)
-                setTextAppearance(R.style.Text_Absensi_MicroStrong)
-                setTextColor(themeColor(when (item.status.lowercase()) {
-                    "approved", "disetujui", "paid", "dibayar", "completed",
-                    "selesai", "active", "aktif" -> R.color.green
-                    "rejected", "ditolak" -> R.color.live
-                    "pending", "menunggu", "waiting", "pending_approval" ->
-                        R.color.amber
-                    else -> R.color.muted
-                }))
-                setBackgroundResource(R.drawable.bg_chip)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(10)
-                }
-            })
-        }
         card.setOnClickListener {
             Anim.press(it); openDetail(item)
         }
         return card
+    }
+
+    /** Deep link notifikasi: buka detail target, fallback jelas. */
+    private fun openTargetIfNeeded() {
+        val id = targetId ?: return
+        if (targetOpened) return
+        targetOpened = true
+        val item = items.firstOrNull { it.id == id }
+        if (item != null) openDetail(item)
+        else if (_binding != null) AppToast.show(binding.root,
+            "Data tujuan notifikasi tidak ditemukan atau sudah tidak bisa diakses",
+            success = false)
     }
 
     private fun openForm(survey: HrItem? = null,
@@ -597,9 +615,14 @@ import kotlinx.coroutines.withContext
 
     companion object {
         private const val ARG_FEATURE = "hr_feature"
-        fun newInstance(feature: HrFeature): HrListFragment =
+        private const val ARG_TARGET_ID = "hr_target_id"
+        fun newInstance(feature: HrFeature,
+                        targetId: Long? = null): HrListFragment =
             HrListFragment().apply {
-                arguments = Bundle().apply { putString(ARG_FEATURE, feature.key) }
+                arguments = Bundle().apply {
+                    putString(ARG_FEATURE, feature.key)
+                    targetId?.let { putLong(ARG_TARGET_ID, it) }
+                }
             }
     }
 }

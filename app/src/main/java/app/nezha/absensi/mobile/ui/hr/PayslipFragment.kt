@@ -214,6 +214,8 @@ import kotlinx.coroutines.withContext
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.bg_card)
             setPadding(dp(14), dp(14), dp(14), dp(14))
+            minimumHeight = dp(72)
+            clipToOutline = true
             isClickable = true; isFocusable = true
             contentDescription =
                 "Slip gaji ${Format.periodLabel(slip.period)} terkunci"
@@ -225,7 +227,7 @@ import kotlinx.coroutines.withContext
         }
         card.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic3d_payslip)
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
             contentDescription = null
         })
         val texts = LinearLayout(ctx).apply {
@@ -241,21 +243,26 @@ import kotlinx.coroutines.withContext
             setTextColor(themeColor(R.color.text))
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
         texts.addView(TextView(ctx).apply {
             text = listOfNotNull(
                 slip.employeeName?.takeIf { it.isNotBlank() },
-                slip.status?.let { Format.statusLabel(it) },
                 slip.payDate?.let { "Bayar ${Format.dateShort(it)}" },
                 slip.attachmentName?.let { "Ada lampiran" }
             ).joinToString(" · ").ifBlank { "Terkunci" }
             setTextAppearance(R.style.Text_Absensi_Caption)
             setTextColor(themeColor(R.color.muted))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) }
         })
         card.addView(texts)
+        if (!slip.status.isNullOrBlank()) card.addView(
+            app.nezha.absensi.mobile.ui.common.ListCards
+                .statusPill(ctx, slip.status))
         card.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_lock)
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {

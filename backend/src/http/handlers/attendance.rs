@@ -219,7 +219,7 @@ pub(crate) async fn do_check_in(
             } else {
                 format!("Absen masuk tercatat pukul {} WIB.", moment.hms)
             };
-            db::notify(
+            db::notify_target(
                 user_id,
                 if outside_kind.is_some() {
                     "Absen masuk menunggu persetujuan"
@@ -228,6 +228,8 @@ pub(crate) async fn do_check_in(
                 },
                 &note,
                 "attendance",
+                Some("attendance"),
+                Some(id),
             )
             .await;
             if outside_kind.is_some() {
@@ -432,7 +434,7 @@ pub(crate) async fn do_check_out(
         },
     )
     .await;
-    db::notify(
+    db::notify_target(
         user_id,
         if approval_status == "pending" {
             "Absen pulang menunggu persetujuan"
@@ -450,6 +452,8 @@ pub(crate) async fn do_check_out(
             }
         ),
         "attendance",
+        Some("attendance"),
+        Some(row.id),
     )
     .await;
     if approval_status == "pending" {

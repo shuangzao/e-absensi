@@ -34,6 +34,12 @@ class RequestAdapter : RecyclerView.Adapter<RequestAdapter.Holder>() {
         holder.binding.title.text = item.title
         holder.binding.subtitle.text = item.subtitle
         holder.binding.status.text = Format.statusLabel(item.status)
+        holder.binding.status.visibility =
+            if (item.status.isNullOrBlank()) android.view.View.GONE
+            else android.view.View.VISIBLE
+        if (!item.status.isNullOrBlank())
+            app.nezha.absensi.mobile.ui.common.ListCards
+                .applyStatusPill(holder.binding.status, item.status)
         Granular.enterIfNew(
             holder.binding.root.parent as? android.view.View
                 ?: holder.binding.root,

@@ -233,10 +233,14 @@ export default function AdminLayout({ title, sub, actions, children }) {
             variant="section"
             sideNav={sideNav}
             topNav={(
+                /* Topbar hanya hamburger + judul ringkas. Aksi halaman
+                   TIDAK di endContent TopNav: tombol panjang (mis.
+                   "Jalankan eskalasi jatuh tempo") menimpa judul di HP
+                   (laporan Dadan 2027-01-01). Aksi dirender di baris
+                   judul halaman di bawah, membungkus rapi di mobile. */
                 <TopNav
                     label="Panel Admin E-Absensi"
                     heading={<strong className="hr-topnav-title">{title}</strong>}
-                    endContent={actions ?? null}
                 />
             )}
             mobileNav={{ breakpoint: 'md' }}
@@ -250,8 +254,15 @@ export default function AdminLayout({ title, sub, actions, children }) {
                         <span className="sep" aria-hidden="true">/</span>
                         <span className="here" aria-current="page">{title}</span>
                     </nav>
-                    <h1>{title}</h1>
-                    {sub ? <p className="sub">{sub}</p> : null}
+                    <div className="hr-page-head-row">
+                        <div className="hr-page-head-text">
+                            <h1>{title}</h1>
+                            {sub ? <p className="sub">{sub}</p> : null}
+                        </div>
+                        {actions ? (
+                            <div className="hr-page-actions">{actions}</div>
+                        ) : null}
+                    </div>
                 </div>
                 {typeof toast === 'string' && toast ? (
                     <div className="toast" role="status">{toast}</div>

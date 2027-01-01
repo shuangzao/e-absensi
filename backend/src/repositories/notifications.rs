@@ -23,14 +23,17 @@ pub fn notification_type(kind: &str) -> &'static str {
         "registration" => "registration",
         "registration_approved" => "registration_approved",
         "registration_rejected" => "registration_rejected",
+        "chat" => "chat",
+        "payslip" => "payslip",
+        "hr" => "hr",
         _ => "system",
     }
 }
 
-const CONTRACT_TYPES: [&str; 10] = [
+const CONTRACT_TYPES: [&str; 13] = [
     "attendance", "leave", "overtime", "shift_swap", "face",
     "approval", "system", "registration", "registration_approved",
-    "registration_rejected",
+    "registration_rejected", "chat", "payslip", "hr",
 ];
 
 /// Buat satu notifikasi; true bila tersimpan (push FCM hanya
@@ -41,6 +44,19 @@ pub async fn insert_notification(
     body: &str,
     kind: &str,
 ) -> bool {
+    insert_notification_target(user_id, title, body, kind, None, None).await
+}
+
+/// Sama, dengan target deep link (jenis + id baris tujuan) supaya
+/// klik notifikasi membuka detail konteksnya langsung.
+pub async fn insert_notification_target(
+    user_id: i64,
+    title: &str,
+    body: &str,
+    kind: &str,
+    target_type: Option<&str>,
+    target_id: Option<i64>,
+) -> bool {
     let now = now_string();
     db::table("notifications")
         .insert(values! {
@@ -48,6 +64,8 @@ pub async fn insert_notification(
             title: title,
             body: body,
             "type": notification_type(kind),
+            target_type: target_type,
+            target_id: target_id,
             created_at: now.clone(),
             updated_at: now,
         })
@@ -94,9 +112,11 @@ pub async fn list_notifications(user_id: i64) -> (Vec<Value>, i64) {
         kind: String,
         is_read: i64,
         created_at: Option<String>,
+        target_type: Option<String>,
+        target_id: Option<i64>,
     }
     let items = db::table("notifications")
-        .select(["id", "title", "body", "type", "is_read", "created_at"])
+        .select(["id", "title", "body", "type", "is_read", "created_at", "target_type", "target_id"])
         .filter(col("user_id").eq(user_id))
         .order_by(col("id").desc())
         .limit(100)
@@ -109,7 +129,8 @@ pub async fn list_notifications(user_id: i64) -> (Vec<Value>, i64) {
                 "id": r.id, "title": r.title,
                 "body": r.body, "type": notification_type(&r.kind),
                 "is_read": r.is_read == 1, "read": r.is_read == 1,
-                "created_at": r.created_at
+                "created_at": r.created_at,
+                "target_type": r.target_type, "target_id": r.target_id
             })
         })
         .collect();

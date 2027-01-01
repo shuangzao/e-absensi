@@ -37,6 +37,7 @@ object ActionRows {
         }
         row.status.isVisible = !status.isNullOrBlank()
         row.status.text = status
+        if (!status.isNullOrBlank()) ListCards.applyStatusPill(row.status, status)
         val hasActions = onApprove != null || onReject != null
         row.actions.isVisible = hasActions
         if (hasActions) {

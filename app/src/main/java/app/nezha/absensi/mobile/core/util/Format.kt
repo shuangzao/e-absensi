@@ -3,10 +3,13 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 /** Format tanggal/jam/rupiah Bahasa Indonesia untuk seluruh layar. */
 object Format {
     private val idLocale = Locale("id", "ID")
+    /** Zona tampilan aplikasi: WIB, konsisten dengan teks server. */
+    val wib: TimeZone = TimeZone.getTimeZone("Asia/Jakarta")
     fun rupiah(value: Double?): String {
         if (value == null) return "–"
         val nf = NumberFormat.getCurrencyInstance(idLocale)
@@ -31,17 +34,17 @@ object Format {
     fun dateLong(iso: String?): String {
         // Nilai tak terbaca tidak ditampilkan mentah (metadata bocor).
         val cal = parseDate(iso) ?: return "–"
-        return SimpleDateFormat("EEEE, d MMM yyyy", idLocale).format(cal.time)
+        return SimpleDateFormat("EEEE, d MMM yyyy", idLocale).apply { timeZone = wib }.format(cal.time)
     }
     fun dateShort(iso: String?): String {
         val cal = parseDate(iso) ?: return "–"
-        return SimpleDateFormat("d MMM yyyy", idLocale).format(cal.time)
+        return SimpleDateFormat("d MMM yyyy", idLocale).apply { timeZone = wib }.format(cal.time)
     }
     /** "2026-12-31T10:00:00+07:00" -> "31 Des 2026 · 10:00". */
     fun dateTimeShort(value: String?): String {
         val cal = parseDate(value) ?: return "–"
         val hasTime = value?.contains(':') == true
-        val date = SimpleDateFormat("d MMM yyyy", idLocale).format(cal.time)
+        val date = SimpleDateFormat("d MMM yyyy", idLocale).apply { timeZone = wib }.format(cal.time)
         return if (hasTime) "$date · ${timeOf(value)}" else date
     }
     /** Periode slip "2026-12" -> "Desember 2026"; teks bebas diteruskan. */
@@ -70,6 +73,32 @@ object Format {
         val m = Regex("(\\d{2}):(\\d{2})").find(value) ?: return value
         return m.value
     }
+    /**
+     * Timestamp notifikasi: created_at server adalah UTC naive
+     * (now_utc_string), jadi "2027-01-01 06:52:02" tampil
+     * "1 Jan 2027 · 13:52" WIB — cocok dengan isi notifikasinya.
+     * Beda dengan check_in_at yang memang WIB naive.
+     */
+    fun notificationDateTime(value: String?): String {
+        if (value.isNullOrBlank()) return "–"
+        val v = value.trim().replace(' ', 'T')
+        val hasOffset = v.endsWith("Z") || v.endsWith("z") ||
+            Regex("[+-]\\d{2}:?\\d{2}$").containsMatchIn(v)
+        val ms = epochMillis(if (hasOffset || !v.contains(':')) v else "${v}Z")
+            ?: return dateTimeShort(value)
+        val date = java.util.Date(ms)
+        val d = SimpleDateFormat("d MMM yyyy", idLocale)
+            .apply { timeZone = wib }.format(date)
+        val t = SimpleDateFormat("HH:mm", idLocale)
+            .apply { timeZone = wib }.format(date)
+        return "$d · $t"
+    }
+    /** Teks lama "telat 337 menit" -> "telat 5 jam 37 menit". */
+    fun humanizeMinutesInText(text: String): String =
+        Regex("(\\d+)\\s+menit").replace(text) { m ->
+            val minutes = m.groupValues[1].toLongOrNull() ?: 0L
+            if (minutes >= 60) duration(minutes) else m.value
+        }
     fun parseDate(value: String?): Calendar? =
         epochMillis(value)?.let { ms ->
             Calendar.getInstance().apply { timeInMillis = ms }

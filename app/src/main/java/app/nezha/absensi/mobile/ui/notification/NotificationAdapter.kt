@@ -36,11 +36,9 @@ class NotificationAdapter(
         holder.binding.icon.setImageResource(
             NotificationIcons.inApp(item.type, item.title))
         holder.binding.title.text = item.title
-        holder.binding.body.text = item.body
+        holder.binding.body.text = Format.humanizeMinutesInText(item.body)
         holder.binding.body.isVisible = item.body.isNotBlank()
-        holder.binding.time.text =
-            listOf(Format.dateShort(item.createdAt), Format.timeOf(item.createdAt))
-                .filter { it != "–" && it != "––:––" }.joinToString(" · ")
+        holder.binding.time.text = Format.notificationDateTime(item.createdAt)
         holder.binding.unreadDot.isVisible = !item.read
         holder.binding.root.setOnClickListener { Anim.press(it); onClick(item) }
         Granular.enterIfNew(

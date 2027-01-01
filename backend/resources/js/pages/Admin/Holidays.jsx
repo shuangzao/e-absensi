@@ -134,7 +134,7 @@ function HolidayForm({ holiday, onDone }) {
                     {Object.values(form.errors).join(' ')}
                 </div>
             ) : null}
-            <div className="row-actions">
+            <div className="row-actions hr-sheet-actions">
                 <Button label={form.processing ? 'Menyimpan...'
                     : holiday ? 'Simpan' : 'Tambah hari libur'}
                     variant="primary" type="submit"
@@ -222,6 +222,8 @@ export default function Holidays({ month, holidays }) {
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
                 side="end"
                 width="min(560px, 100vw)"
+                padding={0}
+                experimental={{ isFullWidthOnMobile: true }}
                 label={editing === 'new' ? 'Tambah hari libur' : 'Ubah hari libur'}
             >
                 {editing !== null ? (
@@ -238,7 +240,7 @@ export default function Holidays({ month, holidays }) {
             </Drawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
-                purpose="form" width="min(440px, 92vw)">
+                purpose="form" width="min(440px, calc(100vw - 24px))">
                 {deleting ? (
                     <div className="hr-confirm">
                         <h2>Hapus hari libur ini?</h2>

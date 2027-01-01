@@ -11,9 +11,9 @@
         </FrameLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
             <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:textColor="@color/text"/>
+                android:textColor="@color/text" android:maxLines="1" android:ellipsize="end"/>
             <TextView style="@style/Text.Absensi.Caption" android:id="@+id/body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
-                android:textColor="@color/muted"/>
+                android:textColor="@color/muted" android:maxLines="2" android:ellipsize="end"/>
             <TextView style="@style/Text.Absensi.Micro" android:id="@+id/time" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
                 android:textColor="@color/faint"/>
         </LinearLayout>

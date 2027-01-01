@@ -275,7 +275,9 @@ object JsonParse {
         body = o.str("body", "message", "isi", "description") ?: "",
         createdAt = o.str("created_at", "time"),
         read = o.bool("read", "is_read") ?: (o.str("read_at") != null),
-        type = o.str("type", "kind", "category", "jenis")
+        type = o.str("type", "kind", "category", "jenis"),
+        targetType = o.str("target_type", "targetType"),
+        targetId = o.long("target_id", "targetId")
     )
 
     fun holiday(o: JsonObject): Holiday = Holiday(

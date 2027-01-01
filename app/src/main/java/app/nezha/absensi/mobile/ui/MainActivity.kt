@@ -75,6 +75,8 @@ import retrofit2.HttpException
         private set
     /** Tujuan klik push FCM, dikonsumsi setelah auth gate lolos. */
     private var pendingPushType: String? = null
+    private var pendingPushItem:
+        app.nezha.absensi.mobile.data.model.AppNotification? = null
     private var authenticated = false
     @Volatile private var gateChecking = true
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -133,12 +135,65 @@ import retrofit2.HttpException
     }
     private fun handlePushIntent(intent: Intent?) {
         val type = intent?.getStringExtra(PushNotifications.EXTRA_PUSH_TYPE)
-        if (!type.isNullOrBlank()) pendingPushType = type
+        if (!type.isNullOrBlank()) {
+            pendingPushType = type
+            pendingPushItem = app.nezha.absensi.mobile.data.model
+                .AppNotification(
+                    id = intent.getLongExtra(
+                        PushNotifications.EXTRA_NOTIFICATION_ID, 0L),
+                    title = intent.getStringExtra(
+                        PushNotifications.EXTRA_PUSH_TITLE) ?: "",
+                    body = intent.getStringExtra(
+                        PushNotifications.EXTRA_PUSH_BODY) ?: "",
+                    type = type,
+                    targetType = intent.getStringExtra(
+                        PushNotifications.EXTRA_TARGET_TYPE),
+                    targetId = intent.getLongExtra(
+                        PushNotifications.EXTRA_TARGET_ID, 0L)
+                        .takeIf { it > 0 })
+        }
+    }
+    /** Klik notifikasi (daftar/push) -> konteks tujuan langsung. */
+    fun openNotification(
+        item: app.nezha.absensi.mobile.data.model.AppNotification) {
+        if (!authenticated) { showAuth(); return }
+        if (item.id > 0) lifecycleScope.launch {
+            runCatching { repo.markNotificationRead(item.id) }
+        }
+        when (val dest = app.nezha.absensi.mobile.ui.notification
+            .NotificationRouter.destination(item)) {
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.History -> selectTab(1, force = true)
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.Request ->
+                openRequest(dest.leave)
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.HrList ->
+                openSecondary(HrListFragment.newInstance(dest.feature, dest.targetId))
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.Payslips -> openPayslips()
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.Approvals -> openApprovals()
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.ShiftSwaps -> openShiftSwaps()
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.ChatList -> openChatList()
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.Profile -> selectTab(4, force = true)
+            is app.nezha.absensi.mobile.ui.notification
+                .NotificationRouter.Destination.Notifications -> openNotifications()
+        }
     }
     /** Klik push membuka halaman yang relevan, bukan sekadar Home. */
     private fun openPendingPush() {
         val type = pendingPushType ?: return
         pendingPushType = null
+        pendingPushItem?.let { item ->
+            pendingPushItem = null
+            if (type != "registration_approved") {
+                openNotification(item); return
+            }
+        }
         when (type) {
             // Diterima admin: login sudah dilewati, wajah sudah
             // digerbang sebelum enterApp; lanjut lengkapi profil,
