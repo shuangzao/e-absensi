@@ -177,7 +177,7 @@ abstract class EmployeeDataFormSheet : AppSheet() {
         view?.let { AppToast.show(it, message, success = false) }
     }
 
-    protected fun setSubmitting(value: Boolean) {
+    protected fun updateSubmitting(value: Boolean) {
         submitting = value
         isCancelable = !value
         submitButton?.setLoading(value, "Menyimpan…")
@@ -312,7 +312,7 @@ class FamilyFormSheet : EmployeeDataFormSheet() {
             return
         }
         if (onSubmit == null) { callbackLost(); return }
-        setSubmitting(true)
+        updateSubmitting(true)
         onSubmit?.invoke(name,
             relation.lowercase().replace(' ', '_'),
             birthDate?.let { Format.dateIso(it) },
@@ -320,7 +320,7 @@ class FamilyFormSheet : EmployeeDataFormSheet() {
                 ?.takeIf { it.isNotBlank() },
             dependentSwitch?.isChecked == true) { failure ->
             if (!isAdded) return@invoke
-            setSubmitting(false)
+            updateSubmitting(false)
             if (failure == null) dismiss() else showError(failure)
         }
     }
@@ -409,13 +409,13 @@ class EducationFormSheet : EmployeeDataFormSheet() {
                 else -> null
             }) == false) return
         if (onSubmit == null) { callbackLost(); return }
-        setSubmitting(true)
+        updateSubmitting(true)
         onSubmit?.invoke(pickedLevel.lowercase(), institution,
             majorInput?.text?.toString()?.trim()
                 ?.takeIf { it.isNotBlank() },
             year) { failure ->
             if (!isAdded) return@invoke
-            setSubmitting(false)
+            updateSubmitting(false)
             if (failure == null) dismiss() else showError(failure)
         }
     }
