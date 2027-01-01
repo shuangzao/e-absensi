@@ -14,3 +14,6 @@ backend/target/
 backend/.env
 backend/data/
 *.apk
+
+installer/windows/stage/
+installer/windows/*.exe
