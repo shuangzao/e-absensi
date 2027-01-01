@@ -1,0 +1,72 @@
+# ejabberd (GPLv2) — JWT auth, websocket internal saja.
+hosts:
+  - "chat.e-absensi.local"
+loglevel: info
+listen:
+  - port: 5280
+    module: ejabberd_http
+    tls: false
+    request_handlers:
+      "/websocket": ejabberd_http_ws
+      "/upload": mod_http_upload
+      "/bosh": mod_bosh
+auth_method: jwt
+jwt_key: /etc/ejabberd/xmpp-jwt.key
+jwt_jid_field: "sub"
+acl:
+  admin:
+    user:
+      - "admin@chat.e-absensi.local"
+access_rules:
+  c2s:
+    deny: blocked
+    allow: all
+  configure:
+    allow: admin
+  muc_create:
+    allow: all
+  pubsub_createnode:
+    allow: all
+shaper:
+  normal: 100000
+  fast: 1000000
+shaper_rules:
+  max_user_sessions: 10
+  c2s_shaper:
+    - none: admin
+    - normal: all
+modules:
+  mod_adhoc: {}
+  mod_admin_extra: {}
+  mod_blocking: {}
+  mod_bosh: {}
+  mod_caps: {}
+  mod_carboncopy: {}
+  mod_client_state: {}
+  mod_configure: {}
+  mod_disco: {}
+  mod_http_upload:
+    put_url: "https://localhost/upload"
+    max_size: 26214400
+  mod_last: {}
+  mod_mam:
+    default: always
+  mod_muc:
+    access: [allow]
+    access_admin: [allow: admin]
+    access_create: muc_create
+    access_persistent: muc_create
+    access_mam: [allow]
+    default_room_options:
+      mam: true
+  mod_offline:
+    access_max_user_messages: max_user_offline_messages
+  mod_ping: {}
+  mod_privacy: {}
+  mod_private: {}
+  mod_pubsub: {}
+  mod_roster: {}
+  mod_shared_roster: {}
+  mod_stream_mgmt: {}
+  mod_vcard: {}
+  mod_version: {}
