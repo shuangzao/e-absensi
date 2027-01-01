@@ -368,7 +368,7 @@ import kotlinx.coroutines.withTimeoutOrNull
         // Fallback kompatibel data lama bila options kosong
         // sebagian: rekan/kantor/divisi/aset/tugas endpoint lama,
         // semuanya paralel dalam satu batas waktu loadOptions.
-        val base = fresh
+        val base: HrOptions = fresh ?: options
         var merged = base
         supervisorScope {
             val jobs = mutableListOf<
