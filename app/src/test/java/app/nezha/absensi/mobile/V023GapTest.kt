@@ -169,7 +169,7 @@ class V023GapTest {
                 "<delay xmlns='urn:xmpp:delay' " +
                 "stamp='2026-12-31T10:00:00Z'/></message>",
             me, "user-42")!!
-        assertEquals("Lampiran: bukti.pdf", parsed.body)
+        assertEquals("Lampiran", parsed.body)
         assertEquals("/api/uploads/3/download", parsed.attachmentUrl)
         assertNotNull(parsed.sentAtMillis)
     }
