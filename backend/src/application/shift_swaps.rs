@@ -185,9 +185,10 @@ pub async fn respond(actor_id: i64, id: i64, accept: bool) -> AppResult {
     };
     repo::respond_shift_swap(id, new_status).await;
     if accept {
-        db::notify(
-            requester_id,
-            "Tukar shift diterima rekan",
+        // Alur bertingkat dimulai sesudah rekan menerima.
+        let _ = crate::application::workflow::start("shift-swap", id, requester_id, None, None)
+            .await;
+        db::notify(requester_id, "Tukar shift diterima rekan",
             &format!("Rekan menerima tukar shift {date}. Menunggu persetujuan atasan/admin."),
             "shift_swap",
         )

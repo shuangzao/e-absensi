@@ -109,6 +109,14 @@ pub async fn reimbursements_create(request: Request) -> Response {
                 }),
             )
             .await;
+            let workflow = crate::application::workflow::start(
+                "reimbursement",
+                id,
+                uid(&user),
+                Some(amount),
+                None,
+            )
+            .await;
             notify_infra::notify_approvers(
                 owner_id,
                 "Reimbursement menunggu persetujuan",
@@ -134,6 +142,7 @@ pub async fn reimbursements_create(request: Request) -> Response {
                 201,
                 json!({
                     "message": "Reimbursement terkirim dan menunggu persetujuan.",
+                    "workflow": workflow,
                     "reimbursement": repo::reimbursement_json(id).await,
                 }),
             )
@@ -160,12 +169,32 @@ pub async fn reimbursements_list(request: Request) -> Response {
 }
 
 pub async fn reimbursements_approvals(request: Request) -> Response {
-    let user = match require_approver(&request).await {
+    let user = match require_approver_or_delegate(&request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
-    let items =
+    let mut items =
         repo::reimbursements_for_approver(uid(&user), role_of(&user).can_approve_any()).await;
+    crate::application::workflow::enrich_items("reimbursement", &user, &mut items).await;
+    items.retain(|item| {
+        item["workflow"].is_null() || item["workflow"]["can_decide"].as_bool() == Some(true)
+    });
+    for subject_id in crate::application::workflow::my_task_subjects(&user, "reimbursement").await
+    {
+        if !items.iter().any(|item| item["id"].as_i64() == Some(subject_id)) {
+            let mut item = repo::reimbursement_json(subject_id).await;
+            if item.is_object() {
+                item["workflow"] = crate::application::workflow::workflow_for(
+                    "reimbursement",
+                    subject_id,
+                    Some(&user),
+                )
+                .await;
+                item["workflow_label"] = item["workflow"]["workflow_label"].clone();
+                items.push(item);
+            }
+        }
+    }
     secure_resp(
         &request,
         200,
@@ -177,7 +206,7 @@ pub async fn reimbursements_approvals(request: Request) -> Response {
 }
 
 async fn reimbursement_decide(request: &Request, approve: bool) -> Response {
-    let user = match require_approver(request).await {
+    let user = match require_approver_or_delegate(request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
@@ -189,13 +218,40 @@ async fn reimbursement_decide(request: &Request, approve: bool) -> Response {
         return not_found("Reimbursement tidak ditemukan.");
     }
     let owner_id = item["user_id"].as_i64().unwrap_or_default();
-    if !can_decide_for(&user, owner_id).await {
-        return forbidden(
-            "Kamu hanya boleh memutuskan reimbursement bawahan langsung/anggota divisimu.",
+    if item["status"].as_str() != Some("pending") {
+        return err_code(
+            409,
+            "already_reviewed",
+            "Reimbursement ini sudah diputuskan sebelumnya.",
         );
     }
     let body = body_json(request);
     let note = str_field(&body, "note");
+    let mut workflow_final = false;
+    match crate::application::workflow::gate(&user, "reimbursement", id, approve, note).await {
+        Ok(crate::application::workflow::Gate::Advanced(workflow)) => {
+            return secure_resp(
+                request,
+                200,
+                json!({
+                    "message": format!(
+                        "Tahap ini disetujui. {}.",
+                        workflow["workflow_label"].as_str().unwrap_or_default()
+                    ),
+                    "workflow": workflow,
+                    "reimbursement": repo::reimbursement_json(id).await,
+                }),
+            );
+        }
+        Ok(crate::application::workflow::Gate::Final(_)) => workflow_final = true,
+        Ok(crate::application::workflow::Gate::Legacy) => {}
+        Err((status, body)) => return secure_resp(request, status, body),
+    }
+    if !workflow_final && !can_decide_for(&user, owner_id).await {
+        return forbidden(
+            "Kamu hanya boleh memutuskan reimbursement bawahan langsung/anggota divisimu.",
+        );
+    }
     if note.chars().count() > 1000 {
         return validation("Catatan keputusan maksimal 1000 karakter.");
     }
@@ -2108,6 +2164,14 @@ pub async fn overtime_session_finish(request: Request) -> Response {
                     store_resolved("overtimes", overtime_id, &attachment).await;
                 }
             }
+            let _ = crate::application::workflow::start(
+                "overtime-session",
+                session_id,
+                uid(&user),
+                Some(breakdown.amount),
+                None,
+            )
+            .await;
             notify_infra::notify_approvers(
                 uid(&user),
                 "Absen lembur menunggu persetujuan",
@@ -2171,11 +2235,33 @@ pub async fn overtime_sessions_list(request: Request) -> Response {
 }
 
 pub async fn overtime_sessions_approvals(request: Request) -> Response {
-    let user = match require_approver(&request).await {
+    let user = match require_approver_or_delegate(&request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
-    let items = repo::overtime_sessions_pending(uid(&user), role_of(&user).can_approve_any()).await;
+    let mut items =
+        repo::overtime_sessions_pending(uid(&user), role_of(&user).can_approve_any()).await;
+    crate::application::workflow::enrich_items("overtime-session", &user, &mut items).await;
+    items.retain(|item| {
+        item["workflow"].is_null() || item["workflow"]["can_decide"].as_bool() == Some(true)
+    });
+    for subject_id in
+        crate::application::workflow::my_task_subjects(&user, "overtime-session").await
+    {
+        if !items.iter().any(|item| item["id"].as_i64() == Some(subject_id)) {
+            let mut item = repo::overtime_session_json(subject_id).await;
+            if item.is_object() {
+                item["workflow"] = crate::application::workflow::workflow_for(
+                    "overtime-session",
+                    subject_id,
+                    Some(&user),
+                )
+                .await;
+                item["workflow_label"] = item["workflow"]["workflow_label"].clone();
+                items.push(item);
+            }
+        }
+    }
     secure_resp(
         &request,
         200,
@@ -2187,7 +2273,7 @@ pub async fn overtime_sessions_approvals(request: Request) -> Response {
 }
 
 async fn overtime_session_decide(request: &Request, approve: bool) -> Response {
-    let user = match require_approver(request).await {
+    let user = match require_approver_or_delegate(request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
@@ -2199,11 +2285,38 @@ async fn overtime_session_decide(request: &Request, approve: bool) -> Response {
         return not_found("Sesi lembur tidak ditemukan.");
     }
     let owner_id = session["user_id"].as_i64().unwrap_or_default();
-    if !can_decide_for(&user, owner_id).await {
-        return forbidden("Kamu hanya boleh memutuskan lembur bawahan langsung/anggota divisimu.");
+    if session["status"].as_str() != Some("pending") {
+        return err_code(
+            409,
+            "already_reviewed",
+            "Sesi lembur ini sudah diputuskan sebelumnya.",
+        );
     }
     let body = body_json(request);
     let note = str_field(&body, "note");
+    let mut workflow_final = false;
+    match crate::application::workflow::gate(&user, "overtime-session", id, approve, note).await {
+        Ok(crate::application::workflow::Gate::Advanced(workflow)) => {
+            return secure_resp(
+                request,
+                200,
+                json!({
+                    "message": format!(
+                        "Tahap ini disetujui. {}.",
+                        workflow["workflow_label"].as_str().unwrap_or_default()
+                    ),
+                    "workflow": workflow,
+                    "overtime_session": repo::overtime_session_json(id).await,
+                }),
+            );
+        }
+        Ok(crate::application::workflow::Gate::Final(_)) => workflow_final = true,
+        Ok(crate::application::workflow::Gate::Legacy) => {}
+        Err((status, body)) => return secure_resp(request, status, body),
+    }
+    if !workflow_final && !can_decide_for(&user, owner_id).await {
+        return forbidden("Kamu hanya boleh memutuskan lembur bawahan langsung/anggota divisimu.");
+    }
     if note.chars().count() > 1000 {
         return validation("Catatan keputusan maksimal 1000 karakter.");
     }

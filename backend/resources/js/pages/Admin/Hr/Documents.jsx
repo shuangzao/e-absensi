@@ -32,7 +32,7 @@ export default function Documents() {
             ]}
             columns={[
                 { key: ['title', 'filename'], label: 'Dokumen' },
-                { key: ['owner_name', 'employee_name'], label: 'Pemilik' },
+                { key: ['owner_name', 'employee_name'], label: 'Pemilik', type: 'person' },
                 { key: 'category', label: 'Kategori',
                   render: (row, v) => row.category_label
                       ?? CATEGORIES.find(([c]) => c === v)?.[1] ?? v ?? '-' },

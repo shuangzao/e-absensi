@@ -21,6 +21,40 @@ const OUTSIDE_LABELS = {
     overtime: 'Lembur', holiday: 'Hari libur', weekend: 'Akhir pekan',
 };
 
+// Nama + jabatan + NIK pemohon/pengaju/rekan; field pendamping
+// yang belum dikirim server dilewati (fallback rapi, bukan ID).
+function personSub(item, prefix = 'employee') {
+    return [item[`${prefix}_position`],
+        item[`${prefix}_employee_number`]
+            ? `NIK ${item[`${prefix}_employee_number`]}` : null]
+        .filter(Boolean).join(' · ');
+}
+
+function PersonName({ item, prefix = 'employee', name }) {
+    const sub = personSub(item, prefix);
+    return (
+        <>
+            <strong>{name ?? item[`${prefix}_name`] ?? '-'}</strong>
+            {sub ? <><br /><small>{sub}</small></> : null}
+        </>
+    );
+}
+
+// Jejak keputusan untuk pengajuan yang sudah diputuskan:
+// nama+jabatan+NIK pereview/penyetuju bila payload membawanya.
+function decidedNote(item) {
+    const prefix = ['reviewed_by', 'approved_by', 'decided_by', 'rejected_by']
+        .find((pre) => item[`${pre}_name`]);
+    if (!prefix) return null;
+    const who = [item[`${prefix}_name`], item[`${prefix}_position`],
+        item[`${prefix}_employee_number`]
+            ? `NIK ${item[`${prefix}_employee_number`]}` : null]
+        .filter(Boolean).join(' · ');
+    const verb = prefix === 'rejected_by' ? 'Ditolak oleh'
+        : prefix === 'reviewed_by' ? 'Direview oleh' : 'Diputuskan oleh';
+    return `${verb} ${who}`;
+}
+
 function OvertimeDetail({ item }) {
     const b = item.breakdown ?? {};
     return (
@@ -97,7 +131,15 @@ export default function Approvals({
 
     const actions = (kind, item, label, pendingStatus = 'pending', statusValue) => {
         const status = statusValue ?? item.status;
-        if (status !== pendingStatus) return <StatusBadge status={status} />;
+        if (status !== pendingStatus) {
+            const note = decidedNote(item);
+            return (
+                <>
+                    <StatusBadge status={status} />
+                    {note ? <><br /><small>{note}</small></> : null}
+                </>
+            );
+        }
         return (
             <div className="row-actions">
                 <Button label="Setujui" variant="primary"
@@ -138,16 +180,14 @@ export default function Approvals({
                             <tbody>
                                 {attendances.map((item) => (
                                     <tr key={item.id}>
-                                        <td><strong>{item.employee_name}</strong>
-                                            {item.employee_number ? <><br /><small>{item.employee_number}</small></> : null}
-                                        </td>
-                                        <td>{item.date}</td>
-                                        <td>{item.check_in_at ?? '-'}<br />{item.check_out_at ?? 'belum pulang'}</td>
-                                        <td>{OUTSIDE_LABELS[item.outside_kind] ?? item.outside_kind ?? '-'}
+                                        <td data-label="Karyawan"><PersonName item={item} /></td>
+                                        <td data-label="Tanggal">{item.date}</td>
+                                        <td data-label="Masuk / Pulang">{item.check_in_at ?? '-'}<br />{item.check_out_at ?? 'belum pulang'}</td>
+                                        <td data-label="Jenis">{OUTSIDE_LABELS[item.outside_kind] ?? item.outside_kind ?? '-'}
                                             {item.outside_minutes ? <><br /><small>{item.outside_minutes} menit luar jam</small></> : null}
                                         </td>
-                                        <td>{item.outside_reason ?? '-'}</td>
-                                        <td>{actions('attendance', item,
+                                        <td data-label="Alasan">{item.outside_reason ?? '-'}</td>
+                                        <td data-label="Status / Aksi">{actions('attendance', item,
                                             `absensi luar jam ${item.employee_name}`,
                                             'pending', item.approval_status)}</td>
                                     </tr>
@@ -169,15 +209,15 @@ export default function Approvals({
                             <tbody>
                                 {leaves.map((item) => (
                                     <tr key={item.id}>
-                                        <td><strong>{item.employee_name}</strong></td>
-                                        <td>{LEAVE_LABELS[item.type] ?? item.type}</td>
-                                        <td>{item.start_date} s.d. {item.end_date}</td>
-                                        <td>{item.reason}
+                                        <td data-label="Karyawan"><PersonName item={item} /></td>
+                                        <td data-label="Jenis">{LEAVE_LABELS[item.type] ?? item.type}</td>
+                                        <td data-label="Tanggal">{item.start_date} s.d. {item.end_date}</td>
+                                        <td data-label="Alasan & lampiran">{item.reason}
                                             {item.attachment_url ? (
                                                 <><br /><AttachmentBlock row={item} compact /></>
                                             ) : null}
                                         </td>
-                                        <td>{actions('leave', item,
+                                        <td data-label="Status / Aksi">{actions('leave', item,
                                             `pengajuan ${LEAVE_LABELS[item.type] ?? item.type} ${item.employee_name}`)}</td>
                                     </tr>
                                 ))}
@@ -198,16 +238,16 @@ export default function Approvals({
                             <tbody>
                                 {overtimes.map((item) => (
                                     <tr key={item.id}>
-                                        <td><strong>{item.employee_name}</strong></td>
-                                        <td>{item.date}</td>
-                                        <td>{item.start_time}-{item.end_time} ({item.hours} jam)</td>
-                                        <td>{rupiah(item.amount)}</td>
-                                        <td><OvertimeDetail item={item} />
+                                        <td data-label="Karyawan"><PersonName item={item} /></td>
+                                        <td data-label="Tanggal">{item.date}</td>
+                                        <td data-label="Jam">{item.start_time}-{item.end_time} ({item.hours} jam)</td>
+                                        <td data-label="Upah">{rupiah(item.amount)}</td>
+                                        <td data-label="Alasan / Bukti"><OvertimeDetail item={item} />
                                             {item.attachment_url ? (
                                                 <><br /><AttachmentBlock row={item} compact /></>
                                             ) : null}
                                         </td>
-                                        <td>{actions('overtime', item,
+                                        <td data-label="Status / Aksi">{actions('overtime', item,
                                             `lembur ${item.employee_name}`)}</td>
                                     </tr>
                                 ))}
@@ -228,12 +268,12 @@ export default function Approvals({
                             <tbody>
                                 {shift_swaps.map((item) => (
                                     <tr key={item.id}>
-                                        <td><strong>{item.requester_name}</strong></td>
-                                        <td>{item.target_name}</td>
-                                        <td>{item.date}</td>
-                                        <td>{item.requester_shift_name ?? '-'} ↔ {item.target_shift_name ?? '-'}</td>
-                                        <td>{item.reason || '-'}</td>
-                                        <td>{actions('shift-swap', item,
+                                        <td data-label="Pengaju"><PersonName item={item} prefix="requester" /></td>
+                                        <td data-label="Rekan"><PersonName item={item} prefix="target" /></td>
+                                        <td data-label="Tanggal">{item.date}</td>
+                                        <td data-label="Shift">{item.requester_shift_name ?? '-'} ↔ {item.target_shift_name ?? '-'}</td>
+                                        <td data-label="Alasan">{item.reason || '-'}</td>
+                                        <td data-label="Status / Aksi">{actions('shift-swap', item,
                                             `tukar shift ${item.requester_name}`,
                                             'pending_approval')}</td>
                                     </tr>
@@ -255,13 +295,13 @@ export default function Approvals({
                             <tbody>
                                 {face_changes.map((item) => (
                                     <tr key={item.id}>
-                                        <td><strong>{item.employee_name}</strong></td>
-                                        <td>{item.created_at ?? '-'}</td>
-                                        <td>
+                                        <td data-label="Karyawan"><PersonName item={item} /></td>
+                                        <td data-label="Diajukan">{item.created_at ?? '-'}</td>
+                                        <td data-label="Template baru">
                                             Template wajah baru terdaftar
                                             <br /><small>Wajah lama tetap aktif sampai disetujui.</small>
                                         </td>
-                                        <td>{actions('face-change', item,
+                                        <td data-label="Status / Aksi">{actions('face-change', item,
                                             `ganti wajah ${item.employee_name}`)}</td>
                                     </tr>
                                 ))}

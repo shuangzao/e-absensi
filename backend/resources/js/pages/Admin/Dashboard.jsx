@@ -23,6 +23,8 @@ const HR_SHORTCUTS = [
     ['/admin/hr/surveys', 'Survei', 'Pertanyaan, opsi & respons', MANAGER_UP, 'survey'],
     ['/admin/hr/payslips', 'Slip Gaji (Payroll)', 'Komponen, periode, terbit, bayar', ADMIN, 'wallet'],
     ['/admin/hr/wfh', 'WFH', 'Persetujuan kerja dari rumah', APPROVER, 'home'],
+    ['/admin/hr/workflow', 'Workflow Persetujuan', 'Rantai, SLA, delegasi', APPROVER, 'workflow'],
+    ['/admin/hr/lifecycle', 'Lifecycle Karyawan', 'Kontrak, keluarga, riwayat', ADMIN, 'lifecycle'],
     ['/admin/hr/audit', 'Audit', 'Jejak siapa melakukan apa', ADMIN, 'audit'],
 ];
 
@@ -89,17 +91,17 @@ export default function Dashboard({ stats, attendance }) {
                         <tbody>
                             {attendance.map((row) => (
                                 <tr key={row.id}>
-                                    <td><strong>{row.employee_name}</strong><br />{row.position}</td>
-                                    <td>{timeOf(row.check_in_at)}</td>
+                                    <td data-label="Karyawan"><strong>{row.employee_name}</strong><br />{[row.position, row.employee_number ? `NIK ${row.employee_number}` : null].filter(Boolean).join(' · ')}</td>
+                                    <td data-label="Masuk">{timeOf(row.check_in_at)}</td>
                                     <td>
                                         {row.break_start_at
                                             ? `${timeOf(row.break_start_at)} - ${timeOf(row.break_end_at)} (${row.break_minutes} mnt)`
                                             : '-'}
                                         <br /><StatusBadge status={row.break_status} />
                                     </td>
-                                    <td>{timeOf(row.check_out_at)}</td>
-                                    <td><StatusBadge status={row.status} /></td>
-                                    <td>{row.face_verified ? 'Terverifikasi' : '-'}</td>
+                                    <td data-label="Pulang">{timeOf(row.check_out_at)}</td>
+                                    <td data-label="Status"><StatusBadge status={row.status} /></td>
+                                    <td data-label="Wajah">{row.face_verified ? 'Terverifikasi' : '-'}</td>
                                 </tr>
                             ))}
                         </tbody>

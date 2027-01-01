@@ -61,6 +61,16 @@ interface Api {
     @POST("api/approvals/{kind}/{id}/{action}") suspend fun approvalAction(
         @Path("kind") kind: String, @Path("id") id: Long,
         @Path("action") action: String, @Body body: JsonObject): JsonElement
+    /** Delegasi persetujuan saya: {delegations:[{id,delegator_id,
+     *  delegator_name,delegate_id,delegate_name,starts_at,ends_at,
+     *  reason,is_active}]}. */
+    @GET("api/workflow/delegations") suspend fun delegations(): JsonElement
+    /** Buat delegasi: {delegate_id,starts_at,ends_at,reason}
+     *  (tanggal "YYYY-MM-DD"). */
+    @POST("api/workflow/delegations") suspend fun createDelegation(
+        @Body body: JsonObject): JsonElement
+    @POST("api/workflow/delegations/{id}/delete") suspend fun deleteDelegation(
+        @Path("id") id: Long, @Body body: JsonObject = JsonObject()): JsonElement
     @GET("api/notifications") suspend fun notifications(): JsonElement
     @POST("api/notifications/read") suspend fun markNotificationsRead(
         @Body body: JsonObject = JsonObject()): JsonElement
@@ -121,6 +131,20 @@ interface Api {
     @POST("api/overtime-sessions/finish") suspend fun overtimeSessionFinish(
         @Body body: JsonObject): JsonElement
     @GET("api/overtime-sessions") suspend fun overtimeSessions(): JsonElement
+
+    // ---- data kepegawaian sendiri (lifecycle) ----
+    /** {employee:{...}, family[], education[], events[]}. */
+    @GET("api/me/lifecycle") suspend fun meLifecycle(): JsonElement
+    @POST("api/me/family") suspend fun createFamily(
+        @Body body: JsonObject): JsonElement
+    @POST("api/me/family/{id}/delete") suspend fun deleteFamily(
+        @Path("id") id: Long,
+        @Body body: JsonObject = JsonObject()): JsonElement
+    @POST("api/me/education") suspend fun createEducation(
+        @Body body: JsonObject): JsonElement
+    @POST("api/me/education/{id}/delete") suspend fun deleteEducation(
+        @Path("id") id: Long,
+        @Body body: JsonObject = JsonObject()): JsonElement
 
     // ---- chat XMPP ----
     /** {token,jid,websocket_url,domain}. */

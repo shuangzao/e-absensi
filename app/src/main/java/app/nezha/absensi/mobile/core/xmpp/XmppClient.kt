@@ -58,7 +58,9 @@ class XmppClient(
             state == State.AUTHENTICATING) return
         // URL websocket invalid dari server tidak boleh crash:
         // validasi skema/host dulu, laporkan jujur ke UI.
-        val url = token.websocketUrl.trim()
+        // Server lama bisa memberi ws://IP:8082; paksa WSS domain
+        // neza-workforce (cleartext dilarang network security config).
+        val url = XmppUrl.normalize(token.websocketUrl)
         val parsed = url.replaceFirst("ws://", "http://")
             .replaceFirst("wss://", "https://").toHttpUrlOrNull()
         val valid = parsed != null &&

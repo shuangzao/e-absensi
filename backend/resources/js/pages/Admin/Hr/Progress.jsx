@@ -32,7 +32,7 @@ export default function Progress() {
             columns={[
                 { key: ['task_title', 'title'], label: 'Tugas' },
                 { key: ['reporter_name', 'employee_name', 'owner_name', 'user_name'],
-                  label: 'Pelapor' },
+                  label: 'Pelapor', type: 'person' },
                 { key: 'progress_percent', label: 'Progres', type: 'percent' },
                 { key: ['result', 'note', 'description'], label: 'Hasil' },
                 { key: ['report_date', 'date', 'created_at'], label: 'Tanggal', type: 'date' },

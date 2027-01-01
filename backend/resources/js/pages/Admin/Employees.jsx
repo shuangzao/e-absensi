@@ -1,6 +1,8 @@
 import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
+import { Drawer } from '@astryxdesign/core/Drawer';
+import { Pagination } from '@astryxdesign/core/Pagination';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -223,6 +225,8 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
     const [roleFilter, setRoleFilter] = useState(null);
     const [divisionFilter, setDivisionFilter] = useState(null);
     const [confirm, setConfirm] = useState(null);
+    const [page, setPage] = useState(1);
+    const [perPage, setPerPage] = useState(20);
     const [busy, setBusy] = useState(false);
     const [confirmError, setConfirmError] = useState('');
     const pending = employees.filter((e) => e.account_status === 'pending');
@@ -235,6 +239,10 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
         if (divisionFilter && String(e.division_id ?? '') !== divisionFilter) return false;
         return true;
     }), [employees, search, roleFilter, divisionFilter]);
+    const totalPages = Math.max(1, Math.ceil(visible.length / perPage));
+    const safePage = Math.min(page, totalPages);
+    const pageRows = visible.slice(
+        (safePage - 1) * perPage, safePage * perPage);
     const runConfirm = () => {
         if (!confirm || busy) return;
         setBusy(true);
@@ -261,9 +269,9 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                         <tbody>
                             {pending.map((employee) => (
                                 <tr key={employee.id}>
-                                    <td><strong>{employee.name}</strong><br />{employee.email || employee.username} · {employee.position}</td>
-                                    <td>{employee.office_name ?? '-'}<br />{employee.shift_name ?? '-'}</td>
-                                    <td><div className="row-actions">
+                                    <td data-label="Pendaftar"><strong>{employee.name}</strong><br />{employee.email || employee.username} · {employee.position}</td>
+                                    <td data-label="Kantor / Shift">{employee.office_name ?? '-'}<br />{employee.shift_name ?? '-'}</td>
+                                    <td data-label="Aksi"><div className="row-actions">
                                         <Button label="Terima" variant="primary"
                                             onClick={() => ask(
                                                 `/admin/employees/${employee.id}/approve-registration`,
@@ -287,7 +295,7 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                     <div className="hr-search">
                         <TextInput label="Cari karyawan" isLabelHidden type="search"
                             hasClear placeholder="Cari nama, jabatan, nomor, divisi..."
-                            value={search} onChange={setSearch} />
+                            value={search} onChange={(v) => { setSearch(v); setPage(1); }} />
                     </div>
                     <div className="hr-filter">
                         <Selector label="Peran" options={ROLE_OPTIONS}
@@ -297,7 +305,7 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                             emptyText="Tidak ada pilihan peran"
                             emptySearchText="Tidak ada hasil pencarian"
                             presentation="adaptive" width="100%"
-                            onChange={setRoleFilter} />
+                            onChange={(v) => { setRoleFilter(v); setPage(1); }} />
                     </div>
                     <div className="hr-filter">
                         <Selector label="Divisi"
@@ -311,13 +319,13 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                             emptyText="Belum ada divisi"
                             emptySearchText="Tidak ada hasil pencarian"
                             presentation="adaptive" width="100%"
-                            onChange={setDivisionFilter} />
+                            onChange={(v) => { setDivisionFilter(v); setPage(1); }} />
                     </div>
                     {(search || roleFilter || divisionFilter) ? (
                         <Button label="Bersihkan filter" variant="ghost"
                             onClick={() => {
                                 setSearch(''); setRoleFilter(null);
-                                setDivisionFilter(null);
+                                setDivisionFilter(null); setPage(1);
                             }} />
                     ) : null}
                     <span className="hr-chip-note">
@@ -335,9 +343,9 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                         </tr>
                     </thead>
                     <tbody>
-                        {visible.map((employee) => (
+                        {pageRows.map((employee) => (
                             <tr key={employee.id}>
-                                <td>
+                                <td data-label="Nama">
                                     <strong>{employee.name}</strong><br />
                                     {employee.username} · {employee.position}
                                     {employee.employee_number ? <> · {employee.employee_number}</> : null}
@@ -353,21 +361,25 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                                     {employee.account_status === 'rejected'
                                         ? <><br /><span className="badge bad">Pendaftaran ditolak</span></> : null}
                                     {employee.supervisor
-                                        ? <><br />Atasan: {employee.supervisor.name}</>
+                                        ? <><br />Atasan: {[employee.supervisor.name,
+                                            employee.supervisor.position,
+                                            employee.supervisor.employee_number
+                                                ? `NIK ${employee.supervisor.employee_number}` : null]
+                                            .filter(Boolean).join(' · ')}</>
                                         : null}
                                     {employee.subordinate_count > 0
                                         ? <><br />{employee.subordinate_count} bawahan langsung</>
                                         : null}
                                 </td>
-                                <td>{employee.office_name ?? '-'}<br />{employee.shift_name ?? '-'}</td>
-                                <td>{rupiah(employee.base_salary)}</td>
-                                <td>
+                                <td data-label="Kantor / Shift">{employee.office_name ?? '-'}<br />{employee.shift_name ?? '-'}</td>
+                                <td data-label="Gaji pokok">{rupiah(employee.base_salary)}</td>
+                                <td data-label="Perangkat">
                                     {employee.device_bound ? 'Terikat' : 'Belum terikat'}
                                     {employee.device_flagged
                                         ? <><br /><span className="badge bad">Perangkat lain terdeteksi</span></>
                                         : null}
                                 </td>
-                                <td>
+                                <td data-label="Wajah">
                                     {employee.face_enrolled ? 'Terdaftar' : 'Belum daftar'}
                                     {employee.face_enrolled
                                         ? <><br />{employee.face_pin_set ? 'PIN aktif' : 'PIN belum dibuat'}</>
@@ -376,11 +388,13 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                                         ? <><br /><span className="badge warn">Ganti wajah menunggu</span></>
                                         : null}
                                 </td>
-                                <td>
+                                <td data-label="Aksi">
                                     <div className="row-actions">
                                         <Button label="Ubah" variant="ghost"
-                                            onClick={() => setEditing(
-                                                editing === employee.id ? null : employee.id)} />
+                                            onClick={() => setEditing(employee.id)} />
+                                        <Button label="Lifecycle" variant="ghost"
+                                            onClick={() => router.visit(
+                                                `/admin/hr/lifecycle?employee=${employee.id}`)} />
                                         <Button label="Reset perangkat" variant="ghost"
                                             onClick={() => ask(
                                                 `/admin/employees/${employee.id}/reset-device`,
@@ -399,20 +413,51 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                     </tbody>
                 </table>
                 )}
+                {visible.length > 0 ? (
+                    <div className="hr-pagination">
+                        <span>
+                            {visible.length} karyawan · halaman {safePage}
+                            {' '}dari {totalPages}
+                        </span>
+                        <Pagination
+                            page={safePage}
+                            onChange={setPage}
+                            totalItems={visible.length}
+                            pageSize={perPage}
+                            pageSizeOptions={[10, 20, 50]}
+                            onPageSizeChange={(n) => {
+                                setPerPage(n); setPage(1);
+                            }}
+                            label="Halaman karyawan"
+                        />
+                    </div>
+                ) : null}
             </div>
-            {editing ? (
-                <div className="panel">
-                    <h2>Ubah karyawan</h2>
-                    <EditEmployee
-                        employee={employees.find((e) => e.id === editing)}
-                        employees={employees}
-                        offices={offices}
-                        shifts={shifts}
-                        divisions={divisions}
-                        onDone={() => setEditing(null)}
-                    />
-                </div>
-            ) : null}
+            <Drawer
+                isOpen={editing !== null}
+                onOpenChange={(open) => { if (!open) setEditing(null); }}
+                side="end"
+                width="min(620px, 100vw)"
+                label="Ubah karyawan"
+            >
+                {editing ? (
+                    <div className="hr-sheet">
+                        <h2>
+                            Ubah karyawan — {employees.find(
+                                (e) => e.id === editing)?.name}
+                        </h2>
+                        <EditEmployee
+                            key={editing}
+                            employee={employees.find((e) => e.id === editing)}
+                            employees={employees}
+                            offices={offices}
+                            shifts={shifts}
+                            divisions={divisions}
+                            onDone={() => setEditing(null)}
+                        />
+                    </div>
+                ) : null}
+            </Drawer>
             <Dialog isOpen={confirm !== null}
                 onOpenChange={(open) => { if (!open && !busy) setConfirm(null); }}
                 purpose="form" width="min(440px, 92vw)">

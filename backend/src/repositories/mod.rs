@@ -22,6 +22,7 @@ pub mod attendances;
 pub mod face;
 pub mod face_changes;
 pub mod holidays;
+pub mod lifecycle;
 pub mod leave_overtime;
 pub mod notifications;
 pub mod offices;
@@ -33,6 +34,7 @@ pub mod shift_swaps;
 pub mod stats;
 pub mod users;
 pub mod v020;
+pub mod workflow;
 
 /// Sekarang dalam format timestamp tersimpan (UTC, lihat di atas).
 pub fn now_string() -> String {

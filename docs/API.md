@@ -790,3 +790,113 @@ semua divisi. Backend token/kontak tidak meng-echo pesan; dedup echo
 aktual tetap wajib di klien XMPP dengan stanza id/origin-id unik dan
 mengabaikan echo MAM/karbon ber-id sama. Bundle deploy ejabberd tidak
 diubah di jalur backend ini.
+### Workflow persetujuan bertingkat
+
+- Jenis yang memakai alur: `leave`, `overtime`, `wfh`,
+  `reimbursement`, `attendance` (absensi luar jam), `shift-swap`
+  (mulai sesudah rekan menerima), `overtime-session`. Ganti wajah
+  tetap satu tingkat owner/HR.
+- Definisi per jenis dikonfigurasi owner/HR:
+  `GET api/workflow/definitions`,
+  `PUT|POST api/workflow/definitions/{kind}` dengan
+  `{name, mode, is_active, steps:[...]}`. Mode `sequential`
+  (berurutan), `parallel_all` (semua harus menyetujui),
+  `parallel_any` (satu persetujuan cukup). Langkah:
+  `approver_type` `supervisor|division_head|role|user`,
+  `approver_role`, `approver_user_id`, syarat
+  `condition_min_amount`/`condition_min_days`, `sla_hours`, dan
+  eskalasi `escalate_to_role`/`escalate_to_user_id`. Maksimal 10
+  langkah. Definisi bawaan di-seed sekali saat tabel kosong
+  (cuti: atasan -> manajer bila >=3 hari -> HR; reimbursement:
+  atasan -> HR -> owner bila >= Rp5 juta; WFH: atasan -> HR bila
+  >=5 hari; lainnya atasan dengan eskalasi).
+- Alur dimulai otomatis saat pengajuan dibuat; langkah yang
+  syaratnya tidak terpenuhi atau peninjau-nya tidak ter-resolve
+  (atasan kosong, peninjau = pemohon, tidak ada pemegang role
+  selain pemohon, orang yang sama dua kali) dilewati. Bila tidak
+  ada langkah tersisa / definisi nonaktif / pengajuan lama tanpa
+  instance, keputusan memakai aturan satu tingkat lama.
+- Keputusan tetap lewat endpoint persetujuan masing-masing jenis.
+  Hanya peninjau giliran sekarang (atau delegasinya) yang boleh
+  memutuskan; yang belum giliran menerima 403
+  `workflow_waiting` dengan label tahap. Persetujuan tahap tengah
+  mengembalikan `status:"pending"` + `workflow` (pengajuan belum
+  final); tahap terakhir menerapkan keputusan final. Penolakan di
+  tahap mana pun final ditolak. Pemohon tidak pernah memutuskan
+  pengajuannya sendiri di alur.
+- Item persetujuan/HR membawa `workflow` (timeline langkah:
+  nama+jabatan+NIK peninjau, status, `due_at`, keputusan,
+  `on_behalf_of_name`, eskalasi) dan `workflow_label` mis.
+  "Tahap 1 dari 2 · Menunggu HR"; `can_approve` mengikuti giliran.
+  Antrean persetujuan hanya menampilkan giliran aktor.
+- `GET api/workflow/instances?status=pending`,
+  `GET api/workflow/my-tasks`,
+  `GET api/workflow/instance?kind=&subject_id=`.
+- Delegasi: `GET|POST api/workflow/delegations`
+  `{delegate_id, starts_at, ends_at, reason}` (tanggal WIB
+  inklusif, maks 90 hari; owner/HR boleh `delegator_id` orang
+  lain), `POST api/workflow/delegations/{id}/delete`. Penerima
+  delegasi aktif boleh melihat antrean dan memutuskan atas nama
+  pemberi; jejaknya tercatat `on_behalf_of_name`.
+- Eskalasi SLA: langkah pending melewati `due_at` diteruskan ke
+  tujuan eskalasi langkahnya (sekali per tugas), dijalankan
+  scheduler tick, saat daftar persetujuan dibaca, atau manual
+  `POST api/workflow/escalate-due` (owner/HR).
+- Audit: `workflow.started`, `workflow.step_approved`,
+  `workflow.step_rejected`, `workflow.completed`,
+  `workflow.escalated`, `workflow.definition_saved`,
+  `workflow.delegation_created`, `workflow.delegation_revoked`.
+
+### v0.2.4 — Lifecycle karyawan, ownership, CSRF, label orang
+
+- Lifecycle (tanpa payroll PPh 21/BPJS/THR — dicatat saja):
+  `GET|POST /api/admin/employees/{id}/lifecycle` (owner/HR),
+  `POST /api/admin/employees/{id}/lifecycle/events`
+  `{event_type, effective_date, from_value?, to_value?, note?}`
+  (onboarding, probation_passed, promotion, mutation, demotion,
+  salary_change, contract_renewal, contract_end, resignation,
+  retirement, termination, rehire, warning; peristiwa keluar/
+  masuk menyelaraskan `employment_status` + `resign_date`),
+  `POST /api/admin/employees/{id}/family|education` dan
+  `.../family/{fid}/delete`, `.../education/{eid}/delete`.
+  Karyawan: `GET /api/me/lifecycle`, `POST /api/me/family`,
+  `POST /api/me/family/{fid}/delete`, `POST /api/me/education`,
+  `POST /api/me/education/{eid}/delete` — hanya data sendiri.
+  Payload `{employee, family, education, events}`; employee
+  memuat identitas (nik KTP, tempat/tanggal lahir, jenis
+  kelamin, status perkawinan, agama), `join_date`,
+  `employment_type` (pkwt/pkwtt/harian_lepas/magang),
+  `contract_start/end`, `probation_end`, `resign_date`,
+  `employment_status` (probation/aktif/nonaktif/resign/
+  pensiun/phk). Tidak ada field pajak/BPJS/bank/PTKP dan tidak
+  ada endpoint `/api/admin/payroll/*`.
+- Ownership Layanan Karyawan ditegakkan di backend: karyawan
+  biasa hanya melihat/mengubah datanya sendiri (WFH,
+  reimbursement, izin, lembur, dokumen privat, slip, tugas,
+  progress, pinjaman aset, lifecycle); supervisor bawahan
+  langsung + divisi yang dipimpin, manager anggota divisinya,
+  owner/HR semua. Detail/ubah/putuskan data orang lain 403/404,
+  daftar (termasuk filter `user_id` orang lain) tidak memuat
+  data orang lain. Membuat data atas nama orang lain hanya
+  owner/HR. Delegasi workflow hanya dari peninjau
+  (atasan/HR/owner).
+- CSRF mutasi cookie dashboard: header `X-XSRF-TOKEN` cocok
+  cookie `XSRF-TOKEN` sesudah normalisasi percent-encoding,
+  atau `X-CSRF-TOKEN`/`X-XSRF-TOKEN` sama token sesi hasil
+  dekripsi cookie, atau `Sec-Fetch-Site`
+  same-origin/same-site/none, atau Origin/Referer se-host /
+  se-domain terdaftar dengan Host, `X-Forwarded-Host`,
+  `APP_URL`, atau `TRUSTED_HOSTS`. Token salah dari situs lain
+  tetap 403 `csrf_mismatch`. Host produksi
+  `neza-workforce.nurqalam.my.id` dan
+  `api-neza-workforce.nurqalam.my.id` terpercaya bawaan;
+  tambah host lain lewat env `TRUSTED_HOSTS` (pisah koma).
+- Label orang: item HR membawa `{prefix}_name`,
+  `{prefix}_position`, `{prefix}_employee_number`,
+  `{prefix}_nik` (alias nomor induk karyawan, bukan NIK KTP),
+  dan `{prefix}_label` ("Nama (Jabatan) · EMP-2027-0001")
+  untuk owner/employee/user, assignee, assigned_by/assigner,
+  reviewer, approver, decided_by, borrower, created_by/creator,
+  paid_by/payer, reporter, actor, supervisor, head, handover,
+  requester, target — bukan ID mentah saja.
+- Health/system status melaporkan `version: "0.2.4"`.

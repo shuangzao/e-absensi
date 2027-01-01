@@ -4,10 +4,10 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "app.nezha.absensi.mobile"
-        minSdk = 26; targetSdk = 35; versionCode = 42; versionName = "0.2.3"
+        minSdk = 26; targetSdk = 35; versionCode = 43; versionName = "0.2.4"
         // APK universal: satu file untuk HP 32-bit (armeabi-v7a) dan 64-bit.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
-        buildConfigField("String", "API_BASE", "\"http://109.123.235.168:8082/\"")
+        buildConfigField("String", "API_BASE", "\"https://api-neza-workforce.nurqalam.my.id/\"")
         buildConfigField("String", "UPDATE_URL",
             "\"https://raw.githubusercontent.com/shuangzao/e-absensi/main/update/version.json\"")
         // Web client ID dari Google Cloud Console; diisi lewat secret CI

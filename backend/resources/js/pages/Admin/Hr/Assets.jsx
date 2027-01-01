@@ -87,7 +87,7 @@ export default function Assets() {
                 { key: 'condition', label: 'Kondisi',
                   render: (row, v) => CONDITIONS.find(([c]) => c === v)?.[1] ?? v ?? '-' },
                 { key: 'location', label: 'Lokasi' },
-                { key: 'borrower_name', label: 'Dipinjam oleh' },
+                { key: 'borrower_name', label: 'Dipinjam oleh', type: 'person' },
                 { key: 'due_at', label: 'Jatuh tempo kembali', type: 'date' },
                 { key: 'handover', label: 'Bukti serah terima',
                   type: 'attachment', attachmentPrefix: 'handover' },

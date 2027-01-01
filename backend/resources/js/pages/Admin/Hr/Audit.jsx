@@ -44,8 +44,7 @@ export default function Audit() {
             ]}
             columns={[
                 { key: 'created_at', label: 'Waktu', type: 'datetime' },
-                { key: ['actor_name', 'user_name'], label: 'Pelaku' },
-                { key: 'actor_position', label: 'Jabatan' },
+                { key: ['actor_name', 'user_name'], label: 'Pelaku', type: 'person' },
                 { key: 'action', label: 'Aksi' },
                 { key: 'decision_label', label: 'Keputusan' },
                 { key: 'entity_type', label: 'Jenis data' },

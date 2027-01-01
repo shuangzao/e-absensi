@@ -63,6 +63,8 @@ import kotlinx.coroutines.launch
             Anim.press(it); (activity as? MainActivity)?.openNotifications(it) }
         binding.menuPayroll.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.openPayslips(it) }
+        binding.menuEmployeeData.setOnClickListener {
+            Anim.press(it); (activity as? MainActivity)?.openEmployeeData(it) }
         binding.menuUpdate.setOnClickListener {
             Anim.press(it); (activity as? MainActivity)?.checkUpdateManually() }
         binding.menuVersion.setOnClickListener {

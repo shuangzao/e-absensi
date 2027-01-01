@@ -98,11 +98,17 @@ pub(crate) async fn attendance_data(date: &str) -> Value {
 /// Approval admin: semua status (pending didahulukan), satu query
 /// per jenis. Urutan tuple: absensi, izin, lembur, tukar, wajah.
 pub(crate) async fn approvals_data() -> (Value, Value, Value, Value, Value) {
-    let attendances = attendances::attendances_pending_first().await;
-    let leaves = leave_overtime::leaves_pending_first().await;
-    let overtimes = leave_overtime::overtimes_pending_first().await;
-    let shift_swaps = shift_swaps::shift_swaps_pending_first().await;
+    let mut attendances = attendances::attendances_pending_first().await;
+    let mut leaves = leave_overtime::leaves_pending_first().await;
+    let mut overtimes = leave_overtime::overtimes_pending_first().await;
+    let mut shift_swaps = shift_swaps::shift_swaps_pending_first().await;
     let face_changes = face_changes::face_changes_pending_first().await;
+    // Tahap workflow bertingkat tampil di dashboard approval.
+    let viewer = json!({"id": 0, "role": "employee"});
+    crate::application::workflow::enrich_items("attendance", &viewer, &mut attendances).await;
+    crate::application::workflow::enrich_items("leave", &viewer, &mut leaves).await;
+    crate::application::workflow::enrich_items("overtime", &viewer, &mut overtimes).await;
+    crate::application::workflow::enrich_items("shift-swap", &viewer, &mut shift_swaps).await;
     let tag = |items: Vec<Value>, kind: &str| -> Value {
         json!(items
             .into_iter()

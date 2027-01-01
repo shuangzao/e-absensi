@@ -441,6 +441,11 @@ pub async fn wfh_create(request: Request) -> Response {
                 json!({"owner_id": owner_id, "office_id": office_id}),
             )
             .await;
+            let days = crate::domain::calendar::parse_date(start)
+                .zip(crate::domain::calendar::parse_date(end))
+                .map(|(a, b)| b.3 - a.3 + 1);
+            let workflow =
+                crate::application::workflow::start("wfh", id, uid(&user), None, days).await;
             notify_infra::notify_approvers(
                 owner_id,
                 "Pengajuan WFH menunggu persetujuan",
@@ -468,6 +473,7 @@ pub async fn wfh_create(request: Request) -> Response {
                 201,
                 json!({
                     "message": "Pengajuan WFH terkirim dan menunggu persetujuan atasan/admin.",
+                    "workflow": workflow,
                     "wfh": repo::wfh_json(id).await,
                 }),
             )
@@ -503,11 +509,27 @@ pub async fn wfh_list(request: Request) -> Response {
 }
 
 pub async fn wfh_approvals(request: Request) -> Response {
-    let user = match require_approver(&request).await {
+    let user = match require_approver_or_delegate(&request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
-    let items = repo::wfh_list_pending(uid(&user), role_of(&user).can_approve_any()).await;
+    let mut items = repo::wfh_list_pending(uid(&user), role_of(&user).can_approve_any()).await;
+    crate::application::workflow::enrich_items("wfh", &user, &mut items).await;
+    items.retain(|item| {
+        item["workflow"].is_null() || item["workflow"]["can_decide"].as_bool() == Some(true)
+    });
+    for subject_id in crate::application::workflow::my_task_subjects(&user, "wfh").await {
+        if !items.iter().any(|item| item["id"].as_i64() == Some(subject_id)) {
+            let mut item = repo::wfh_json(subject_id).await;
+            if item.is_object() {
+                item["workflow"] =
+                    crate::application::workflow::workflow_for("wfh", subject_id, Some(&user))
+                        .await;
+                item["workflow_label"] = item["workflow"]["workflow_label"].clone();
+                items.push(item);
+            }
+        }
+    }
     secure_resp(
         &request,
         200,
@@ -520,7 +542,7 @@ pub async fn wfh_approvals(request: Request) -> Response {
 }
 
 async fn wfh_decide(request: &Request, approve: bool) -> Response {
-    let user = match require_approver(request).await {
+    let user = match require_approver_or_delegate(request).await {
         Ok(user) => user,
         Err(r) => return r,
     };
@@ -530,9 +552,6 @@ async fn wfh_decide(request: &Request, approve: bool) -> Response {
     let Some((owner_id, status)) = repo::wfh_owner(id).await else {
         return not_found("Pengajuan WFH tidak ditemukan.");
     };
-    if !can_decide_for(&user, owner_id).await {
-        return forbidden("Kamu hanya boleh memutuskan WFH bawahan langsung/anggota divisimu.");
-    }
     if status != "pending" {
         return err_code(
             409,
@@ -542,6 +561,30 @@ async fn wfh_decide(request: &Request, approve: bool) -> Response {
     }
     let body = body_json(request);
     let note = str_field(&body, "note");
+    // Gerbang workflow bertingkat (giliran peninjau/delegasi).
+    let mut workflow_final = false;
+    match crate::application::workflow::gate(&user, "wfh", id, approve, note).await {
+        Ok(crate::application::workflow::Gate::Advanced(workflow)) => {
+            return secure_resp(
+                request,
+                200,
+                json!({
+                    "message": format!(
+                        "Tahap ini disetujui. {}.",
+                        workflow["workflow_label"].as_str().unwrap_or_default()
+                    ),
+                    "workflow": workflow,
+                    "wfh": repo::wfh_json(id).await,
+                }),
+            );
+        }
+        Ok(crate::application::workflow::Gate::Final(_)) => workflow_final = true,
+        Ok(crate::application::workflow::Gate::Legacy) => {}
+        Err((status, body)) => return secure_resp(request, status, body),
+    }
+    if !workflow_final && !can_decide_for(&user, owner_id).await {
+        return forbidden("Kamu hanya boleh memutuskan WFH bawahan langsung/anggota divisimu.");
+    }
     if note.chars().count() > 1000 {
         return validation("Catatan keputusan maksimal 1000 karakter.");
     }
@@ -2217,6 +2260,16 @@ pub async fn hr_list(request: Request) -> Response {
         }
     }
     mark_can_approve(&user, &mut items).await;
+    // Workflow bertingkat: tahap alur + can_approve mengikuti giliran.
+    let workflow_kind = match resource.as_str() {
+        "wfh" => Some("wfh"),
+        "reimbursements" => Some("reimbursement"),
+        "overtime-attendance" | "overtime-sessions" => Some("overtime-session"),
+        _ => None,
+    };
+    if let Some(kind) = workflow_kind {
+        crate::application::workflow::enrich_items(kind, &user, &mut items).await;
+    }
     if resource == "payslips" && admin_like {
         for item in items.iter_mut() {
             if item["status"].as_str() == Some("published") {
@@ -2536,11 +2589,14 @@ pub async fn hr_detail(request: Request) -> Response {
     }
     // Slip milik karyawan tetap terkunci di detail (wajah+PIN
     // lewat endpoint unlock); admin melihat penuh.
-    let item = if resource == "payslips" && !admin_like {
+    let mut item = if resource == "payslips" && !admin_like {
         repo::payslip_locked_json(item.clone())
     } else {
         item
     };
+    // Label nama+jabatan+NIK untuk owner/reviewer/assignee dll,
+    // bukan ID mentah saja.
+    repo::enrich_person_labels(std::slice::from_mut(&mut item)).await;
     let mut body = json!({
         "resource": resource,
         "item": item,

@@ -51,6 +51,8 @@ pub async fn init() -> laravel::Result<()> {
     // Seed kantor + shift bawaan (seeder bawaan, ORM upsert).
     crate::seeders::database().await?;
     settings::seed_defaults().await;
+    // Definisi workflow bertingkat bawaan (sekali, saat kosong).
+    crate::application::workflow::seed_defaults().await;
     notifications::normalize_legacy_types().await;
     seed_admin().await;
     // Pengguna lama yang belum punya nomor pegawai diisi sekarang

@@ -42,6 +42,9 @@ import kotlinx.coroutines.launch
         binding.back.setOnClickListener {
             Anim.press(it); parentFragmentManager.popBackStack()
         }
+        binding.delegation.setOnClickListener {
+            Anim.press(it); openDelegation()
+        }
         binding.swipe.setColorSchemeResources(R.color.accent)
         binding.swipe.setProgressBackgroundColorSchemeResource(R.color.surface2)
         binding.swipe.setOnRefreshListener {
@@ -113,8 +116,16 @@ import kotlinx.coroutines.launch
                 ActionRows.add(
                     binding.rows, iconFor(kind),
                     "${item.title} · ${item.employeeName}",
-                    item.subtitle + if (item.kind == "attendance")
-                        "\nAbsen ini belum final sampai kamu menyetujui." else "",
+                    // Label tahap alur bertingkat tampil sebagai
+                    // baris pertama subjudul, mis. "Tahap 1 dari 2 ·
+                    // Menunggu Atasan (Supervisor)".
+                    listOfNotNull(
+                        item.workflowLabel?.takeIf { it.isNotBlank() },
+                        item.subtitle.takeIf { it.isNotBlank() })
+                        .joinToString("\n") +
+                        if (item.kind == "attendance")
+                            "\nAbsen ini belum final sampai kamu menyetujui."
+                        else "",
                     approveLabel = "Setujui", rejectLabel = "Tolak",
                     onApprove = { confirm(item, approve = true) },
                     onReject = { confirm(item, approve = false) })
@@ -146,11 +157,32 @@ import kotlinx.coroutines.launch
         ApprovalNoteSheet().apply {
             noteSheet = this
             sheetTitle = (if (approve) "Setujui " else "Tolak ") + item.title
-            sheetMessage = listOf(item.employeeName, item.subtitle)
-                .filter { it.isNotBlank() }.joinToString(" · ")
+            // Label tahap + timeline ringkas ikut di konfirmasi,
+            // supaya jelas keputusan ini tahap ke berapa dan siapa
+            // tahap berikutnya.
+            sheetMessage = listOfNotNull(
+                listOf(item.employeeName, item.subtitle)
+                    .filter { it.isNotBlank() }.joinToString(" · ")
+                    .takeIf { it.isNotBlank() },
+                item.workflowLabel?.takeIf { it.isNotBlank() },
+                item.workflow?.timelineLines()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.joinToString("\n"))
+                .joinToString("\n")
             confirmLabel = if (approve) "Ya, Setujui" else "Ya, Tolak"
             onConfirm = { note -> viewModel.act(item, approve, note) }
         }.showSafe(parentFragmentManager, "approval-note")
+    }
+    /** Sheet delegasi persetujuan: lihat/buat/hapus delegasi saya. */
+    private fun openDelegation() {
+        DelegationSheet().apply {
+            onLoad = { done -> viewModel.loadDelegations(done) }
+            onCreate = { delegateId, startsAt, endsAt, reason, done ->
+                viewModel.createDelegation(
+                    delegateId, startsAt, endsAt, reason, done)
+            }
+            onDelete = { id, done -> viewModel.deleteDelegation(id, done) }
+        }.showSafe(parentFragmentManager, "delegation")
     }
     private fun iconFor(kind: String): Int = when (kind) {
         "leave" -> R.drawable.ic3d_leave

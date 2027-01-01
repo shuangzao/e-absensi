@@ -267,7 +267,7 @@ pub async fn hr_page(request: Request) -> Response {
     // dokumen/slip/audit owner-HR saja.
     let role = crate::domain::rbac::Role::parse(panel_user["role"].as_str().unwrap_or_default());
     let allowed = role.is_admin_like()
-        || matches!(slug, "tasks" | "progress" | "wfh" | "reimbursements") && role.can_approve()
+        || matches!(slug, "tasks" | "progress" | "wfh" | "reimbursements" | "workflow") && role.can_approve()
         || matches!(slug, "divisions" | "announcements" | "assets" | "surveys")
             && role.can_manage_content();
     if !allowed {
@@ -284,6 +284,8 @@ pub async fn hr_page(request: Request) -> Response {
         "surveys" => "Admin/Hr/Surveys",
         "payslips" => "Admin/Hr/Payslips",
         "wfh" => "Admin/Hr/Wfh",
+        "workflow" => "Admin/Hr/Workflow",
+        "lifecycle" => "Admin/Hr/EmployeeLifecycle",
         "audit" => "Admin/Hr/Audit",
         _ => return redirect("/admin"),
     };

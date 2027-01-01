@@ -195,6 +195,16 @@ pub(crate) async fn do_check_in(
     .await;
     match result {
         Some(id) => {
+            if outside_kind.is_some() {
+                let _ = crate::application::workflow::start(
+                    "attendance",
+                    id,
+                    user_id,
+                    None,
+                    None,
+                )
+                .await;
+            }
             let note = if status == "telat" {
                 format!(
                     "Absen masuk tercatat pukul {} WIB (telat {late_minutes} menit).",
@@ -440,6 +450,12 @@ pub(crate) async fn do_check_out(
         "attendance",
     )
     .await;
+    if approval_status == "pending" {
+        // Mulai alur bila belum ada (mis. masuk normal, pulang
+        // luar jam); start() idempoten untuk instance existing.
+        let _ =
+            crate::application::workflow::start("attendance", row.id, user_id, None, None).await;
+    }
     if checkout_outside && approval_status == "pending" {
         notifications::notify_approvers(
             user_id,
@@ -494,6 +510,14 @@ pub(crate) async fn do_check_out(
         })
         .await
         {
+            let _ = crate::application::workflow::start(
+                "overtime",
+                overtime_id,
+                user_id,
+                None,
+                None,
+            )
+            .await;
             overtime_outside = overtime_json(overtime_id).await;
             db::notify(user_id, "Lembur luar jam diajukan",
                 &format!("{outside_minutes} menit di luar jam kerja diajukan sebagai lembur dan menunggu persetujuan."),

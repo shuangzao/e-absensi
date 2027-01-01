@@ -158,6 +158,11 @@ pub async fn create_leave(request: Request) -> Response {
     {
         Some(id) => {
             store_resolved("leave_requests", id, &attachment).await;
+            let days = crate::domain::calendar::parse_date(start)
+                .zip(crate::domain::calendar::parse_date(end))
+                .map(|(a, b)| b.3 - a.3 + 1);
+            let workflow =
+                crate::application::workflow::start("leave", id, user_id, None, days).await;
             db::notify(
                 user_id,
                 "Pengajuan terkirim",
@@ -178,7 +183,7 @@ pub async fn create_leave(request: Request) -> Response {
             .await;
             resp(
                 201,
-                json!({"message":"Pengajuan izin/cuti terkirim.","leave":leave_json(id).await}),
+                json!({"message":"Pengajuan izin/cuti terkirim.","workflow":workflow,"leave":leave_json(id).await}),
             )
         }
         None => {
@@ -286,6 +291,8 @@ pub async fn create_overtime(request: Request) -> Response {
     {
         Some(id) => {
             store_resolved("overtimes", id, &attachment).await;
+            let workflow =
+                crate::application::workflow::start("overtime", id, user_id, None, None).await;
             let hours = (minutes as f64 / 60.0 * 100.0).round() / 100.0;
             db::notify(
                 user_id,
@@ -307,7 +314,7 @@ pub async fn create_overtime(request: Request) -> Response {
             .await;
             resp(
                 201,
-                json!({"message":"Pengajuan lembur terkirim.","overtime":overtime_json(id).await}),
+                json!({"message":"Pengajuan lembur terkirim.","workflow":workflow,"overtime":overtime_json(id).await}),
             )
         }
         None => {

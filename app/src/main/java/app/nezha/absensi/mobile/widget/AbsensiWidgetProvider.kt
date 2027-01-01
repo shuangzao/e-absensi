@@ -9,18 +9,37 @@ import android.widget.RemoteViews
 import app.nezha.absensi.mobile.R
 import app.nezha.absensi.mobile.data.AppPrefs
 import app.nezha.absensi.mobile.ui.MainActivity
+import java.util.concurrent.Executors
 
 /**
  * Widget layar utama: status absen + istirahat tersimpan + jam shift,
  * tombol cepat kontekstual. Tombol Absen/Istirahat membuka aplikasi
  * ke aksi yang benar (alur GPS+selfie / slide istirahat), tidak pernah
  * absen diam-diam dari widget.
+ *
+ * Sentry ABSENSI-ANDROID-5 (ANR onUpdate): membaca SharedPreferences
+ * (disk I/O, apalagi muatan pertama sesudah proses mati) tidak boleh
+ * di main thread receiver. onUpdate memakai goAsync() dan render di
+ * background executor; tidak ada network/DB di widget, hanya cache
+ * prefs dari dashboard terakhir.
  */
 class AbsensiWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { id -> manager.updateAppWidget(id, views(context)) }
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                val rendered = views(appContext)
+                ids.forEach { id -> manager.updateAppWidget(id, rendered) }
+            } catch (_: Exception) {
+                // Widget gagal render tidak boleh menjatuhkan proses.
+            } finally {
+                pending.finish()
+            }
+        }
     }
     companion object {
+        private val executor = Executors.newSingleThreadExecutor()
         fun views(context: Context): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_absensi)
             views.setTextViewText(R.id.widgetStatus, AppPrefs.statusText(context))
@@ -57,13 +76,21 @@ class AbsensiWidgetProvider : AppWidgetProvider() {
                     putExtra(MainActivity.EXTRA_WIDGET_ACTION, action)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        /** Segarkan semua widget terpasang (dipanggil setelah dashboard/boot). */
+        /** Segarkan semua widget terpasang (dipanggil setelah dashboard/boot).
+         *  Render di background yang sama: pemanggil di main thread tidak
+         *  ikut membaca prefs dari disk. */
         fun refreshAll(context: Context) {
-            runCatching {
-                val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(
-                    ComponentName(context, AbsensiWidgetProvider::class.java))
-                ids.forEach { id -> manager.updateAppWidget(id, views(context)) }
+            val appContext = context.applicationContext
+            executor.execute {
+                runCatching {
+                    val manager = AppWidgetManager.getInstance(appContext)
+                    val ids = manager.getAppWidgetIds(
+                        ComponentName(appContext, AbsensiWidgetProvider::class.java))
+                    if (ids.isNotEmpty()) {
+                        val rendered = views(appContext)
+                        ids.forEach { id -> manager.updateAppWidget(id, rendered) }
+                    }
+                }
             }
         }
     }

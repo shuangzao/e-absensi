@@ -3,6 +3,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nezha.absensi.mobile.data.Repository
 import app.nezha.absensi.mobile.data.model.ApprovalItem
+import app.nezha.absensi.mobile.data.model.Colleague
+import app.nezha.absensi.mobile.data.model.Delegation
 import app.nezha.absensi.mobile.ui.common.UiState
 import app.nezha.absensi.mobile.ui.common.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -66,4 +68,54 @@ import kotlinx.coroutines.launch
         }
     }
     fun clearMessage() { _message.value = null }
+
+    // ---- delegasi persetujuan ----
+    private var delegationBusy = false
+
+    /**
+     * Muat delegasi saya + daftar rekan untuk picker (diri sendiri
+     * dikeluarkan). Rekan gagal dimuat -> pakai cache rekan bila ada,
+     * delegasi tetap tampil; error hanya bila delegasi gagal.
+     */
+    fun loadDelegations(
+        done: (delegations: List<Delegation>, colleagues: List<Colleague>,
+               error: String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val myId = repo.cachedMe()?.id ?: 0
+            val colleagues = runCatching { repo.colleagues() }
+                .getOrElse { repo.cachedColleagues() }
+                .filter { it.id != myId }
+            runCatching { repo.delegations() }
+                .onSuccess { done(it, colleagues, null) }
+                .onFailure { done(emptyList(), colleagues, it.userMessage()) }
+        }
+    }
+
+    /** Buat delegasi; [done] null = sukses (sheet tetap terbuka
+     *  sampai server menjawab, lalu daftar dimuat ulang). */
+    fun createDelegation(delegateId: Long, startsAt: String,
+                         endsAt: String, reason: String,
+                         done: (error: String?) -> Unit) {
+        if (delegationBusy) return
+        delegationBusy = true
+        viewModelScope.launch {
+            runCatching {
+                repo.createDelegation(delegateId, startsAt, endsAt, reason)
+            }.onSuccess { done(null) }
+                .onFailure { done(it.userMessage()) }
+            delegationBusy = false
+        }
+    }
+
+    fun deleteDelegation(id: Long, done: (error: String?) -> Unit) {
+        if (delegationBusy) return
+        delegationBusy = true
+        viewModelScope.launch {
+            runCatching { repo.deleteDelegation(id) }
+                .onSuccess { done(null) }
+                .onFailure { done(it.userMessage()) }
+            delegationBusy = false
+        }
+    }
 }

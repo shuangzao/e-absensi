@@ -413,8 +413,9 @@ binding.breakSlide.setSlideLoading(true)
         if (!granted) { ensureLocationPermission(); return }
         if (_binding != null && lastFix == null)
             binding.geofenceLine.setTextIfChanged("Memeriksa lokasi…")
+        val ctx = context ?: return
         viewLifecycleOwner.lifecycleScope.launch {
-            val fix = LocationHelper.currentFix(requireContext())
+            val fix = LocationHelper.currentFix(ctx)
             if (_binding == null) return@launch
             if (fix == null) {
                 binding.geofenceLine.setTextIfChanged("GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi.")
@@ -481,8 +482,9 @@ binding.breakSlide.setSlideLoading(true)
             PackageManager.PERMISSION_GRANTED
         if (!granted) { ensureLocationPermission(); return }
         binding.attendanceButton.setLoading(true, "Mencari lokasi…")
+        val ctx = context ?: return
         viewLifecycleOwner.lifecycleScope.launch {
-            val fix = LocationHelper.currentFix(requireContext())
+            val fix = LocationHelper.currentFix(ctx)
             if (_binding == null) return@launch
             binding.attendanceButton.setLoading(false)
             dashboard?.let { render(it) }
@@ -517,6 +519,7 @@ binding.breakSlide.setSlideLoading(true)
         (activity as? MainActivity)?.openFaceCapture(fragment)
     }
     private fun showConfirmSheet() {
+        if (!isAdded) return
         val fix = lastFix ?: return
         val sheet = AttendanceConfirmSheet().apply {
             attendanceSheet = this
@@ -531,7 +534,7 @@ binding.breakSlide.setSlideLoading(true)
             onSubmit = { note, outsideReason ->
                 // Encode selfie (decode+JPEG+base64) di background:
                 // main thread Infinix tidak macet saat kirim absen.
-                viewLifecycleOwner.lifecycleScope.launch {
+                lifecycleScope.launch {
                     val selfie = selfieFile?.let { file ->
                         kotlinx.coroutines.withContext(
                             kotlinx.coroutines.Dispatchers.IO) {

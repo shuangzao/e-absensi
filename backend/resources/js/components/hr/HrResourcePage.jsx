@@ -23,6 +23,11 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TimeInput } from '@astryxdesign/core/TimeInput';
 import AdminLayout, { canRole, rupiah, useCurrentUser } from '../../layouts/AdminLayout.jsx';
+import {
+    apiFetch, csrfHeaders, isCsrfFailure, refreshCsrf, serverMessage,
+} from '../../lib/api.js';
+
+export { serverMessage };
 
 // Mesin halaman HR admin (Astryx). Kontrak API:
 //   GET  /api/hr/options -> { employees, divisions, offices, assets,
@@ -43,8 +48,12 @@ import AdminLayout, { canRole, rupiah, useCurrentUser } from '../../layouts/Admi
 // Lampiran resource: attachment_url/name/mime/size; nama pendamping
 // assignee_name/division_name/owner_name/borrower_name/
 // audience_name/task_title/asset_name (fallback nama lama tetap
-// dibaca). Auth cookie sesi admin; mutasi mengirim CSRF double-submit
-// (X-XSRF-TOKEN persis cookie + X-CSRF-TOKEN meta bila ada).
+// dibaca). Auth cookie sesi admin; mutasi lewat lib/api.js
+// (X-XSRF-TOKEN segar dari cookie tiap permintaan, tanpa meta
+// stale, ulang sekali sesudah refresh cookie bila CSRF gagal).
+// Orang selalu tampil nama + jabatan + NIK/nomor karyawan dari
+// field pendamping *_name/*_position/*_employee_number (atau
+// *_nik); ID mentah tidak pernah ditampilkan.
 // Sheet/dialog TIDAK tutup sebelum server menjawab dan tetap terbuka
 // saat gagal. Tidak ada data mock: 404/501 -> empty state jujur.
 // Semua kontrol interaktif Astryx: Selector searchable/clearable
@@ -124,7 +133,11 @@ const DETAIL_LABELS = {
     reporter_name: 'Pelapor', creator_name: 'Penulis',
     author_name: 'Penulis', created_by_name: 'Dibuat oleh',
     approved_by_name: 'Disetujui oleh', rejected_by_name: 'Ditolak oleh',
+    reviewed_by_name: 'Direview oleh', decided_by_name: 'Diputuskan oleh',
     paid_by_name: 'Dibayar oleh', entity_type: 'Jenis data',
+    requester_name: 'Pengaju', target_name: 'Rekan',
+    delegator_name: 'Pemberi delegasi', delegate_name: 'Penerima delegasi',
+    escalated_to_name: 'Dieskalasi ke', head_name: 'Kepala divisi',
     action: 'Aksi', status: 'Status', old_status: 'Status lama',
     new_status: 'Status baru', note: 'Catatan', notes: 'Catatan',
     result: 'Hasil', description: 'Deskripsi', reason: 'Alasan',
@@ -323,11 +336,106 @@ function detailValue(key, value, statuses) {
 // *_json, metadata, can_approve, decision mentah, *_path, lampiran
 // mentah) dan nilai null/kosong/false dilewati; label Bahasa
 // Indonesia. Dipakai DetailView dan rincian perubahan audit.
+// Prefix field orang: {prefix}_name + {prefix}_position +
+// {prefix}_employee_number/*_nik selalu dirender satu kesatuan
+// "Nama · Jabatan · NIK …", tidak pernah "Reviewed by 2"/ID mentah.
+// Bila payload belum membawa jabatan/NIK, nama saja yang tampil
+// (field pendamping yang dibutuhkan dicatat untuk backend).
+export const PERSON_PREFIXES = {
+    approved_by: 'Disetujui oleh', rejected_by: 'Ditolak oleh',
+    reviewed_by: 'Direview oleh', decided_by: 'Diputuskan oleh',
+    paid_by: 'Dibayar oleh', created_by: 'Dibuat oleh',
+    updated_by: 'Diubah oleh', actor: 'Pelaku',
+    assignee: 'Penanggung jawab', owner: 'Pemilik',
+    borrower: 'Dipinjam oleh', reporter: 'Pelapor',
+    supervisor: 'Atasan langsung', head: 'Kepala divisi',
+    creator: 'Penulis', author: 'Penulis', payer: 'Dibayar oleh',
+    user: 'Karyawan', employee: 'Karyawan', requester: 'Pengaju',
+    target: 'Rekan', delegator: 'Pemberi delegasi',
+    delegate: 'Penerima delegasi', escalated_to: 'Dieskalasi ke',
+    on_behalf_of: 'Atas nama',
+};
+
+export function personParts(row, prefix) {
+    if (!row || !prefix) return null;
+    const name = row[`${prefix}_name`] ?? null;
+    // Payload lama menaruh jabatan/NIK karyawan utama tanpa prefix
+    // (position/employee_number) di row slip/dokumen/WFH.
+    const generic = ['employee', 'user', 'owner'].includes(prefix);
+    const position = row[`${prefix}_position`]
+        ?? (generic ? row.position ?? null : null);
+    const nik = row[`${prefix}_employee_number`] ?? row[`${prefix}_nik`]
+        ?? row[`${prefix}_number`]
+        ?? (generic ? row.employee_number ?? row.nik ?? null : null);
+    if (!name && !position && !nik) return null;
+    return { name, position, nik };
+}
+
+export function personLabel(row, prefix) {
+    const parts = personParts(row, prefix);
+    if (!parts) return null;
+    return [parts.name, parts.position,
+            parts.nik ? `NIK ${parts.nik}` : null]
+        .filter(Boolean).join(' · ') || null;
+}
+
+// Sel orang untuk tabel: nama tegas, jabatan + NIK sebagai
+// subteks. Nama belum dikirim server tetapi ID ada -> fallback
+// rapi, bukan angka mentah.
+export function PersonCell({ row, prefix, fallbackName = null }) {
+    const parts = personParts(row, prefix);
+    const name = parts?.name ?? fallbackName;
+    if (!name) {
+        return row?.[`${prefix}_id`] !== null
+            && row?.[`${prefix}_id`] !== undefined
+            ? <span className="hr-hint">Nama belum tersedia</span>
+            : '-';
+    }
+    const sub = [parts?.position, parts?.nik ? `NIK ${parts.nik}` : null]
+        .filter(Boolean).join(' · ');
+    return (
+        <span className="hr-person">
+            <strong>{name}</strong>
+            {sub ? <small>{sub}</small> : null}
+        </span>
+    );
+}
+
+// Label keputusan manusiawi dari row: field *_label server bila
+// sudah bernama, sintesis nama+jabatan+NIK bila labelnya masih
+// "Reviewed by 2", fallback rapi tanpa ID bila keduanya absen.
+export function decisionLabel(row) {
+    const synthesized = ['reviewed_by', 'approved_by', 'rejected_by',
+        'decided_by']
+        .map((prefix) => personLabel(row, prefix)
+            && `${PERSON_PREFIXES[prefix]} ${personLabel(row, prefix)}`)
+        .find(Boolean);
+    const raw = row?.decision_label ?? row?.approved_by_label ?? null;
+    if (raw && !/\bby\s+\d+\s*$/i.test(String(raw))) return raw;
+    return synthesized ?? (raw ? 'Sudah diputuskan' : null);
+}
+
 export function detailEntries(obj, statuses) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
+    const consumed = new Set();
+    const personEntry = {};
+    Object.keys(PERSON_PREFIXES).forEach((prefix) => {
+        const label = personLabel(obj, prefix);
+        if (!label) return;
+        personEntry[`${prefix}_name`] = {
+            key: `${prefix}_name`,
+            label: PERSON_PREFIXES[prefix],
+            value: label,
+        };
+        consumed.add(`${prefix}_position`);
+        consumed.add(`${prefix}_employee_number`);
+        consumed.add(`${prefix}_nik`);
+        consumed.add(`${prefix}_number`);
+    });
     return Object.entries(obj)
-        .filter(([k, v]) => !isHiddenDetailKey(k) && !isEmptyDetailValue(v))
-        .map(([k, v]) => ({
+        .filter(([k, v]) => !consumed.has(k)
+            && !isHiddenDetailKey(k) && !isEmptyDetailValue(v))
+        .map(([k, v]) => personEntry[k] ?? ({
             key: k,
             label: DETAIL_LABELS[k]
                 ?? humanizeKey(k.endsWith('_name') ? k.slice(0, -5) : k),
@@ -421,6 +529,13 @@ function formatCell(row, col, statuses) {
         );
     }
     const v = cellValue(row, col);
+    if (col.type === 'person') {
+        const keys = Array.isArray(col.key) ? col.key : [col.key];
+        const nameKey = keys.find((k) => row?.[k]) ?? keys[0];
+        const prefix = col.person
+            ?? String(nameKey).replace(/_name$/, '');
+        return <PersonCell row={row} prefix={prefix} fallbackName={v} />;
+    }
     if (col.render) return col.render(row, v);
     if (v === null) return '-';
     if (col.type === 'money') return rupiah(v);
@@ -441,6 +556,15 @@ function formatCell(row, col, statuses) {
     }
     if (col.type === 'period') return monthYearLabel(v);
     const key = Array.isArray(col.key) ? col.key[0] : col.key;
+    if (['decision_label', 'approved_by_label', 'paid_by_label'].includes(key)) {
+        // Label keputusan server yang masih "Reviewed by 2" tidak
+        // ditampilkan mentah: sintesis nama+jabatan+NIK dari field
+        // pendamping bila ada, selain itu fallback rapi tanpa ID.
+        if (key === 'paid_by_label' && personLabel(row, 'paid_by')) {
+            return `Dibayar oleh ${personLabel(row, 'paid_by')}`;
+        }
+        return decisionLabel(row) ?? String(v);
+    }
     if (key === 'entity_type') return entityTypeLabel(v);
     if (key === 'action') return actionLabel(v);
     if (key === 'role' || key === 'old_role' || key === 'new_role') {
@@ -456,55 +580,8 @@ function formatCell(row, col, statuses) {
     return String(v);
 }
 
-function csrfTokens() {
-    // Backend memeriksa double-submit: header X-XSRF-TOKEN harus
-    // persis nilai cookie XSRF-TOKEN, jadi kirim nilai cookie mentah
-    // apa adanya (jangan di-decode). Meta csrf-token, bila ada,
-    // dikirim terpisah sebagai X-CSRF-TOKEN.
-    const meta = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
-    return { meta: meta || null, cookie: match ? match[1] : null };
-}
-
-function csrfHeaders() {
-    const { meta, cookie } = csrfTokens();
-    const headers = {};
-    if (cookie) headers['X-XSRF-TOKEN'] = cookie;
-    if (meta) headers['X-CSRF-TOKEN'] = meta;
-    else if (cookie) headers['X-CSRF-TOKEN'] = cookie;
-    return headers;
-}
-
-export function serverMessage(body, status) {
-    if (body?.errors && typeof body.errors === 'object') {
-        const parts = Object.values(body.errors).flat().filter(Boolean);
-        if (parts.length) return parts.join(' ');
-    }
-    if (body?.message) return body.message;
-    if (status === 419) return 'Token CSRF kedaluwarsa. Muat ulang halaman lalu coba lagi.';
-    if (status === 401) return 'Sesi admin berakhir. Masuk ulang.';
-    if (status === 403) return 'Peran akun ini tidak berhak melakukan aksi tersebut.';
-    if (status === 429) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
-    return `Server menjawab ${status}.`;
-}
-
-async function api(path, options = {}) {
-    const method = options.method ?? 'GET';
-    const headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
-    if (method !== 'GET') {
-        headers['Content-Type'] = 'application/json';
-        Object.assign(headers, csrfHeaders());
-    }
-    const res = await fetch(path, {
-        credentials: 'same-origin',
-        ...options,
-        method,
-        headers: { ...headers, ...(options.headers ?? {}) },
-    });
-    let body = null;
-    try { body = await res.json(); } catch { /* bukan JSON */ }
-    return { res, body };
-}
+// Semua fetch lewat lib/api.js (CSRF segar + retry sekali).
+const api = apiFetch;
 
 // --- Opsi terpusat GET /api/hr/options + fallback daftar lama ---
 // Bentuk item diterima longgar: {id,name,…} / {value,label,…} /
@@ -695,10 +772,11 @@ function useSelectOptions(field) {
 }
 
 // --- Unggah POST /api/uploads (multipart file + purpose) ---
-// XHR agar progres unggah nyata tampil; CSRF double-submit sama
-// seperti mutasi JSON. Hasil { url, name, mime, size } (nested
+// XHR agar progres unggah nyata tampil; CSRF segar dari lib/api.js
+// sama seperti mutasi JSON, ulang sekali sesudah refresh cookie
+// bila server menjawab kegagalan CSRF. Hasil { url, name, mime, size } (nested
 // data/upload juga diterima). Gagal -> pesan server apa adanya.
-export function uploadFile(file, purpose, onProgress) {
+export function uploadFile(file, purpose, onProgress, retried = false) {
     return new Promise((resolve, reject) => {
         const form = new FormData();
         form.append('file', file);
@@ -730,6 +808,11 @@ export function uploadFile(file, purpose, onProgress) {
                     return;
                 }
                 reject(new Error('Server menerima berkas tetapi tidak mengembalikan URL lampiran.'));
+                return;
+            }
+            if (!retried && isCsrfFailure(xhr.status, body)) {
+                refreshCsrf().then(() => uploadFile(file, purpose, onProgress, true))
+                    .then(resolve, reject);
                 return;
             }
             reject(new Error(xhr.status === 404 || xhr.status === 501
@@ -966,6 +1049,7 @@ export default function HrResourcePage(config) {
     const [confirmError, setConfirmError] = useState('');
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
+    const [busyAction, setBusyAction] = useState(null);
     const seq = useRef(0);
 
     const toast = useCallback((text, kind = 'ok') => {
@@ -1249,11 +1333,13 @@ export default function HrResourcePage(config) {
                 {pageCounts.length > 0 && state === 'ready' ? (
                     <div className="hr-chips">
                         {pageCounts.map(([s, n]) => (
-                            <button key={s} type="button" className="hr-chip"
-                                onClick={() => { setStatus(status === s ? '' : s); setPage(1); }}>
-                                <Badge variant={STATUS_VARIANT[s] ?? 'neutral'}
-                                    label={`${statusLabel(statuses, s)}: ${n}`} />
-                            </button>
+                            <Button key={s}
+                                label={`${statusLabel(statuses, s)}: ${n}`}
+                                variant={status === s ? 'primary' : 'ghost'}
+                                onClick={() => {
+                                    setStatus(status === s ? '' : s);
+                                    setPage(1);
+                                }} />
                         ))}
                         <span className="hr-chip-note">
                             {meta.status_counts ? 'total semua data' : 'hitungan halaman ini'}
@@ -1324,9 +1410,11 @@ export default function HrResourcePage(config) {
                                             ) : null}</td>
                                         ) : null}
                                         {columns.map((c) => (
-                                            <td key={c.label}>{formatCell(row, c, statuses)}</td>
+                                            <td key={c.label} data-label={c.label}>
+                                                {formatCell(row, c, statuses)}
+                                            </td>
                                         ))}
-                                        <td>
+                                        <td data-label="Aksi">
                                             <div className="row-actions">
                                                 <Button label="Detail" variant="ghost"
                                                     onClick={() => setSheet({ mode: 'detail', row })} />
@@ -1354,19 +1442,25 @@ export default function HrResourcePage(config) {
                                                 {visibleActions(row).map((a) => (
                                                     <Button key={a.action} label={a.label}
                                                         variant={a.variant ?? 'secondary'}
-                                                        isLoading={busy}
+                                                        isLoading={busyAction === `${row.id}:${a.action}`}
+                                                        isDisabled={busy}
                                                         onClick={async () => {
                                                             if (a.confirm || a.actionFields) {
                                                                 setConfirmError('');
                                                                 setConfirm({ kind: 'extra', row, action: a });
                                                                 return;
                                                             }
-                                                            const r = await act(
-                                                                `/api/hr/${resource}/${row.id}/${a.action}`,
-                                                                a.payload ? a.payload(row, {}) : {},
-                                                                a.success ?? 'Berhasil.',
-                                                            );
-                                                            if (!r.ok) toast(r.message, 'bad');
+                                                            setBusyAction(`${row.id}:${a.action}`);
+                                                            try {
+                                                                const r = await act(
+                                                                    `/api/hr/${resource}/${row.id}/${a.action}`,
+                                                                    a.payload ? a.payload(row, {}) : {},
+                                                                    a.success ?? 'Berhasil.',
+                                                                );
+                                                                if (!r.ok) toast(r.message, 'bad');
+                                                            } finally {
+                                                                setBusyAction(null);
+                                                            }
                                                         }} />
                                                 ))}
                                                 {allowDelete ? (
@@ -1747,7 +1841,7 @@ function ConfirmForm({ confirm, title, note, setNote, busy, error, onCancel, onC
 
 function DetailView({ row, columns, statuses, extra, onClose }) {
     const known = new Set(columns.flatMap((c) => (Array.isArray(c.key) ? c.key : [c.key])));
-    const decision = row?.decision_label ?? row?.approved_by_label ?? null;
+    const decision = decisionLabel(row);
     // Kolom yang sama dengan tabel, kecuali kunci internal/ID mentah
     // dan label keputusan yang sudah jadi banner di atas; nilai
     // kosong/null/false tidak ditampilkan di detail.
@@ -1785,8 +1879,15 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
         <div className="hr-sheet">
             <h2>Detail</h2>
             {decision ? <div className="hr-decision" role="status">{decision}</div> : null}
-            {row?.paid_by_label && row.paid_by_label !== decision ? (
-                <div className="hr-decision" role="status">{row.paid_by_label}</div>
+            {(row?.paid_by_label
+                ?? (personLabel(row, 'paid_by')
+                    ? `Dibayar oleh ${personLabel(row, 'paid_by')}` : null))
+                && (row?.paid_by_label
+                    ?? `Dibayar oleh ${personLabel(row, 'paid_by')}`) !== decision ? (
+                <div className="hr-decision" role="status">
+                    {row?.paid_by_label
+                        ?? `Dibayar oleh ${personLabel(row, 'paid_by')}`}
+                </div>
             ) : null}
             <dl className="hr-detail">
                 {columnEntries.map((e) => (

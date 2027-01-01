@@ -65,6 +65,9 @@ enum class HrFeature(
         "Belum ada dokumen", "Dokumen perusahaan tampil di sini."),
     PAYSLIPS("payslips", "Slip Gaji", "Terkunci wajah dan PIN",
         R.drawable.ic3d_payslip, null, setOf("owner", "hr"), "Buat Slip Gaji"),
+    EMPLOYEE_DATA("employee-data", "Data Kepegawaian",
+        "Data karyawan, keluarga, dan pendidikan",
+        R.drawable.ic3d_briefcase, null, emptySet()),
     REIMBURSEMENTS("reimbursements", "Reimbursement", "Klaim biaya operasional",
         R.drawable.ic3d_reimbursement, "reimbursements", setOf("owner","hr","manager","supervisor","employee"), "Ajukan Klaim",
         "Belum ada klaim", "Pengajuan reimbursement tampil di sini."),
@@ -95,7 +98,7 @@ enum class HrFeature(
          */
         val employeeServices: List<HrFeature> = listOf(
             CHAT, WFH, TASKS, ANNOUNCEMENTS, DOCUMENTS,
-            REIMBURSEMENTS, ASSETS, SURVEYS, OVERTIME_ATTENDANCE)
+            REIMBURSEMENTS, ASSETS, SURVEYS, OVERTIME_ATTENDANCE, EMPLOYEE_DATA)
 
         /** Fitur yang dikelola owner/HR (label "Kelola" di kartu). */
         val hrManaged: Set<HrFeature> = setOf(

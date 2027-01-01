@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
+import { Drawer } from '@astryxdesign/core/Drawer';
 import { Slider } from '@astryxdesign/core/Slider';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TimeInput } from '@astryxdesign/core/TimeInput';
@@ -103,10 +104,14 @@ export default function Shifts({ shifts }) {
         });
     };
     return (
-        <AdminLayout title="Shift & Istirahat" sub="Jam kerja, toleransi telat, dan jendela jam istirahat per shift.">
+        <AdminLayout title="Shift & Istirahat" sub="Jam kerja, toleransi telat, dan jendela jam istirahat per shift."
+            actions={(
+                <Button label="+ Shift baru" variant="primary"
+                    onClick={() => setEditing('new')} />
+            )}>
             <div className="panel">
                 {shifts.length === 0 ? (
-                    <p className="empty">Belum ada shift. Tambahkan shift pertama di bawah.</p>
+                    <p className="empty">Belum ada shift. Tambahkan shift pertama lewat tombol di atas.</p>
                 ) : (
                     <table>
                         <thead>
@@ -118,16 +123,15 @@ export default function Shifts({ shifts }) {
                         <tbody>
                             {shifts.map((shift) => (
                                 <tr key={shift.id}>
-                                    <td><strong>{shift.name}</strong></td>
-                                    <td>{shift.start_time} - {shift.end_time}</td>
-                                    <td>{shift.late_tolerance_minutes} mnt</td>
-                                    <td>{shift.break_start_time} - {shift.break_end_time}</td>
-                                    <td>{shift.break_duration_minutes} mnt</td>
+                                    <td data-label="Shift"><strong>{shift.name}</strong></td>
+                                    <td data-label="Jam kerja">{shift.start_time} - {shift.end_time}</td>
+                                    <td data-label="Toleransi">{shift.late_tolerance_minutes} mnt</td>
+                                    <td data-label="Jam istirahat">{shift.break_start_time} - {shift.break_end_time}</td>
+                                    <td data-label="Durasi baku">{shift.break_duration_minutes} mnt</td>
                                     <td>
                                         <div className="row-actions">
                                             <Button label="Ubah" variant="ghost"
-                                                onClick={() => setEditing(
-                                                    editing === shift.id ? null : shift.id)} />
+                                                onClick={() => setEditing(shift.id)} />
                                             <Button label="Hapus" variant="destructive"
                                                 onClick={() => { setError(''); setDeleting(shift); }} />
                                         </div>
@@ -138,14 +142,25 @@ export default function Shifts({ shifts }) {
                     </table>
                 )}
             </div>
-            <div className="panel">
-                <h2>{editing ? 'Ubah shift' : 'Tambah shift'}</h2>
+            <Drawer
+                isOpen={editing !== null}
+                onOpenChange={(open) => { if (!open) setEditing(null); }}
+                side="end"
+                width="min(560px, 100vw)"
+                label={editing === 'new' ? 'Tambah shift' : 'Ubah shift'}
+            >
+                {editing !== null ? (
+                    <div className="hr-sheet">
+                        <h2>{editing === 'new'
+                            ? 'Tambah shift' : 'Ubah shift'}</h2>
                 <ShiftForm
-                    key={editing ?? 'new'}
+                    key={editing}
                     shift={shifts.find((s) => s.id === editing) ?? null}
                     onDone={() => setEditing(null)}
                 />
-            </div>
+                    </div>
+                ) : null}
+            </Drawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
                 purpose="form" width="min(440px, 92vw)">

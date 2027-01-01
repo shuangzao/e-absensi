@@ -1,4 +1,4 @@
-import HrResourcePage from '../../../components/hr/HrResourcePage.jsx';
+import HrResourcePage, { PersonCell } from '../../../components/hr/HrResourcePage.jsx';
 
 // Status tugas: todo/in_progress/submitted/done. Tenggat: deadline
 // (alias due_at). Tugas ditujukan ke karyawan ATAU divisi lewat
@@ -29,8 +29,10 @@ export default function Tasks() {
             columns={[
                 { key: 'title', label: 'Tugas' },
                 { key: 'assignee_name', label: 'Penanggung jawab',
-                  render: (row, v) => v ?? (row.division_name
-                      ? `Divisi ${row.division_name}` : '-') },
+                  render: (row, v) => (v
+                      ? <PersonCell row={row} prefix="assignee" fallbackName={v} />
+                      : (row.division_name
+                          ? `Divisi ${row.division_name}` : '-')) },
                 { key: 'division_name', label: 'Divisi' },
                 { key: 'priority', label: 'Prioritas',
                   render: (row, v) => row.priority_label

@@ -5,10 +5,20 @@ import android.content.Intent
 import app.nezha.absensi.mobile.widget.AbsensiWidgetProvider
 
 /** Setelah HP menyala / aplikasi diperbarui: jadwalkan ulang pengingat
- *  dan segarkan widget dari prefs terakhir. */
+ *  dan segarkan widget dari prefs terakhir. Baca prefs (disk) di
+ *  background lewat goAsync, bukan main thread receiver (kelas ANR
+ *  yang sama dengan Sentry ABSENSI-ANDROID-5). */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        ReminderScheduler.schedule(context)
-        AbsensiWidgetProvider.refreshAll(context)
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        Thread {
+            try {
+                runCatching { ReminderScheduler.schedule(appContext) }
+                AbsensiWidgetProvider.refreshAll(appContext)
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }

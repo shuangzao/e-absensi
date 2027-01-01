@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
+import { Drawer } from '@astryxdesign/core/Drawer';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Slider } from '@astryxdesign/core/Slider';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -100,10 +101,14 @@ export default function Offices({ offices }) {
         });
     };
     return (
-        <AdminLayout title="Kantor" sub="Lokasi dan radius geofence absensi.">
+        <AdminLayout title="Kantor" sub="Lokasi dan radius geofence absensi."
+            actions={(
+                <Button label="+ Kantor baru" variant="primary"
+                    onClick={() => setEditing('new')} />
+            )}>
             <div className="panel">
                 {offices.length === 0 ? (
-                    <p className="empty">Belum ada kantor. Tambahkan kantor pertama di bawah.</p>
+                    <p className="empty">Belum ada kantor. Tambahkan kantor pertama lewat tombol di atas.</p>
                 ) : (
                     <table>
                         <thead>
@@ -112,15 +117,14 @@ export default function Offices({ offices }) {
                         <tbody>
                             {offices.map((office) => (
                                 <tr key={office.id}>
-                                    <td><strong>{office.name}</strong></td>
-                                    <td>{office.address || '-'}</td>
-                                    <td>{office.latitude}, {office.longitude}</td>
-                                    <td>{office.radius_m} m</td>
+                                    <td data-label="Nama"><strong>{office.name}</strong></td>
+                                    <td data-label="Alamat">{office.address || '-'}</td>
+                                    <td data-label="Koordinat">{office.latitude}, {office.longitude}</td>
+                                    <td data-label="Radius">{office.radius_m} m</td>
                                     <td>
                                         <div className="row-actions">
                                             <Button label="Ubah" variant="ghost"
-                                                onClick={() => setEditing(
-                                                    editing === office.id ? null : office.id)} />
+                                                onClick={() => setEditing(office.id)} />
                                             <Button label="Hapus" variant="destructive"
                                                 onClick={() => { setError(''); setDeleting(office); }} />
                                         </div>
@@ -131,14 +135,25 @@ export default function Offices({ offices }) {
                     </table>
                 )}
             </div>
-            <div className="panel">
-                <h2>{editing ? 'Ubah kantor' : 'Tambah kantor'}</h2>
+            <Drawer
+                isOpen={editing !== null}
+                onOpenChange={(open) => { if (!open) setEditing(null); }}
+                side="end"
+                width="min(560px, 100vw)"
+                label={editing === 'new' ? 'Tambah kantor' : 'Ubah kantor'}
+            >
+                {editing !== null ? (
+                    <div className="hr-sheet">
+                        <h2>{editing === 'new'
+                            ? 'Tambah kantor' : 'Ubah kantor'}</h2>
                 <OfficeForm
-                    key={editing ?? 'new'}
+                    key={editing}
                     office={offices.find((o) => o.id === editing) ?? null}
                     onDone={() => setEditing(null)}
                 />
-            </div>
+                    </div>
+                ) : null}
+            </Drawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
                 purpose="form" width="min(440px, 92vw)">

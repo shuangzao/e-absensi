@@ -25,7 +25,7 @@ export default function Payslips() {
             ]}
             columns={[
                 { key: ['employee_name', 'owner_name'], label: 'Karyawan',
-                  render: (row, v) => [v, row.position].filter(Boolean).join(' · ') || '-' },
+                  type: 'person', person: 'employee' },
                 { key: 'period', label: 'Periode', type: 'period' },
                 { key: 'gross_amount', label: 'Bruto', type: 'money' },
                 { key: 'deduction_amount', label: 'Potongan', type: 'money' },

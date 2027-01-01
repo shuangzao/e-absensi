@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.2.4: API + chat XMPP lewat HTTPS/WSS domain neza-workforce.
+     Cleartext (HTTP/ws ke IP lama) dilarang untuk semua host. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

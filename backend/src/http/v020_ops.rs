@@ -393,6 +393,8 @@ pub async fn scheduler_tick(request: Request) -> Response {
     let closed_surveys = repo::close_expired_surveys(&today).await;
     let overdue_tasks = repo::overdue_task_count(&today).await;
     let overdue_loans = repo::overdue_loan_count(&today).await;
+    // Eskalasi langkah workflow yang melewati SLA.
+    let workflow_escalated = crate::application::workflow::escalate_due().await;
 
     let claimed = repo::claim_due_jobs(20).await;
     let mut results = Vec::new();
@@ -430,6 +432,7 @@ pub async fn scheduler_tick(request: Request) -> Response {
             "closed_surveys": closed_surveys,
             "overdue_tasks": overdue_tasks,
             "overdue_loans": overdue_loans,
+            "workflow_escalated": workflow_escalated,
         },
         "processed_jobs": results.len(),
         "results": results,
@@ -534,7 +537,7 @@ pub async fn system_status(request: Request) -> Response {
         200,
         json!({
             "service": "e-absensi",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::VERSION,
             "date_wib": today,
             "queue": repo::job_counts().await,
             "xmpp": {

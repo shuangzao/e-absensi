@@ -1,10 +1,12 @@
 import { router } from '@inertiajs/react';
+import { useState } from 'react';
 import AdminLayout, { rupiah } from '../../layouts/AdminLayout.jsx';
 import { PeriodInput } from '../../components/hr/HrResourcePage.jsx';
 
 // Laporan kehadiran bulanan (bukan progress tugas): periode dipilih
 // Selector bulan/tahun, data dimuat ulang dari server per periode.
 export default function Reports({ report }) {
+    const [loading, setLoading] = useState(false);
     return (
         <AdminLayout title="Laporan Kehadiran" sub="Rekap otomatis semua pengguna (termasuk admin/atasan): hari kerja Senin-Jumat minus libur, hadir, telat, izin disetujui, alpa, lembur, dan istirahat.">
             <div className="panel">
@@ -13,10 +15,16 @@ export default function Reports({ report }) {
                         label="Periode laporan"
                         value={report.month}
                         onChange={(v) => {
-                            if (v) router.get('/admin/reports', { month: v });
+                            if (v) {
+                                router.get('/admin/reports', { month: v }, {
+                                    onStart: () => setLoading(true),
+                                    onFinish: () => setLoading(false),
+                                });
+                            }
                         }}
                     />
                 </div>
+                {loading ? <p className="empty" role="status">Memuat laporan…</p> : null}
                 {report.rows.length === 0 ? (
                     <p className="empty">Belum ada karyawan.</p>
                 ) : (
@@ -32,20 +40,24 @@ export default function Reports({ report }) {
                         <tbody>
                             {report.rows.map((row) => (
                                 <tr key={row.user_id}>
-                                    <td>
-                                        <strong>{row.name}</strong><br />{row.position}
-                                        {row.supervisor ? <><br />Atasan: {row.supervisor.name}</> : null}
+                                    <td data-label="Karyawan">
+                                        <strong>{row.name}</strong><br />
+                                        {[row.position,
+                                            row.employee_number
+                                                ? `NIK ${row.employee_number}` : null]
+                                            .filter(Boolean).join(' · ')}
+                                        {row.supervisor ? <><br />Atasan: {[row.supervisor.name, row.supervisor.position, row.supervisor.employee_number ? `NIK ${row.supervisor.employee_number}` : null].filter(Boolean).join(' · ')}</> : null}
                                     </td>
-                                    <td>{row.work_days} hari</td>
-                                    <td>{row.present_days} hari</td>
-                                    <td>{row.late_days} hari ({row.late_minutes} mnt)</td>
-                                    <td>{row.leave_approved_days} hari</td>
-                                    <td>{row.absent_days} hari</td>
-                                    <td>{row.work_hours} jam</td>
-                                    <td>{row.total_break_minutes} mnt / {row.break_days} hari</td>
-                                    <td>{row.avg_break_minutes} mnt</td>
-                                    <td>{row.overtime_hours_approved} jam</td>
-                                    <td>{rupiah(row.overtime_pay_approved)}</td>
+                                    <td data-label="Hari kerja">{row.work_days} hari</td>
+                                    <td data-label="Hadir">{row.present_days} hari</td>
+                                    <td data-label="Telat">{row.late_days} hari ({row.late_minutes} mnt)</td>
+                                    <td data-label="Izin disetujui">{row.leave_approved_days} hari</td>
+                                    <td data-label="Alpa">{row.absent_days} hari</td>
+                                    <td data-label="Kerja bersih">{row.work_hours} jam</td>
+                                    <td data-label="Istirahat">{row.total_break_minutes} mnt / {row.break_days} hari</td>
+                                    <td data-label="Rata-rata istirahat">{row.avg_break_minutes} mnt</td>
+                                    <td data-label="Lembur">{row.overtime_hours_approved} jam</td>
+                                    <td data-label="Upah lembur">{rupiah(row.overtime_pay_approved)}</td>
                                 </tr>
                             ))}
                         </tbody>

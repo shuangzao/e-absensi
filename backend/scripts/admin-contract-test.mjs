@@ -15,6 +15,7 @@ function check(name, ok, detail = '') {
 }
 const page = (n) => read(`resources/js/pages/Admin/Hr/${n}.jsx`);
 const engine = read('resources/js/components/hr/HrResourcePage.jsx');
+const apiLib = read('resources/js/lib/api.js');
 const layout = read('resources/js/layouts/AdminLayout.jsx');
 const v020 = read('src/http/v020.rs');
 const v020hr = read('src/http/v020_hr.rs');
@@ -84,9 +85,9 @@ check('menu panel per role owner/hr/manager/supervisor',
     && layout.includes("['/admin/hr/audit', 'Audit', ADMIN"));
 
 // 9. CSRF mutasi cookie.
-check('panel kirim X-CSRF-TOKEN/X-XSRF-TOKEN bila tersedia',
-    engine.includes('X-CSRF-TOKEN') && engine.includes('X-XSRF-TOKEN')
-    && engine.includes('csrf-token'));
+check('panel kirim X-XSRF-TOKEN segar terdekode dari cookie, tanpa meta stale',
+    apiLib.includes('X-XSRF-TOKEN') && apiLib.includes('decodeURIComponent')
+    && !apiLib.includes("'X-CSRF-TOKEN'"));
 
 // 10. Label keputusan audit persetujuan.
 check('label decision_label tampil di WFH/reimbursement/audit',

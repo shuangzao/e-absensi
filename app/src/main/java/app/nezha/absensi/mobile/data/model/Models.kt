@@ -142,10 +142,145 @@ data class ShiftSwap(
     val reason: String? = null, val status: String? = null,
     val createdAt: String? = null, val incoming: Boolean = false
 )
+/**
+ * Satu tahap alur persetujuan bertingkat dari objek `workflow.tasks[]`
+ * backend. [position] urutan tahap (1-based), [status] mis.
+ * pending/approved/rejected/skipped/waiting. Nama/jabatan/nomor induk
+ * penanggung tahap dipakai timeline; [onBehalfOfName] terisi bila
+ * diputuskan penerima delegasi, [escalatedToName] bila dieskalasi.
+ */
+data class WorkflowTask(
+    val position: Int = 0,
+    val status: String? = null,
+    val assigneeName: String? = null,
+    val assigneePosition: String? = null,
+    val assigneeEmployeeNumber: String? = null,
+    val assigneeRoleLabel: String? = null,
+    val dueAt: String? = null,
+    val decidedByName: String? = null,
+    val decidedAt: String? = null,
+    val note: String? = null,
+    val onBehalfOfName: String? = null,
+    val escalatedToName: String? = null
+) {
+    /** Label status tahap Bahasa Indonesia. */
+    val statusLabel: String get() = when (status?.lowercase()) {
+        "approved", "disetujui", "approve", "accepted", "done",
+        "completed", "selesai" -> "Disetujui"
+        "rejected", "ditolak", "reject", "declined" -> "Ditolak"
+        "pending", "menunggu", "waiting", "current", "active",
+        "in_progress" -> "Menunggu keputusan"
+        "skipped", "dilewati", "bypassed" -> "Dilewati"
+        "escalated", "dieskalasi" -> "Dieskalasi"
+        "delegated", "didelegasikan" -> "Didelegasikan"
+        null, "" -> "Menunggu"
+        else -> status.replace('_', ' ')
+            .replaceFirstChar { it.uppercaseChar() }
+    }
+
+    /** Penanggung tahap: "Nama (Jabatan · Nomor induk)" seperlunya. */
+    val assigneeLabel: String? get() {
+        val detail = listOfNotNull(
+            assigneePosition?.takeIf { it.isNotBlank() },
+            assigneeRoleLabel?.takeIf { it.isNotBlank() }
+                ?.takeIf { it != assigneePosition },
+            assigneeEmployeeNumber?.takeIf { it.isNotBlank() })
+            .joinToString(" · ")
+        return when {
+            !assigneeName.isNullOrBlank() && detail.isNotBlank() ->
+                "$assigneeName ($detail)"
+            !assigneeName.isNullOrBlank() -> assigneeName
+            detail.isNotBlank() -> detail
+            else -> null
+        }
+    }
+
+    /**
+     * Baris timeline ringkas satu tahap, mis.
+     * "Tahap 1 · Disetujui — Sari (Supervisor) · diputuskan Budi
+     * atas nama Sari · catatan".
+     */
+    fun timelineLine(): String {
+        val head = if (position > 0) "Tahap $position · $statusLabel"
+            else statusLabel
+        val parts = mutableListOf(head)
+        assigneeLabel?.let { parts += it }
+        if (!decidedByName.isNullOrBlank() &&
+            decidedByName != assigneeName) {
+            parts += "diputuskan $decidedByName" +
+                (onBehalfOfName?.takeIf { it.isNotBlank() }
+                    ?.let { " atas nama $it" } ?: "")
+        } else if (!onBehalfOfName.isNullOrBlank()) {
+            parts += "atas nama $onBehalfOfName"
+        }
+        escalatedToName?.takeIf { it.isNotBlank() }
+            ?.let { parts += "dieskalasi ke $it" }
+        dueAt?.takeIf { it.isNotBlank() &&
+            status?.lowercase() in setOf("pending", "menunggu",
+                "waiting", "current", "active", "in_progress") }
+            ?.let { parts += "batas $it" }
+        note?.takeIf { it.isNotBlank() }?.let { parts += it }
+        return parts.joinToString(" · ")
+    }
+}
+
+/**
+ * Alur persetujuan bertingkat satu pengajuan (objek `workflow`
+ * backend): tahap berjalan, total tahap, label menunggu, apakah
+ * pengguna saat ini boleh memutuskan tahap berjalan, dan timeline
+ * semua tahap.
+ */
+data class WorkflowInfo(
+    val status: String? = null,
+    val mode: String? = null,
+    val currentPosition: Int? = null,
+    val totalSteps: Int? = null,
+    val waitingLabel: String? = null,
+    val canDecide: Boolean? = null,
+    val tasks: List<WorkflowTask> = emptyList()
+) {
+    /**
+     * Label tahap siap tampil, mis. "Tahap 1 dari 2 · Menunggu
+     * Atasan (Supervisor)". Null bila server tidak memberi apa-apa.
+     */
+    val label: String? get() {
+        val waiting = waitingLabel?.takeIf { it.isNotBlank() }
+        val step = if (currentPosition != null && totalSteps != null &&
+            totalSteps > 0)
+            "Tahap $currentPosition dari $totalSteps" else null
+        return listOfNotNull(step, waiting).joinToString(" · ")
+            .ifBlank { null }
+    }
+
+    /** Timeline ringkas semua tahap, urut posisi. */
+    fun timelineLines(): List<String> =
+        tasks.sortedBy { it.position }.map { it.timelineLine() }
+}
+
+/**
+ * Delegasi persetujuan saya (GET api/workflow/delegations): selama
+ * [startsAt]..[endsAt] penerima delegasi ([delegateName]) boleh
+ * memutuskan persetujuan atas nama pemberi ([delegatorName]).
+ */
+data class Delegation(
+    val id: Long = 0,
+    val delegatorId: Long? = null,
+    val delegatorName: String? = null,
+    val delegateId: Long? = null,
+    val delegateName: String? = null,
+    val startsAt: String? = null,
+    val endsAt: String? = null,
+    val reason: String? = null,
+    val isActive: Boolean = false
+)
+
 /** Satu item antrean persetujuan atasan; kind: leave/overtime/shift-swap/face-change/attendance. */
 data class ApprovalItem(
     val kind: String, val id: Long, val employeeName: String,
-    val title: String, val subtitle: String, val status: String? = null
+    val title: String, val subtitle: String, val status: String? = null,
+    /** Label tahap alur, mis. "Tahap 1 dari 2 · Menunggu Atasan". */
+    val workflowLabel: String? = null,
+    val workflow: WorkflowInfo? = null
 )
 data class Recap(
     val month: String? = null, val workingDays: Long? = null,
@@ -275,7 +410,10 @@ data class HrItem(
     /** Survei: pertanyaan terstruktur + anonim. */
     val questions: List<SurveyQuestion> = emptyList(),
     val anonymous: Boolean = false,
-    val fields: List<Pair<String, String>> = emptyList()
+    val fields: List<Pair<String, String>> = emptyList(),
+    /** Label tahap alur persetujuan bertingkat bila ada. */
+    val workflowLabel: String? = null,
+    val workflow: WorkflowInfo? = null
 )
 
 /** Slip gaji terkunci dari GET api/payslips; nominal hanya tampil
@@ -292,6 +430,68 @@ data class Payslip(
     val locked: Boolean = true,
     val pdfUrl: String? = null,
     val components: List<Pair<String, Double>> = emptyList()
+)
+
+/** Data kepegawaian sendiri dari GET api/me/lifecycle. */
+data class EmployeeLifecycle(
+    val name: String? = null,
+    val employeeNumber: String? = null,
+    val position: String? = null,
+    val division: String? = null,
+    val nik: String? = null,
+    val npwp: String? = null,
+    val birthPlace: String? = null,
+    val birthDate: String? = null,
+    val gender: String? = null,
+    val maritalStatus: String? = null,
+    val religion: String? = null,
+    val ptkpStatus: String? = null,
+    val joinDate: String? = null,
+    val employmentType: String? = null,
+    val contractStart: String? = null,
+    val contractEnd: String? = null,
+    val probationEnd: String? = null,
+    val resignDate: String? = null,
+    val employmentStatus: String? = null,
+    val bankName: String? = null,
+    val bankAccount: String? = null,
+    val bankHolder: String? = null,
+    val bpjsKesehatanNo: String? = null,
+    val bpjsKetenagakerjaanNo: String? = null,
+    val bpjsKesehatanActive: Boolean? = null,
+    val bpjsTkActive: Boolean? = null,
+    val family: List<FamilyMember> = emptyList(),
+    val education: List<EducationRecord> = emptyList(),
+    val events: List<LifecycleEvent> = emptyList()
+)
+
+data class FamilyMember(
+    val id: Long = 0,
+    val name: String = "",
+    val relationship: String? = null,
+    val birthDate: String? = null,
+    val gender: String? = null,
+    val occupation: String? = null,
+    val isDependent: Boolean = false
+)
+
+data class EducationRecord(
+    val id: Long = 0,
+    val level: String? = null,
+    val institution: String = "",
+    val major: String? = null,
+    val graduationYear: Long? = null,
+    val gpa: Double? = null
+)
+
+/** Satu kejadian riwayat kepegawaian (timeline lifecycle). */
+data class LifecycleEvent(
+    val id: Long = 0,
+    val eventType: String? = null,
+    val effectiveDate: String? = null,
+    val fromValue: String? = null,
+    val toValue: String? = null,
+    val note: String? = null
 )
 
 /** Hasil unlock slip: slip terbuka + URL/token PDF bila server beri. */

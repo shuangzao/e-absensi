@@ -15,10 +15,7 @@ export default function Divisions() {
             columns={[
                 { key: 'name', label: 'Nama divisi' },
                 { key: 'code', label: 'Kode' },
-                { key: ['supervisor_name', 'head_name'], label: 'Kepala divisi',
-                  render: (row, v) => (v
-                      ? [v, row.supervisor_position].filter(Boolean).join(' · ')
-                      : '-') },
+                { key: ['supervisor_name', 'head_name'], label: 'Kepala divisi', type: 'person' },
                 { key: 'member_count', label: 'Anggota' },
                 { key: 'description', label: 'Deskripsi' },
                 { key: 'status', label: 'Status', type: 'status' },

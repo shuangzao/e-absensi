@@ -552,6 +552,28 @@ import okhttp3.RequestBody.Companion.toRequestBody
             kind, id, if (approve) "approve" else "reject", body))
     }
 
+    // ---- delegasi persetujuan (workflow bertingkat) ----
+    /** Delegasi saya dari server (tidak di-cache: status aktif
+     *  bergantung tanggal server, harus selalu segar). */
+    suspend fun delegations(): List<Delegation> {
+        val root = api.delegations()
+        rejectIfFailed(root)
+        return JsonParse.delegations(root)
+    }
+    suspend fun createDelegation(delegateId: Long, startsAt: String,
+                                 endsAt: String, reason: String) {
+        val body = JsonObject().apply {
+            addProperty("delegate_id", delegateId)
+            addProperty("starts_at", startsAt)
+            addProperty("ends_at", endsAt)
+            addProperty("reason", reason)
+        }
+        rejectIfFailed(api.createDelegation(body))
+    }
+    suspend fun deleteDelegation(id: Long) {
+        rejectIfFailed(api.deleteDelegation(id))
+    }
+
     // ---- rekap otomatis ----
     /** GET api/reports/recap; bila endpoint belum ada, fallback monthly. */
     suspend fun recap(month: String): Recap {
@@ -787,6 +809,57 @@ import okhttp3.RequestBody.Companion.toRequestBody
     suspend fun downloadPayslipPdf(id: Long, unlockToken: String?): ByteArray =
         api.payslipPdf(id, unlockToken, unlockToken).use { it.bytes() }
 
+    // ---- data kepegawaian sendiri (lifecycle) ----
+    /**
+     * GET api/me/lifecycle. Sengaja tidak di-cache: memuat NIK,
+     * NPWP, dan nomor rekening — sama sensitifnya dengan slip gaji.
+     */
+    suspend fun lifecycle(): EmployeeLifecycle {
+        val root = api.meLifecycle()
+        rejectIfFailed(root)
+        return JsonParse.lifecycle(root)
+    }
+    /** [relationship] enum backend: pasangan/anak/orang_tua/
+     *  saudara/lainnya. */
+    suspend fun addFamily(name: String, relationship: String,
+                          birthDate: String?, occupation: String?,
+                          isDependent: Boolean) {
+        rejectIfFailed(api.createFamily(JsonObject().apply {
+            addProperty("name", name)
+            addProperty("relationship", relationship)
+            addProperty("relation", relationship)
+            if (!birthDate.isNullOrBlank()) addProperty("birth_date", birthDate)
+            if (!occupation.isNullOrBlank())
+                addProperty("occupation", occupation)
+            addProperty("is_dependent", isDependent)
+            addProperty("dependent", isDependent)
+        }))
+    }
+    suspend fun deleteFamily(id: Long) {
+        rejectIfFailed(api.deleteFamily(id))
+    }
+    /** [level] enum backend huruf kecil: sd/smp/sma/smk/d3/s1/dst. */
+    suspend fun addEducation(level: String, institution: String,
+                             major: String?, graduationYear: Long?) {
+        rejectIfFailed(api.createEducation(JsonObject().apply {
+            addProperty("level", level)
+            addProperty("education_level", level)
+            addProperty("institution", institution)
+            addProperty("school_name", institution)
+            if (!major.isNullOrBlank()) {
+                addProperty("major", major)
+                addProperty("field_of_study", major)
+            }
+            graduationYear?.let {
+                addProperty("graduation_year", it)
+                addProperty("year_graduated", it)
+            }
+        }))
+    }
+    suspend fun deleteEducation(id: Long) {
+        rejectIfFailed(api.deleteEducation(id))
+    }
+
     // ---- chat XMPP ----
     suspend fun xmppToken(): XmppToken {
         val root = api.xmppToken()
@@ -896,6 +969,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
             "allowance", "tunjangan", "total_allowance", "overtime_pay",
             "upah_lembur", "deduction", "potongan", "total_deduction",
             "total", "take_home_pay", "net_salary", "gaji_bersih",
-            "amount", "file_path")
+            "amount", "file_path",
+            // Breakdown payroll Indonesia: nominal tidak masuk cache
+            // daftar/laporan, hanya tampil sesudah unlock wajah+PIN.
+            "components_json", "calculation", "calculation_json",
+            "fixed_allowance", "variable_income", "overtime_amount",
+            "thr_amount", "bonus_amount", "tax_allowance",
+            "gross_taxable", "bpjs_kes_employee", "bpjs_kes_employer",
+            "bpjs_kesehatan_employee", "bpjs_kesehatan_employer",
+            "jht_employee", "jht_employer", "jp_employee", "jp_employer",
+            "jkk_employer", "jkm_employer", "pph21", "pph_21",
+            "other_deduction", "employer_cost")
     }
 }

@@ -75,7 +75,20 @@ pub fn configure() -> ApplicationBuilder {
                 "109.123.235.168".to_string(),
                 "127.0.0.1".to_string(),
                 "localhost".to_string(),
+                // Dashboard + API HTTPS produksi (ejaan persis
+                // "neza"); tanpa ini Host salah satu vhost
+                // ditolak/direwrite dan CSRF Origin tak cocok.
+                "neza-workforce.nurqalam.my.id".to_string(),
+                "api-neza-workforce.nurqalam.my.id".to_string(),
             ];
+            if let Ok(list) = std::env::var("TRUSTED_HOSTS") {
+                for host in list.split(',') {
+                    let host = host.trim();
+                    if !host.is_empty() && !hosts.iter().any(|h| h == host) {
+                        hosts.push(host.to_string());
+                    }
+                }
+            }
             if let Ok(app_url) = std::env::var("APP_URL") {
                 if let Some(authority) = app_url
                     .trim()

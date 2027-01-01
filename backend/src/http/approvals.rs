@@ -13,15 +13,28 @@ fn is_approver(user: &serde_json::Value) -> bool {
         || user["is_supervisor"].as_bool() == Some(true)
 }
 
+async fn is_approver_or_delegate(user: &serde_json::Value) -> bool {
+    if is_approver(user) {
+        return true;
+    }
+    let (today, _, _) = crate::services::clock::now_wib();
+    !crate::repositories::workflow::active_delegations_for(
+        user["id"].as_i64().unwrap_or_default(),
+        &today,
+    )
+    .await
+    .is_empty()
+}
+
 pub async fn list(request: Request) -> Response {
     let Some(user) = auth(&request).await else {
         return unauthorized();
     };
-    if !is_approver(&user) {
+    if !is_approver_or_delegate(&user).await {
         return err_code(
             403,
             "approver_only",
-            "Hanya atasan atau admin yang punya daftar approval.",
+            "Hanya atasan, admin, atau penerima delegasi aktif yang punya daftar approval.",
         );
     }
     let mut body = approvals::list_pending(
@@ -71,8 +84,16 @@ async fn decide(request: &Request, approve: bool) -> Response {
         Ok(result) => resp(
             200,
             json!({
-                "message": format!("Pengajuan {}.", result["status"].as_str().unwrap_or_default()),
+                "message": if result["status"].as_str() == Some("pending") {
+                    format!(
+                        "Tahap ini disetujui. {}.",
+                        result["workflow"]["workflow_label"].as_str().unwrap_or_default()
+                    )
+                } else {
+                    format!("Pengajuan {}.", result["status"].as_str().unwrap_or_default())
+                },
                 "id": id, "kind": kind.as_str(), "status": result["status"],
+                "workflow": result["workflow"].clone(),
                 "item": result["item"].clone(),
             }),
         ),

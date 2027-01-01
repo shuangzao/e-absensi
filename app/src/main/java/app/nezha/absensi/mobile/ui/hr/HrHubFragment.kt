@@ -205,6 +205,7 @@ import kotlinx.coroutines.launch
             val activity = activity as? MainActivity ?: return@setOnClickListener
             when (feature) {
                 HrFeature.CHAT -> activity.openChatList(it)
+                HrFeature.EMPLOYEE_DATA -> activity.openEmployeeData(it)
                 else -> activity.openHrList(feature, it)
             }
         }

@@ -315,6 +315,81 @@ object JsonParse {
                 ?: (myId != 0L && targetId == myId && requesterId != myId)
         )
     }
+    // ---- workflow persetujuan bertingkat + delegasi ----
+    /** Satu tahap `workflow.tasks[]`. */
+    fun workflowTask(o: JsonObject): WorkflowTask = WorkflowTask(
+        position = o.long("position", "step", "order", "urutan")?.toInt() ?: 0,
+        status = o.str("status"),
+        assigneeName = o.str("assignee_name", "approver_name")
+            ?: o.child("assignee", "approver")?.str("name"),
+        assigneePosition = o.str("assignee_position", "approver_position")
+            ?: o.child("assignee", "approver")?.str("position", "jabatan"),
+        assigneeEmployeeNumber = o.str("assignee_employee_number",
+            "assignee_employee_no", "employee_number")
+            ?: o.long("assignee_employee_number")?.toString(),
+        assigneeRoleLabel = o.str("assignee_role_label", "role_label",
+            "assignee_role"),
+        dueAt = o.str("due_at", "deadline", "batas_waktu"),
+        decidedByName = o.str("decided_by_name", "approved_by_name")
+            ?: o.child("decided_by", "approved_by")?.str("name"),
+        decidedAt = o.str("decided_at", "approved_at"),
+        note = o.str("note", "decision_note", "catatan"),
+        onBehalfOfName = o.str("on_behalf_of_name", "on_behalf_of"),
+        escalatedToName = o.str("escalated_to_name", "escalated_to")
+    )
+
+    /** Objek `workflow` satu item; null bila tidak dikirim server. */
+    fun workflow(o: JsonObject?): WorkflowInfo? {
+        val w = o?.child("workflow") ?: return null
+        return WorkflowInfo(
+            status = w.str("status"),
+            mode = w.str("mode"),
+            currentPosition = w.long("current_position", "current_step")
+                ?.toInt(),
+            totalSteps = w.long("total_steps", "total", "steps_count")
+                ?.toInt(),
+            waitingLabel = w.str("waiting_label", "label"),
+            canDecide = w.bool("can_decide", "can_approve"),
+            tasks = array(w, "tasks", "steps", "tahap")
+                .map { workflowTask(it) }
+                .sortedBy { it.position }
+        )
+    }
+
+    /**
+     * Label tahap satu item: `workflow_label` server didahulukan;
+     * bila kosong, rakit dari objek workflow ("Tahap 1 dari 2 ·
+     * Menunggu ...").
+     */
+    fun workflowLabel(o: JsonObject, workflow: WorkflowInfo? = workflow(o)):
+        String? = o.str("workflow_label") ?: workflow?.label
+
+    /** Satu delegasi dari GET api/workflow/delegations. */
+    fun delegation(o: JsonObject): Delegation = Delegation(
+        id = o.long("id") ?: 0,
+        delegatorId = o.long("delegator_id", "from_id", "owner_id"),
+        delegatorName = o.str("delegator_name", "from_name")
+            ?: o.child("delegator", "from")?.str("name"),
+        delegateId = o.long("delegate_id", "to_id", "assignee_id"),
+        delegateName = o.str("delegate_name", "to_name")
+            ?: o.child("delegate", "to")?.str("name"),
+        startsAt = o.str("starts_at", "start_date", "from_date"),
+        endsAt = o.str("ends_at", "end_date", "to_date"),
+        reason = o.str("reason", "alasan", "note"),
+        isActive = o.bool("is_active", "active", "aktif") ?: false
+    )
+
+    /** {delegations:[...]} (boleh terbungkus data / array langsung). */
+    fun delegations(root: JsonElement?): List<Delegation> {
+        val o = obj(root)
+        val data = o?.child("data") ?: o
+        val items = if (root != null && root.isJsonArray)
+            array(root) else array(data, "delegations", "items", "data")
+        return items.map { delegation(it) }
+            .sortedWith(compareByDescending<Delegation> { it.isActive }
+                .thenBy { it.startsAt ?: "" })
+    }
+
     /** Antrean persetujuan: {leave:[],overtime:[],shift_swaps:[],face_changes:[]}. */
     fun approvals(root: JsonElement?): List<ApprovalItem> {
         val o = obj(root) ?: return emptyList()
@@ -332,7 +407,9 @@ object JsonParse {
                 listOf(range, item.str("reason", "alasan"),
                     item.str("attachment_name")?.let { "Bukti: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
-                item.str("status"))
+                item.str("status"),
+                workflowLabel = workflowLabel(item),
+                workflow = workflow(item))
         }
         array(data, "overtime", "overtimes", "overtime_requests").forEach { item ->
             items += ApprovalItem("overtime", item.long("id") ?: 0, nameOf(item),
@@ -346,7 +423,9 @@ object JsonParse {
                     item.str("reason", "alasan"),
                     item.str("attachment_name")?.let { "Bukti: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
-                item.str("status"))
+                item.str("status"),
+                workflowLabel = workflowLabel(item),
+                workflow = workflow(item))
         }
         array(data, "shift_swaps", "shift-swaps", "swaps").forEach { item ->
             val target = item.str("target_name", "colleague_name")
@@ -356,7 +435,9 @@ object JsonParse {
                         app.nezha.absensi.mobile.core.util.Format.dateShort(it) },
                     target?.let { "dengan $it" }, item.str("reason", "alasan"))
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
-                item.str("status"))
+                item.str("status"),
+                workflowLabel = workflowLabel(item),
+                workflow = workflow(item))
         }
         array(data, "attendance", "attendances", "attendance_validations",
             "outside_hours", "validations").forEach { item ->
@@ -374,7 +455,9 @@ object JsonParse {
                     item.str("outside_reason", "outside_hours_reason", "reason",
                         "alasan")?.let { "Alasan: $it" })
                     .filter { !it.isNullOrBlank() }.joinToString(" · "),
-                item.str("approval_status", "status") ?: "pending")
+                item.str("approval_status", "status") ?: "pending",
+                workflowLabel = workflowLabel(item),
+                workflow = workflow(item))
         }
         array(data, "face_changes", "face-changes", "face").forEach { item ->
             items += ApprovalItem("face-change", item.long("id") ?: 0, nameOf(item),
@@ -382,7 +465,9 @@ object JsonParse {
                 item.str("created_at")?.let {
                     "Diajukan ${app.nezha.absensi.mobile.core.util.Format.dateTimeShort(it)}" }
                     ?: "Permintaan ganti wajah terdaftar",
-                item.str("status"))
+                item.str("status"),
+                workflowLabel = workflowLabel(item),
+                workflow = workflow(item))
         }
         return items
     }
@@ -549,6 +634,7 @@ object JsonParse {
         addDateTime("Diajukan", "created_at")
         val pending = status?.lowercase() in
             setOf("pending", "menunggu", "waiting", "pending_approval", "submitted")
+        val workflow = workflow(o)
         val serverCanApprove = o.bool("can_approve", "can_decide", "approvable")
         return HrItem(
             id = o.long("id") ?: 0,
@@ -571,7 +657,10 @@ object JsonParse {
             attachmentName = attachmentName,
             attachmentMime = attachmentMime,
             attachmentSize = attachmentSize,
-            canApprove = serverCanApprove
+            // can_decide workflow paling otoritatif: hanya penanggung
+            // tahap berjalan (atau penerima delegasinya) yang boleh
+            // memutuskan, tahap lain tidak menampilkan tombol.
+            canApprove = workflow?.canDecide ?: serverCanApprove
                 ?: (pending && canApproveRole && employeeId != null && employeeId != myId),
             holderId = o.long("borrower_id", "holder_id", "current_holder_id")
                 ?: o.child("borrower", "holder", "current_holder")?.long("id"),
@@ -594,7 +683,9 @@ object JsonParse {
             returnAttachmentSize = returnAttachmentSize,
             questions = questions,
             anonymous = o.bool("anonymous", "anonim") ?: false,
-            fields = fields
+            fields = fields,
+            workflowLabel = workflowLabel(o, workflow),
+            workflow = workflow
         )
     }
 
@@ -775,6 +866,101 @@ object JsonParse {
                     ?: data.get("question_types"))
         )
     }
+
+    // ---- lifecycle karyawan (api/me/lifecycle) ----
+    /**
+     * {employee:{...}, family[], education[], events[]} — boleh
+     * terbungkus data, dan field employee boleh rata di root.
+     */
+    fun lifecycle(root: JsonElement?): EmployeeLifecycle {
+        val o = obj(root) ?: return EmployeeLifecycle()
+        val data = o.child("data") ?: o
+        val e = data.child("employee", "user", "me") ?: data
+        return EmployeeLifecycle(
+            name = e.str("name", "full_name"),
+            employeeNumber = e.str("employee_number", "employee_no",
+                "nomor_induk") ?: e.long("employee_number")?.toString(),
+            position = e.str("position", "jabatan", "job_title"),
+            division = e.child("division", "divisi", "department")
+                ?.str("name")
+                ?: e.str("division", "division_name", "divisi", "department"),
+            nik = e.str("nik") ?: e.long("nik")?.toString(),
+            npwp = e.str("npwp") ?: e.long("npwp")?.toString(),
+            birthPlace = e.str("birth_place", "tempat_lahir"),
+            birthDate = e.str("birth_date", "date_of_birth", "tanggal_lahir"),
+            gender = e.str("gender", "jenis_kelamin"),
+            maritalStatus = e.str("marital_status", "status_perkawinan",
+                "status_pernikahan"),
+            religion = e.str("religion", "agama"),
+            ptkpStatus = e.str("ptkp_status", "ptkp"),
+            joinDate = e.str("join_date", "tanggal_masuk", "hire_date",
+                "start_date"),
+            employmentType = e.str("employment_type", "jenis_hubungan_kerja",
+                "contract_type"),
+            contractStart = e.str("contract_start", "kontrak_mulai"),
+            contractEnd = e.str("contract_end", "kontrak_selesai",
+                "contract_until"),
+            probationEnd = e.str("probation_end", "masa_percobaan_selesai"),
+            resignDate = e.str("resign_date", "tanggal_resign",
+                "termination_date"),
+            employmentStatus = e.str("employment_status",
+                "status_kepegawaian", "employee_status"),
+            bankName = e.str("bank_name", "nama_bank", "bank"),
+            bankAccount = e.str("bank_account", "no_rekening",
+                "account_number") ?: e.long("bank_account")?.toString(),
+            bankHolder = e.str("bank_holder", "account_holder",
+                "nama_pemilik_rekening", "atas_nama"),
+            bpjsKesehatanNo = e.str("bpjs_kesehatan_no", "bpjs_kes_no",
+                "no_bpjs_kesehatan")
+                ?: e.long("bpjs_kesehatan_no")?.toString(),
+            bpjsKetenagakerjaanNo = e.str("bpjs_ketenagakerjaan_no",
+                "bpjs_tk_no", "no_bpjs_ketenagakerjaan")
+                ?: e.long("bpjs_ketenagakerjaan_no")?.toString(),
+            bpjsKesehatanActive = e.bool("bpjs_kesehatan_active",
+                "bpjs_kes_active"),
+            bpjsTkActive = e.bool("bpjs_tk_active",
+                "bpjs_ketenagakerjaan_active"),
+            family = array(data, "family", "families", "keluarga")
+                .map { familyMember(it) },
+            education = array(data, "education", "educations", "pendidikan")
+                .map { educationRecord(it) },
+            events = array(data, "events", "lifecycle_events", "riwayat",
+                "history").map { lifecycleEvent(it) }
+        )
+    }
+
+    fun familyMember(o: JsonObject): FamilyMember = FamilyMember(
+        id = o.long("id") ?: 0,
+        name = o.str("name", "full_name", "nama") ?: "",
+        relationship = o.str("relationship", "relation", "hubungan",
+            "family_relation"),
+        birthDate = o.str("birth_date", "date_of_birth", "tanggal_lahir"),
+        gender = o.str("gender", "jenis_kelamin"),
+        occupation = o.str("occupation", "job", "pekerjaan"),
+        isDependent = o.bool("is_dependent", "dependent", "tanggungan",
+            "is_tax_dependent") ?: false
+    )
+
+    fun educationRecord(o: JsonObject): EducationRecord = EducationRecord(
+        id = o.long("id") ?: 0,
+        level = o.str("level", "education_level", "jenjang", "degree"),
+        institution = o.str("institution", "school_name", "school",
+            "university", "nama_sekolah", "institusi") ?: "",
+        major = o.str("major", "field_of_study", "jurusan", "program_studi"),
+        graduationYear = o.long("graduation_year", "year_graduated",
+            "tahun_lulus", "end_year"),
+        gpa = o.double("gpa", "ipk")
+    )
+
+    fun lifecycleEvent(o: JsonObject): LifecycleEvent = LifecycleEvent(
+        id = o.long("id") ?: 0,
+        eventType = o.str("event_type", "type", "jenis", "event"),
+        effectiveDate = o.str("effective_date", "date", "tanggal",
+            "tanggal_efektif", "created_at"),
+        fromValue = o.str("from_value", "from", "nilai_awal", "old_value"),
+        toValue = o.str("to_value", "to", "nilai_baru", "new_value"),
+        note = o.str("note", "notes", "catatan", "description", "keterangan")
+    )
 
     /** {token,jid,websocket_url,domain} boleh terbungkus data/xmpp. */
     fun xmppToken(root: JsonElement?): XmppToken? {

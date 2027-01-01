@@ -8,10 +8,24 @@ import app.nezha.absensi.mobile.core.util.Format
 import coil.load
 import coil.transform.CircleCropTransformation
 
-/** URL relatif dari server (/storage/...) ditempel ke host API. */
+/**
+ * URL relatif dari server (/storage/...) ditempel ke host API.
+ * URL absolut lama http://IP:8082/... (atau http ke domain API)
+ * ditulis ulang ke HTTPS domain neza-workforce: cleartext dilarang
+ * sejak v0.2.4, URL lama dari server tidak boleh jadi gambar/
+ * lampiran rusak.
+ */
 fun resolveServerUrl(url: String?): String? {
     val u = url?.trim().orEmpty()
     if (u.isBlank()) return null
+    val legacy = Regex(
+        "^http://(109\\.123\\.235\\.168(:8082)?|" +
+            "api-neza-workforce\\.nurqalam\\.my\\.id)(/.*)?$",
+        RegexOption.IGNORE_CASE)
+    legacy.matchEntire(u)?.let { match ->
+        return "https://api-neza-workforce.nurqalam.my.id" +
+            (match.groupValues[3].ifBlank { "/" })
+    }
     if (u.startsWith("http://") || u.startsWith("https://") ||
         u.startsWith("data:")) return u
     val base = BuildConfig.API_BASE.trimEnd('/')

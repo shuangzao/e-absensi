@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Dialog } from '@astryxdesign/core/Dialog';
+import { Drawer } from '@astryxdesign/core/Drawer';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -169,7 +170,11 @@ export default function Holidays({ month, holidays }) {
     };
     return (
         <AdminLayout title="Hari Libur"
-            sub="Kalender libur: absen pada hari libur adalah absen luar jam kerja dan hari libur tidak dihitung hari kerja pada rekap.">
+            sub="Kalender libur: absen pada hari libur adalah absen luar jam kerja dan hari libur tidak dihitung hari kerja pada rekap."
+            actions={(
+                <Button label="+ Hari libur baru" variant="primary"
+                    onClick={() => setEditing('new')} />
+            )}>
             <div className="panel">
                 <div style={{ maxWidth: 420, marginBottom: 14 }}>
                     <PeriodInput
@@ -188,10 +193,10 @@ export default function Holidays({ month, holidays }) {
                         <tbody>
                             {holidays.map((holiday) => (
                                 <tr key={holiday.id}>
-                                    <td>{holiday.date}</td>
-                                    <td><strong>{holiday.name}</strong></td>
-                                    <td>{holiday.description || '-'}</td>
-                                    <td>
+                                    <td data-label="Tanggal">{holiday.date}</td>
+                                    <td data-label="Nama"><strong>{holiday.name}</strong></td>
+                                    <td data-label="Keterangan">{holiday.description || '-'}</td>
+                                    <td data-label="Surat">
                                         {holiday.letter_url ? (
                                             <AttachmentBlock compact attachment={{
                                                 url: holiday.letter_url,
@@ -204,8 +209,7 @@ export default function Holidays({ month, holidays }) {
                                     <td>
                                         <div className="row-actions">
                                             <Button label="Ubah" variant="ghost"
-                                                onClick={() => setEditing(
-                                                    editing === holiday.id ? null : holiday.id)} />
+                                                onClick={() => setEditing(holiday.id)} />
                                             <Button label="Hapus" variant="destructive"
                                                 onClick={() => { setError(''); setDeleting(holiday); }} />
                                         </div>
@@ -216,14 +220,25 @@ export default function Holidays({ month, holidays }) {
                     </table>
                 )}
             </div>
-            <div className="panel">
-                <h2>{editing ? 'Ubah hari libur' : 'Tambah hari libur'}</h2>
-                <HolidayForm
-                    key={editing ?? 'new'}
-                    holiday={holidays.find((h) => h.id === editing)}
-                    onDone={() => setEditing(null)}
-                />
-            </div>
+            <Drawer
+                isOpen={editing !== null}
+                onOpenChange={(open) => { if (!open) setEditing(null); }}
+                side="end"
+                width="min(560px, 100vw)"
+                label={editing === 'new' ? 'Tambah hari libur' : 'Ubah hari libur'}
+            >
+                {editing !== null ? (
+                    <div className="hr-sheet">
+                        <h2>{editing === 'new'
+                            ? 'Tambah hari libur' : 'Ubah hari libur'}</h2>
+                        <HolidayForm
+                            key={editing}
+                            holiday={holidays.find((h) => h.id === editing)}
+                            onDone={() => setEditing(null)}
+                        />
+                    </div>
+                ) : null}
+            </Drawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
                 purpose="form" width="min(440px, 92vw)">

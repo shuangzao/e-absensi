@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import HrResourcePage, { AttachmentBlock } from '../../../components/hr/HrResourcePage.jsx';
+import HrResourcePage, {
+    AttachmentBlock, personLabel,
+} from '../../../components/hr/HrResourcePage.jsx';
+import { apiFetch, serverMessage } from '../../../lib/api.js';
 import { useCurrentUser } from '../../../layouts/AdminLayout.jsx';
 
 const STATUSES = [['draft', 'Draf'], ['active', 'Aktif'], ['closed', 'Ditutup']];
@@ -39,15 +42,12 @@ function SurveyResponses({ row }) {
     useEffect(() => {
         if (!canView || !row?.id) return undefined;
         let alive = true;
-        fetch(`/api/surveys/${row.id}/responses`, {
-            credentials: 'same-origin',
-            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        }).then(async (res) => {
-            const body = await res.json().catch(() => null);
+        apiFetch(`/api/surveys/${row.id}/responses`)
+            .then(({ res, body }) => {
             if (!alive) return;
             if (!res.ok) {
                 setState({ status: 'error', items: [],
-                           error: body?.message ?? `Server menjawab ${res.status}.` });
+                           error: serverMessage(body, res.status) });
                 return;
             }
             setState({ status: 'ready',
@@ -92,7 +92,8 @@ function SurveyResponses({ row }) {
                         <li key={resp.id ?? i}>
                             <strong>
                                 {anonymous ? 'Anonim'
-                                    : (resp.employee_name ?? 'Karyawan')}
+                                    : (personLabel(resp, 'employee')
+                                        ?? resp.employee_name ?? 'Karyawan')}
                             </strong>
                             {resp.created_at ? (
                                 <small> · {String(resp.created_at).slice(0, 16).replace('T', ' ')}</small>

@@ -28,7 +28,7 @@ export default function Wfh() {
                   startParam: 'date_from', endParam: 'date_to' },
             ]}
             columns={[
-                { key: ['employee_name', 'owner_name'], label: 'Karyawan' },
+                { key: ['employee_name', 'owner_name'], label: 'Karyawan', type: 'person' },
                 { key: 'start_date', label: 'Mulai', type: 'date' },
                 { key: 'end_date', label: 'Sampai', type: 'date' },
                 { key: 'reason', label: 'Alasan' },

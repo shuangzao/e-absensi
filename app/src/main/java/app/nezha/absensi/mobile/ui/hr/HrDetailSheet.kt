@@ -114,6 +114,42 @@ class HrDetailSheet : AppSheet() {
                 layoutParams = topMargin(14)
             })
         }
+        // Alur persetujuan bertingkat: label tahap berjalan +
+        // timeline semua tahap (penanggung, status, delegasi,
+        // eskalasi, catatan) bila server mengirim workflow.
+        val workflowLines = data.workflow?.timelineLines().orEmpty()
+        if (!data.workflowLabel.isNullOrBlank() ||
+            workflowLines.isNotEmpty()) {
+            val flowCard = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = topMargin(14)
+            }
+            flowCard.addView(TextView(ctx).apply {
+                text = "Alur persetujuan"
+                setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+                setTextColor(themeColor(R.color.muted))
+            })
+            if (!data.workflowLabel.isNullOrBlank()) {
+                flowCard.addView(TextView(ctx).apply {
+                    text = data.workflowLabel
+                    setTextAppearance(
+                        R.style.Text_Absensi_SecondaryStrong)
+                    setTextColor(themeColor(R.color.text))
+                    layoutParams = topMargin(4)
+                })
+            }
+            workflowLines.forEach { line ->
+                flowCard.addView(TextView(ctx).apply {
+                    text = line
+                    setTextAppearance(R.style.Text_Absensi_Secondary)
+                    setTextColor(themeColor(R.color.muted))
+                    layoutParams = topMargin(6)
+                })
+            }
+            content.addView(flowCard)
+        }
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card)
@@ -284,8 +320,11 @@ class HrDetailSheet : AppSheet() {
         app.nezha.absensi.mobile.ui.common.ApprovalNoteSheet().apply {
             sheetTitle = if (approve) "Setujui ${feature.title}"
                 else "Tolak ${feature.title}"
-            sheetMessage = data.title +
-                (data.employeeName?.let { " · $it" } ?: "")
+            sheetMessage = listOfNotNull(
+                data.title +
+                    (data.employeeName?.let { " · $it" } ?: ""),
+                data.workflowLabel?.takeIf { it.isNotBlank() })
+                .joinToString("\n")
             confirmLabel = if (approve) "Setujui" else "Tolak"
             onConfirm = { note ->
                 onDecide?.invoke(approve, note) { error ->

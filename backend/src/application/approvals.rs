@@ -31,6 +31,11 @@ pub async fn item_json(kind: ApprovalKind, id: i64) -> Value {
     };
     if item.is_object() {
         item["kind"] = json!(kind.as_str());
+        let workflow = crate::application::workflow::workflow_for(kind.as_str(), id, None).await;
+        if !workflow.is_null() {
+            item["workflow_label"] = workflow["workflow_label"].clone();
+            item["workflow"] = workflow;
+        }
     }
     item
 }
@@ -50,24 +55,63 @@ async fn pending_items(actor_id: i64, actor_role: &str, kind: ApprovalKind) -> V
     if !is_admin && kind == ApprovalKind::FaceChange {
         return Vec::new();
     }
-    let items = match kind {
+    let mut items = match kind {
         ApprovalKind::Attendance => attendances::pending_attendances(actor_id, is_admin).await,
         ApprovalKind::Leave => leave_overtime::pending_leaves(actor_id, is_admin).await,
         ApprovalKind::Overtime => leave_overtime::pending_overtimes(actor_id, is_admin).await,
         ApprovalKind::ShiftSwap => shift_swaps_repo::pending_shift_swaps(actor_id, is_admin).await,
         ApprovalKind::FaceChange => face_changes::pending_face_changes().await,
     };
+    // Workflow bertingkat: tempelkan tahap alur dan hanya tampilkan
+    // pengajuan yang giliran aktor sekarang (atau tanpa alur).
+    if kind != ApprovalKind::FaceChange {
+        let actor = crate::repositories::users::user_json(actor_id).await;
+        crate::application::workflow::enrich_items(kind.as_str(), &actor, &mut items).await;
+        items.retain(|item| {
+            item["workflow"].is_null() || item["workflow"]["can_decide"].as_bool() == Some(true)
+        });
+    }
     with_kind(items, kind)
 }
 
 /// Daftar pengajuan pending yang berhak diputuskan aktor,
 /// terpisah per jenis + daftar gabungan `approvals`.
 pub async fn list_pending(actor_id: i64, actor_role: &str) -> Value {
-    let attendances = pending_items(actor_id, actor_role, ApprovalKind::Attendance).await;
-    let leaves = pending_items(actor_id, actor_role, ApprovalKind::Leave).await;
-    let overtimes = pending_items(actor_id, actor_role, ApprovalKind::Overtime).await;
-    let shift_swaps = pending_items(actor_id, actor_role, ApprovalKind::ShiftSwap).await;
+    let mut attendances = pending_items(actor_id, actor_role, ApprovalKind::Attendance).await;
+    let mut leaves = pending_items(actor_id, actor_role, ApprovalKind::Leave).await;
+    let mut overtimes = pending_items(actor_id, actor_role, ApprovalKind::Overtime).await;
+    let mut shift_swaps = pending_items(actor_id, actor_role, ApprovalKind::ShiftSwap).await;
     let face_changes = pending_items(actor_id, actor_role, ApprovalKind::FaceChange).await;
+    // Tugas workflow giliran aktor yang tidak tertangkap query
+    // bawahan langsung (delegasi, langkah role, kepala divisi).
+    {
+        let actor = crate::repositories::users::user_json(actor_id).await;
+        for (kind, group) in [
+            (ApprovalKind::Attendance, &mut attendances),
+            (ApprovalKind::Leave, &mut leaves),
+            (ApprovalKind::Overtime, &mut overtimes),
+            (ApprovalKind::ShiftSwap, &mut shift_swaps),
+        ] {
+            for subject_id in
+                crate::application::workflow::my_task_subjects(&actor, kind.as_str()).await
+            {
+                if !group.iter().any(|item| item["id"].as_i64() == Some(subject_id)) {
+                    let mut item = item_json(kind, subject_id).await;
+                    if item.is_object() {
+                        item["workflow"] =
+                            crate::application::workflow::workflow_for(
+                                kind.as_str(),
+                                subject_id,
+                                Some(&actor),
+                            )
+                            .await;
+                        item["workflow_label"] = item["workflow"]["workflow_label"].clone();
+                        group.push(item);
+                    }
+                }
+            }
+        }
+    }
     let mut all: Vec<Value> = Vec::new();
     all.extend(attendances.iter().cloned());
     all.extend(leaves.iter().cloned());
@@ -102,7 +146,39 @@ pub async fn review(
     let Some((owner_id, supervisor_id, status)) = repo::owner_of(kind, id).await else {
         return Err(err(404, "not_found", "Pengajuan tidak ditemukan."));
     };
-    if !can_review(actor_role, actor_id, owner_id, supervisor_id, kind) {
+    if status != repo::pending_status(kind) {
+        return Err(err(
+            409,
+            "already_reviewed",
+            "Pengajuan ini sudah diputuskan sebelumnya.",
+        ));
+    }
+    // Gerbang workflow bertingkat: bila alur aktif, hanya peninjau
+    // giliran sekarang (atau delegasinya) yang boleh memutuskan;
+    // persetujuan tahap tengah tidak memfinalkan pengajuan.
+    let actor = crate::repositories::users::user_json(actor_id).await;
+    let mut workflow_json = serde_json::Value::Null;
+    let mut workflow_final = false;
+    if kind != ApprovalKind::FaceChange {
+        match crate::application::workflow::gate(&actor, kind.as_str(), id, approve, note).await {
+            Ok(crate::application::workflow::Gate::Advanced(workflow)) => {
+                return Ok(json!({
+                    "id": id,
+                    "kind": kind.as_str(),
+                    "status": "pending",
+                    "workflow": workflow,
+                    "item": item_json(kind, id).await,
+                }));
+            }
+            Ok(crate::application::workflow::Gate::Final(workflow)) => {
+                workflow_final = true;
+                workflow_json = workflow;
+            }
+            Ok(crate::application::workflow::Gate::Legacy) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if !workflow_final && !can_review(actor_role, actor_id, owner_id, supervisor_id, kind) {
         let message = if kind == ApprovalKind::FaceChange {
             "Ganti wajah hanya boleh diputuskan admin."
         } else {
@@ -211,6 +287,7 @@ pub async fn review(
         "id": id,
         "kind": kind.as_str(),
         "status": new_status,
+        "workflow": workflow_json,
         "item": item_json(kind, id).await,
     }))
 }

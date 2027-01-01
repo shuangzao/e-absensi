@@ -154,6 +154,124 @@ fn present(mut item: Value) -> Value {
     clean_item(item)
 }
 
+// ---------- Label orang: nama + jabatan + NIK ----------
+//
+// Item HR tidak boleh hanya membawa ID mentah untuk
+// reviewer/approver/assignee/owner/peminjam/pembuat/aktor.
+// `enrich_person_labels` menambahkan `{prefix}_name`,
+// `{prefix}_position`, `{prefix}_employee_number`,
+// `{prefix}_nik` (alias nomor induk karyawan = employee_number,
+// BUKAN NIK KTP) dan `{prefix}_label` siap tampil, dengan satu
+// query batch ke users (bukan N+1 per baris).
+
+/// Field ID orang -> prefix label yang diisi.
+const PERSON_LABEL_FIELDS: &[(&str, &[&str])] = &[
+    ("user_id", &["owner", "employee", "user"]),
+    ("owner_id", &["owner"]),
+    ("employee_id", &["employee"]),
+    ("assignee_id", &["assignee"]),
+    ("assigned_by", &["assigned_by", "assigner"]),
+    ("reviewer_id", &["reviewer"]),
+    ("reviewed_by", &["reviewer"]),
+    ("approver_id", &["approver"]),
+    ("approved_by", &["approver"]),
+    ("decided_by", &["decided_by", "decider"]),
+    ("borrower_id", &["borrower"]),
+    ("created_by", &["created_by", "creator"]),
+    ("paid_by", &["paid_by", "payer"]),
+    ("reporter_id", &["reporter"]),
+    ("actor_id", &["actor"]),
+    ("supervisor_id", &["supervisor"]),
+    ("head_id", &["head"]),
+    ("handover_by", &["handover"]),
+    ("handover_id", &["handover"]),
+    ("requester_id", &["requester"]),
+    ("target_id", &["target"]),
+];
+
+row!(PersonLabelRow {
+    id: i64,
+    name: String,
+    position: String,
+    employee_number: Option<String>,
+});
+
+/// Label siap tampil: "Nama (Jabatan) \u{b7} EMP-2026-0001".
+fn person_label(name: &str, position: &str, employee_number: Option<&str>) -> String {
+    let mut label = name.to_string();
+    if !position.trim().is_empty() {
+        label.push_str(&format!(" ({})", position.trim()));
+    }
+    if let Some(number) = employee_number.filter(|v| !v.trim().is_empty()) {
+        label.push_str(&format!(" \u{b7} {}", number.trim()));
+    }
+    label
+}
+
+pub async fn enrich_person_labels(items: &mut [Value]) {
+    use std::collections::{HashMap, HashSet};
+    let mut wanted: HashSet<i64> = HashSet::new();
+    for item in items.iter() {
+        for (id_field, _) in PERSON_LABEL_FIELDS {
+            if let Some(id) = item[*id_field].as_i64().filter(|id| *id > 0) {
+                wanted.insert(id);
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let people: HashMap<i64, PersonLabelRow> = db::table("users")
+        .select(["id", "name", "position", "employee_number"])
+        .filter(col("id").is_in(wanted.into_iter().collect::<Vec<_>>()))
+        .get::<PersonLabelRow>()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    if people.is_empty() {
+        return;
+    }
+    for item in items.iter_mut() {
+        for (id_field, prefixes) in PERSON_LABEL_FIELDS {
+            let Some(person) = item[*id_field]
+                .as_i64()
+                .and_then(|id| people.get(&id))
+            else {
+                continue;
+            };
+            for prefix in *prefixes {
+                if item[format!("{prefix}_name")].as_str().is_none_or(|v| v.is_empty()) {
+                    item[format!("{prefix}_name")] = json!(person.name);
+                }
+                if item[format!("{prefix}_position")]
+                    .as_str()
+                    .is_none_or(|v| v.is_empty())
+                    && !person.position.trim().is_empty()
+                {
+                    item[format!("{prefix}_position")] = json!(person.position);
+                }
+                if let Some(number) = &person.employee_number {
+                    if item[format!("{prefix}_employee_number")].is_null() {
+                        item[format!("{prefix}_employee_number")] = json!(number);
+                    }
+                    if item[format!("{prefix}_nik")].is_null() {
+                        item[format!("{prefix}_nik")] = json!(number);
+                    }
+                }
+                if item[format!("{prefix}_label")].as_str().is_none_or(|v| v.is_empty()) {
+                    item[format!("{prefix}_label")] = json!(person_label(
+                        &person.name,
+                        &person.position,
+                        person.employee_number.as_deref(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
 // ---------- Jejak audit persetujuan ----------
 
 /// Catat satu peristiwa audit. Nama+jabatan aktor disalin saat
@@ -333,6 +451,12 @@ fn audit_json(row: AuditRow) -> Value {
 }
 
 pub async fn audit_list(limit: u64) -> Vec<Value> {
+    let mut items = audit_list_unenriched(limit).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn audit_list_unenriched(limit: u64) -> Vec<Value> {
     let mut items: Vec<Value> = db::table("audit_logs")
         .select(AUDIT_COLUMNS)
         .order_by(col("id").desc())
@@ -348,6 +472,12 @@ pub async fn audit_list(limit: u64) -> Vec<Value> {
 }
 
 pub async fn audit_for(entity_type: &str, entity_id: i64) -> Vec<Value> {
+    let mut items = audit_for_unenriched(entity_type, entity_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn audit_for_unenriched(entity_type: &str, entity_id: i64) -> Vec<Value> {
     let mut items: Vec<Value> = db::table("audit_logs")
         .select(AUDIT_COLUMNS)
         .filter(col("entity_type").eq(entity_type) & col("entity_id").eq(entity_id))
@@ -418,6 +548,12 @@ fn division_json_from(row: DivisionRow) -> Value {
 }
 
 pub async fn divisions_list() -> Vec<Value> {
+    let mut items = divisions_list_unenriched().await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn divisions_list_unenriched() -> Vec<Value> {
     division_query()
         .order_by(col("d.name").asc())
         .get::<DivisionRow>()
@@ -695,6 +831,12 @@ pub async fn wfh_json(id: i64) -> Value {
 }
 
 pub async fn wfh_list_mine(user_id: i64) -> Vec<Value> {
+    let mut items = wfh_list_mine_unenriched(user_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn wfh_list_mine_unenriched(user_id: i64) -> Vec<Value> {
     wfh_query()
         .filter(col("w.user_id").eq(user_id))
         .order_by(col("w.id").desc())
@@ -710,6 +852,12 @@ pub async fn wfh_list_mine(user_id: i64) -> Vec<Value> {
 /// Pending yang boleh diputuskan aktor: admin/HR semua, atasan
 /// bawahan langsung + anggota divisi yang ia pimpin.
 pub async fn wfh_list_pending(actor_id: i64, approve_any: bool) -> Vec<Value> {
+    let mut items = wfh_list_pending_unenriched(actor_id, approve_any).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn wfh_list_pending_unenriched(actor_id: i64, approve_any: bool) -> Vec<Value> {
     let mut query = wfh_query()
         .filter(col("w.status").eq("pending"))
         .order_by(col("w.id").desc())
@@ -974,6 +1122,12 @@ pub async fn task_json(id: i64) -> Value {
 /// divisi itu; anggota biasa tidak melihat semua tugas divisi),
 /// atau semua bila owner/HR.
 pub async fn tasks_visible(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
+    let mut items = tasks_visible_unenriched(user_id, division_id, see_all).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn tasks_visible_unenriched(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
     let mut query = task_query().order_by(col("t.id").desc()).limit(200);
     if !see_all {
         let subordinates = db::table("users")
@@ -1144,6 +1298,12 @@ fn progress_json_from(row: ProgressRow) -> Value {
 }
 
 pub async fn progress_list(task_id: i64) -> Vec<Value> {
+    let mut items = progress_list_unenriched(task_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn progress_list_unenriched(task_id: i64) -> Vec<Value> {
     progress_query()
         .filter(col("p.task_id").eq(task_id))
         .order_by(col("p.id").desc())
@@ -1160,6 +1320,12 @@ pub async fn progress_list(task_id: i64) -> Vec<Value> {
 /// tugas yang ia berikan, laporan bawahan langsung, atau tugas
 /// divisi yang ia pimpin. Hanya owner/HR melihat semua.
 pub async fn progress_visible(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
+    let mut items = progress_visible_unenriched(user_id, division_id, see_all).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn progress_visible_unenriched(user_id: i64, division_id: Option<i64>, see_all: bool) -> Vec<Value> {
     let mut query = progress_query().order_by(col("p.id").desc()).limit(200);
     if !see_all {
         let subordinates = db::table("users")
@@ -1337,6 +1503,17 @@ fn announcement_json_from(row: AnnouncementRow) -> Value {
 /// kantor aktor, belum kedaluwarsa. Pengelola (owner/HR) melihat
 /// semuanya termasuk draft/kedaluwarsa.
 pub async fn announcements_for(
+    division_id: Option<i64>,
+    office_id: Option<i64>,
+    manage: bool,
+    today: &str,
+) -> Vec<Value> {
+    let mut items = announcements_for_unenriched(division_id, office_id, manage, today).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn announcements_for_unenriched(
     division_id: Option<i64>,
     office_id: Option<i64>,
     manage: bool,
@@ -1529,6 +1706,12 @@ fn document_json_from(row: DocumentRow) -> Value {
 /// visibilitas perusahaan (daftar karyawan), daftar admin per
 /// karyawan tidak ikut agar tidak tercampur milik orang lain.
 pub async fn documents_for_user(user_id: i64, include_company: bool) -> Vec<Value> {
+    let mut items = documents_for_user_unenriched(user_id, include_company).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn documents_for_user_unenriched(user_id: i64, include_company: bool) -> Vec<Value> {
     let mut query = document_query();
     query = if include_company {
         // Pemilik + perusahaan + dokumen divisi snapshot yang
@@ -1728,6 +1911,12 @@ pub async fn reimbursement_json(id: i64) -> Value {
 }
 
 pub async fn reimbursements_mine(user_id: i64) -> Vec<Value> {
+    let mut items = reimbursements_mine_unenriched(user_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn reimbursements_mine_unenriched(user_id: i64) -> Vec<Value> {
     reimbursement_query()
         .filter(col("r.user_id").eq(user_id))
         .order_by(col("r.id").desc())
@@ -1743,6 +1932,12 @@ pub async fn reimbursements_mine(user_id: i64) -> Vec<Value> {
 /// Daftar untuk approver: pending + disetujui belum dibayar
 /// (admin/HR semua; atasan bawahan langsung).
 pub async fn reimbursements_for_approver(actor_id: i64, approve_any: bool) -> Vec<Value> {
+    let mut items = reimbursements_for_approver_unenriched(actor_id, approve_any).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn reimbursements_for_approver_unenriched(actor_id: i64, approve_any: bool) -> Vec<Value> {
     let mut query = reimbursement_query()
         .filter(col("r.status").is_in(["pending", "disetujui"]))
         .order_by(col("r.id").desc())
@@ -1917,6 +2112,12 @@ fn asset_json_from(row: AssetRow) -> Value {
 }
 
 pub async fn assets_list() -> Vec<Value> {
+    let mut items = assets_list_unenriched().await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn assets_list_unenriched() -> Vec<Value> {
     asset_query()
         .order_by(col("a.name").asc())
         .limit(500)
@@ -2088,6 +2289,12 @@ pub async fn asset_loan_json(id: i64, today: &str) -> Value {
 }
 
 pub async fn asset_loans_for(user_id: Option<i64>, today: &str) -> Vec<Value> {
+    let mut items = asset_loans_for_unenriched(user_id, today).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn asset_loans_for_unenriched(user_id: Option<i64>, today: &str) -> Vec<Value> {
     let mut query = asset_loan_query().order_by(col("l.id").desc()).limit(200);
     if let Some(user_id) = user_id {
         query = query.filter(col("l.user_id").eq(user_id));
@@ -2105,6 +2312,22 @@ pub async fn asset_loans_for(user_id: Option<i64>, today: &str) -> Vec<Value> {
 /// bawahan langsung + anggota divisi yang dipimpin (+ divisi
 /// sendiri untuk manager), karyawan hanya peminjaman sendiri.
 pub async fn asset_loans_scoped(
+    actor_id: i64,
+    division_id: Option<i64>,
+    admin_like: bool,
+    can_approve: bool,
+    is_manager: bool,
+    today: &str,
+) -> Vec<Value> {
+    let mut items = asset_loans_scoped_unenriched(
+        actor_id, division_id, admin_like, can_approve, is_manager, today,
+    )
+    .await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn asset_loans_scoped_unenriched(
     actor_id: i64,
     division_id: Option<i64>,
     admin_like: bool,
@@ -2323,6 +2546,12 @@ fn survey_json_from(row: SurveyRow) -> Value {
 }
 
 pub async fn surveys_list(viewer_id: i64, admin: bool, manager: bool) -> Vec<Value> {
+    let mut items = surveys_list_unenriched(viewer_id, admin, manager).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn surveys_list_unenriched(viewer_id: i64, admin: bool, manager: bool) -> Vec<Value> {
     let mut query = survey_query().order_by(col("s.id").desc()).limit(100);
     if !admin {
         // Karyawan: survei aktif saja. Manager: aktif + survei
@@ -2459,6 +2688,12 @@ row!(SurveyResponseRow {
 });
 
 pub async fn survey_responses(survey_id: i64) -> Vec<Value> {
+    let mut items = survey_responses_unenriched(survey_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn survey_responses_unenriched(survey_id: i64) -> Vec<Value> {
     db::table("survey_responses as r")
         .select([
             "r.id as id",
@@ -2600,6 +2835,12 @@ pub async fn payslip_json(id: i64) -> Value {
 
 /// Slip milik karyawan: hanya yang sudah published/paid.
 pub async fn payslips_mine(user_id: i64) -> Vec<Value> {
+    let mut items = payslips_mine_unenriched(user_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn payslips_mine_unenriched(user_id: i64) -> Vec<Value> {
     payslip_query()
         .filter(col("p.user_id").eq(user_id) & col("p.status").is_in(["published", "paid"]))
         .order_by(col("p.period").desc())
@@ -2613,6 +2854,12 @@ pub async fn payslips_mine(user_id: i64) -> Vec<Value> {
 }
 
 pub async fn payslips_admin(period: Option<&str>) -> Vec<Value> {
+    let mut items = payslips_admin_unenriched(period).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn payslips_admin_unenriched(period: Option<&str>) -> Vec<Value> {
     let mut query = payslip_query()
         .order_by(col("p.period").desc())
         .order_by(col("u.name").asc())
@@ -2849,6 +3096,12 @@ pub async fn overtime_session_json(id: i64) -> Value {
 }
 
 pub async fn overtime_sessions_mine(user_id: i64) -> Vec<Value> {
+    let mut items = overtime_sessions_mine_unenriched(user_id).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn overtime_sessions_mine_unenriched(user_id: i64) -> Vec<Value> {
     overtime_session_query()
         .filter(col("s.user_id").eq(user_id))
         .order_by(col("s.id").desc())
@@ -2862,6 +3115,12 @@ pub async fn overtime_sessions_mine(user_id: i64) -> Vec<Value> {
 }
 
 pub async fn overtime_sessions_pending(actor_id: i64, approve_any: bool) -> Vec<Value> {
+    let mut items = overtime_sessions_pending_unenriched(actor_id, approve_any).await;
+    enrich_person_labels(&mut items).await;
+    items
+}
+
+async fn overtime_sessions_pending_unenriched(actor_id: i64, approve_any: bool) -> Vec<Value> {
     let mut query = overtime_session_query()
         .filter(col("s.status").eq("pending"))
         .order_by(col("s.id").desc())
@@ -4119,7 +4378,7 @@ async fn fetch_hr_page<R: db::FromRow>(
     map: fn(R) -> Value,
 ) -> HrListPage {
     let total = query.count().await.unwrap_or(0);
-    let items = query
+    let mut items: Vec<Value> = query
         .for_page(filter.page.max(1), filter.per_page.max(1))
         .get::<R>()
         .await
@@ -4127,6 +4386,7 @@ async fn fetch_hr_page<R: db::FromRow>(
         .into_iter()
         .map(map)
         .collect();
+    enrich_person_labels(&mut items).await;
     HrListPage { items, total }
 }
 

@@ -287,6 +287,7 @@ import kotlinx.coroutines.withContext
     }
 
     private fun openPin(initialError: String? = null) {
+        if (!isAdded) return
         val slip = pendingSlip ?: return
         PinSheet().apply {
             createMode = false
@@ -299,7 +300,9 @@ import kotlinx.coroutines.withContext
     }
 
     private fun unlock(slip: Payslip, pin: String) {
-        viewLifecycleOwner.lifecycleScope.launch {
+        // lifecycleScope fragment: callback PIN/selfie bisa tiba saat
+        // view belum dibuat lagi sesudah popBackStack (Sentry -4).
+        lifecycleScope.launch {
             runCatching {
                 repo.unlockPayslip(slip.id, pin,
                     faceVerified = faceTemplate != null,
@@ -319,6 +322,7 @@ import kotlinx.coroutines.withContext
     }
 
     private fun showUnlocked(original: Payslip, result: PayslipUnlock) {
+        if (!isAdded) return
         val slip = result.payslip ?: original
         PayslipDetailSheet().apply {
             this.slip = slip
@@ -329,12 +333,13 @@ import kotlinx.coroutines.withContext
 
     private fun downloadPdf(slip: Payslip, result: PayslipUnlock,
                             button: MaterialButton) {
+        val ctx = context ?: return
         button.setLoading(true, "Mengunduh…")
-        viewLifecycleOwner.lifecycleScope.launch {
+        lifecycleScope.launch {
             runCatching {
                 val bytes = repo.downloadPayslipPdf(slip.id, result.unlockToken)
                 withContext(Dispatchers.IO) {
-                    val dir = File(requireContext().cacheDir, "payslips")
+                    val dir = File(ctx.cacheDir, "payslips")
                         .apply { mkdirs() }
                     val safePeriod = (slip.period ?: slip.id.toString())
                         .replace(Regex("[^A-Za-z0-9-]"), "-")

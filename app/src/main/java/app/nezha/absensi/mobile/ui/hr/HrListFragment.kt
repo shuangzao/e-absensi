@@ -219,7 +219,8 @@ import kotlinx.coroutines.withContext
             Triple("${feature.key}-${item.id}",
                 "${item.title}:${item.status}:${item.approvalTrail}:" +
                     "${item.employeeName}:${item.subtitle}:" +
-                    "${item.attachmentName}:${item.holderName}") {
+                    "${item.attachmentName}:${item.holderName}:" +
+                    "${item.workflowLabel}:${item.workflow}") {
                 itemRow(item)
             }
         })
@@ -276,6 +277,17 @@ import kotlinx.coroutines.withContext
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+        })
+        // Label tahap alur bertingkat tampil di daftar, mis.
+        // "Tahap 1 dari 2 · Menunggu Atasan (Supervisor)".
+        if (!item.workflowLabel.isNullOrBlank()) texts.addView(TextView(ctx).apply {
+            text = item.workflowLabel
+            setTextAppearance(R.style.Text_Absensi_CaptionStrong)
+            setTextColor(themeColor(R.color.amber))
+            maxLines = 2
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
         })
         // Jejak persetujuan tampil langsung di daftar, bukan cuma detail.
         if (!item.approvalTrail.isNullOrBlank()) texts.addView(TextView(ctx).apply {
@@ -400,8 +412,9 @@ import kotlinx.coroutines.withContext
         }
         overtimeBusy = true
         binding.addButton.setLoading(true, "Mencari lokasi…")
+        val ctx = context ?: run { overtimeBusy = false; return }
         viewLifecycleOwner.lifecycleScope.launch {
-            val fix = LocationHelper.currentFix(requireContext())
+            val fix = LocationHelper.currentFix(ctx)
             if (_binding == null) { overtimeBusy = false; return@launch }
             binding.addButton.setLoading(false)
             updateAddButton()

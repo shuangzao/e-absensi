@@ -39,7 +39,9 @@ class HrParseTest {
         assertFalse(HrFeature.SURVEYS.canCreate(
             User(role = "manager")))
         assertTrue(HrFeature.SURVEYS.canCreate(hr))
-        assertEquals(9, HrFeature.visibleFor(employee).size)
+        assertEquals(10, HrFeature.visibleFor(employee).size)
+        assertTrue(HrFeature.EMPLOYEE_DATA in
+            HrFeature.visibleFor(employee))
     }
 
     @Test fun hrItemApprovalTrail() {

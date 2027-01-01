@@ -1,5 +1,9 @@
 #![recursion_limit = "256"]
 
+/// Versi backend yang dilaporkan health/system status,
+/// mengikuti Cargo.toml.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 mod app;
 pub mod application;
 pub mod config;

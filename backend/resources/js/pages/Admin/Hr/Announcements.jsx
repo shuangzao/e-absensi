@@ -35,7 +35,7 @@ export default function Announcements() {
                               : 'Semua karyawan') },
                 { key: 'priority', label: 'Prioritas' },
                 { key: 'pinned', label: 'Disematkan', type: 'bool' },
-                { key: ['creator_name', 'author_name', 'created_by_name'], label: 'Penulis' },
+                { key: ['creator_name', 'author_name', 'created_by_name'], label: 'Penulis', type: 'person' },
                 { key: ['publish_at', 'published_at'], label: 'Jadwal terbit',
                   type: 'datetime' },
                 { key: 'expires_at', label: 'Berakhir', type: 'datetime' },

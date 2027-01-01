@@ -41,7 +41,7 @@ export default function Reimbursements() {
             ]}
             columns={[
                 { key: 'title', label: 'Klaim' },
-                { key: ['employee_name', 'owner_name'], label: 'Karyawan' },
+                { key: ['employee_name', 'owner_name'], label: 'Karyawan', type: 'person' },
                 { key: 'category', label: 'Kategori',
                   render: (row, v) => row.category_label
                       ?? CATEGORIES.find(([c]) => c === v)?.[1] ?? v ?? '-' },
@@ -54,7 +54,7 @@ export default function Reimbursements() {
                   render: (row, v) => row.payment_method_label
                       ?? PAYMENT_METHODS.find(([c]) => c === v)?.[1] ?? v ?? '-' },
                 { key: 'paid_at', label: 'Dibayar', type: 'datetime' },
-                { key: 'payer_name', label: 'Dibayar oleh' },
+                { key: 'payer_name', label: 'Dibayar oleh', type: 'person' },
                 { key: 'payment_proof', label: 'Bukti pembayaran',
                   type: 'attachment', attachmentPrefix: 'payment_proof' },
                 { key: 'status', label: 'Status', type: 'status' },

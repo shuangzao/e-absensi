@@ -1,4 +1,11 @@
 import { router, usePage } from '@inertiajs/react';
+import { useState } from 'react';
+import {
+    BarChart3, BellRing, Boxes, Building2, CalendarDays, ClipboardCheck,
+    ClipboardList, FileText, GitBranch, History, House, LayoutDashboard,
+    ListChecks, Network, ReceiptText, Settings, ShieldCheck, Timer,
+    TrendingUp, UserRoundCog, Users, Wallet,
+} from 'lucide-react';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import {
@@ -67,39 +74,36 @@ const ADMIN = ['owner', 'hr'];
 const MANAGER_UP = ['owner', 'hr', 'manager'];
 const APPROVER = ['owner', 'hr', 'manager', 'supervisor'];
 
-// Ikon menu: satu set SVG garis konsisten (stroke 1.8, ujung
-// membulat), bukan emoji. Kunci ikon per menu di SECTIONS.
-const ICON_PATHS = {
-    dashboard: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
-    approval: 'M5 12l4 4L19 6',
-    attendance: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
-    report: 'M5 20V10M12 20V4M19 20v-7',
-    users: 'M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 19a3.5 3.5 0 0 0-2-3.2M17.5 4.6a3.5 3.5 0 0 1 0 6.3',
-    division: 'M4 6a2 2 0 1 0 0.01 0M4 12a2 2 0 1 0 0.01 0M4 18a2 2 0 1 0 0.01 0M9 6h11M9 12h11M9 18h11',
-    office: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h3a1 1 0 0 1 1 1v11M2 21h20M8 7h2m-2 4h2m-2 4h2m4-8h0m0 4h0m0 4h0',
-    task: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
-    progress: 'M4 19a9 9 0 1 1 16 0M12 15l4-6M12 15h.01',
-    announcement: 'M4 10v4h3l7 4V6l-7 4H4zM17 9a4 4 0 0 1 0 6',
-    survey: 'M6 3h9l4 4v14H6zM9 12l2 2 4-4',
-    wallet: 'M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2M3 7v10a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1H5a2 2 0 0 1-2-3zM16.5 14.5h.01',
-    receipt: 'M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21zM9 8h6M9 12h6',
-    asset: 'M12 3l8 4v10l-8 4-8-4V7zM4 7l8 4 8-4M12 11v10',
-    document: 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5',
-    home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5',
-    shift: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 8v4l3 3M5 3L3 5m18-2l2 2',
-    holiday: 'M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4',
-    audit: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4',
-    settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10 2.1 2.1m0-14.2L17 7M7 17l-2.1 2.1',
+// Ikon menu Lucide berwarna (satu warna per modul, bukan emoji,
+// bukan SVG buatan sendiri). Kunci ikon per menu di SECTIONS.
+const MENU_ICONS = {
+    dashboard: [LayoutDashboard, '#2563eb'],
+    approval: [ClipboardCheck, '#16a34a'],
+    attendance: [Timer, '#0891b2'],
+    report: [BarChart3, '#7c3aed'],
+    users: [Users, '#db2777'],
+    lifecycle: [UserRoundCog, '#9333ea'],
+    division: [Network, '#4f46e5'],
+    office: [Building2, '#b45309'],
+    task: [ListChecks, '#0284c7'],
+    progress: [TrendingUp, '#059669'],
+    announcement: [BellRing, '#d97706'],
+    survey: [ClipboardList, '#0d9488'],
+    wallet: [Wallet, '#15803d'],
+    receipt: [ReceiptText, '#65a30d'],
+    asset: [Boxes, '#9333ea'],
+    document: [FileText, '#475569'],
+    home: [House, '#0891b2'],
+    shift: [History, '#6366f1'],
+    holiday: [CalendarDays, '#e11d48'],
+    workflow: [GitBranch, '#7c3aed'],
+    audit: [ShieldCheck, '#334155'],
+    settings: [Settings, '#525252'],
 };
 
 export function MenuIcon({ name }) {
-    return (
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
-            strokeLinejoin="round" aria-hidden="true">
-            <path d={ICON_PATHS[name] ?? ICON_PATHS.dashboard} />
-        </svg>
-    );
+    const [Icon, color] = MENU_ICONS[name] ?? MENU_ICONS.dashboard;
+    return <Icon size={18} strokeWidth={2} color={color} aria-hidden="true" />;
 }
 
 // Menu terdedup: satu pintu per fungsi, label jelas.
@@ -116,6 +120,7 @@ const SECTIONS = [
     ['Utama', [
         ['/admin', 'Dashboard', APPROVER, 'dashboard'],
         ['/admin/approvals', 'Approval Terpadu', APPROVER, 'approval'],
+        ['/admin/hr/workflow', 'Workflow Persetujuan', APPROVER, 'workflow'],
     ]],
     ['Kehadiran', [
         ['/admin/attendance', 'Absensi Harian', ADMIN, 'attendance'],
@@ -126,6 +131,7 @@ const SECTIONS = [
     ]],
     ['Karyawan & Organisasi', [
         ['/admin/employees', 'Karyawan', ADMIN, 'users'],
+        ['/admin/hr/lifecycle', 'Lifecycle Karyawan', ADMIN, 'lifecycle'],
         ['/admin/hr/divisions', 'Divisi', MANAGER_UP, 'division'],
         ['/admin/offices', 'Kantor', ADMIN, 'office'],
     ]],
@@ -152,6 +158,7 @@ const SECTIONS = [
 export { SECTIONS as ADMIN_SECTIONS };
 
 export default function AdminLayout({ title, sub, actions, children }) {
+    const [loggingOut, setLoggingOut] = useState(false);
     const page = usePage();
     const { user, role } = useCurrentUser();
     const toast = page.flash?.toast;
@@ -178,9 +185,16 @@ export default function AdminLayout({ title, sub, actions, children }) {
                         </span>
                     </div>
                     <Button
-                        label="Keluar"
+                        label={loggingOut ? 'Keluar...' : 'Keluar'}
                         variant="ghost"
-                        onClick={() => router.post('/admin/logout')}
+                        isLoading={loggingOut}
+                        onClick={() => {
+                            if (loggingOut) return;
+                            setLoggingOut(true);
+                            router.post('/admin/logout', {}, {
+                                onFinish: () => setLoggingOut(false),
+                            });
+                        }}
                     />
                 </div>
             )}
@@ -219,8 +233,10 @@ export default function AdminLayout({ title, sub, actions, children }) {
             mobileNav={{ breakpoint: 'md' }}
         >
             <main className="main hr-main">
-                <h1>{title}</h1>
-                {sub ? <p className="sub">{sub}</p> : null}
+                <div className="hr-page-head">
+                    <h1>{title}</h1>
+                    {sub ? <p className="sub">{sub}</p> : null}
+                </div>
                 {typeof toast === 'string' && toast ? (
                     <div className="toast" role="status">{toast}</div>
                 ) : null}

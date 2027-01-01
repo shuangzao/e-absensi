@@ -21,7 +21,7 @@ pub async fn health(request: Request) -> Response {
         .and_then(|v| v.split(',').next().map(|p| p.trim().to_string()));
     let mut body = json!({
         "status":"ok","service":"e-absensi","runtime":"laravel-rust",
-        "version":env!("CARGO_PKG_VERSION"),
+        "version":crate::VERSION,
         "firebase_configured":crate::services::push::configured(),
         "xmpp_configured":crate::services::xmpp::configured(),
         "xmpp_domain":crate::services::xmpp::domain(),

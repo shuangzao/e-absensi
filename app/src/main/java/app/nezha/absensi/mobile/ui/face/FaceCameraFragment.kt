@@ -238,6 +238,7 @@ import kotlinx.coroutines.launch
      */
     private fun openPinSheet(initialError: String? = null,
                              thenCapture: Boolean = false) {
+        if (!isAdded) return
         PinSheet().apply {
             createMode = !isChange
             sheetTitle = if (isChange) "PIN Wajah" else "Buat PIN Wajah"
@@ -300,17 +301,23 @@ import kotlinx.coroutines.launch
     }
 
     private fun ensureCameraPermission() {
+        val ctx = context ?: return
         val granted = ContextCompat.checkSelfPermission(
-            requireContext(), Manifest.permission.CAMERA) ==
+            ctx, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) startCamera()
         else cameraPermission.launch(Manifest.permission.CAMERA)
     }
 
     private fun startCamera() {
-        val future = ProcessCameraProvider.getInstance(requireContext())
+        val ctx = context ?: return
+        val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
-            if (_binding == null) return@addListener
+            // View bisa sudah hancur saat future selesai: akses
+            // viewLifecycleOwner di titik itu melempar
+            // IllegalStateException (Sentry ABSENSI-ANDROID-4/-1).
+            if (_binding == null || !isAdded || view == null)
+                return@addListener
             runCatching {
                 val provider = future.get()
                 val preview = Preview.Builder().build().also {
@@ -334,7 +341,7 @@ import kotlinx.coroutines.launch
             binding.ring.setBackgroundResource(R.drawable.bg_face_ring_red)
                 }
             }
-        }, ContextCompat.getMainExecutor(requireContext()))
+        }, ContextCompat.getMainExecutor(ctx))
     }
 
     /** Deteksi real-time tiap frame analisis (ML Kit on-device).
@@ -417,12 +424,13 @@ import kotlinx.coroutines.launch
     private fun lockCapture(result: FaceTemplate.Assessment) {
         val template = result.template ?: return
         val capture = imageCapture ?: return
+        val ctx = context ?: return
         locking = true
         binding.status.text = "Mengunci wajah…"
-        val (file, _) = SelfieCapture.newPhotoUri(requireContext())
+        val (file, _) = SelfieCapture.newPhotoUri(ctx)
         capture.takePicture(
             ImageCapture.OutputFileOptions.Builder(file).build(),
-            ContextCompat.getMainExecutor(requireContext()),
+            ContextCompat.getMainExecutor(ctx),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     locking = false
@@ -430,7 +438,9 @@ import kotlinx.coroutines.launch
                     lockedFile = file
                     lockedTemplate = template
                     lockedDetail = result.detail
-                    viewLifecycleOwner.lifecycleScope.launch {
+                    // lifecycleScope fragment: callback kamera bisa tiba
+                    // sesudah view hancur (viewLifecycleOwner null).
+                    lifecycleScope.launch {
                         val bitmap = kotlinx.coroutines.withContext(
                             kotlinx.coroutines.Dispatchers.IO) {
                             loadLockedBitmap(file)
@@ -498,7 +508,7 @@ import kotlinx.coroutines.launch
      * teks satu baris. Daftar/ganti wajah wajib liveness kedip.
      */
     private fun renderFaceState(result: FaceTemplate.Assessment) {
-        if (lockedFile != null || locking) return
+        if (_binding == null || lockedFile != null || locking) return
         // Liveness kedip wajib di SEMUA mode (daftar, ganti, selfie
         // absen): foto wajah orang lain tidak bisa berkedip.
         when {
@@ -570,7 +580,7 @@ import kotlinx.coroutines.launch
                 refreshCaptureButton()
                 binding.capture.setLoading(true,
                     if (isChange) "Mengirim…" else "Mendaftarkan…")
-                viewLifecycleOwner.lifecycleScope.launch {
+                lifecycleScope.launch {
                     val selfie = kotlinx.coroutines.withContext(
                         kotlinx.coroutines.Dispatchers.IO) {
                         SelfieCapture.encodeBase64(file)
@@ -594,6 +604,7 @@ import kotlinx.coroutines.launch
             interpolator =
                 android.view.animation.AccelerateDecelerateInterpolator()
             addUpdateListener {
+                if (_binding == null) return@addUpdateListener
                 val v = it.animatedValue as Float
                 binding.previewClip.scaleY = v
             }

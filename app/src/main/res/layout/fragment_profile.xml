@@ -90,6 +90,13 @@
                         <TextView style="@style/Text.Absensi.Caption" android:id="@+id/menuDivisionSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="–" android:textColor="@color/muted"/>
                     </LinearLayout>
                     <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
+                </LinearLayout><View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="58dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuEmployeeData" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+                    <ImageView android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic3d_briefcase" android:contentDescription="@null"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                        <TextView style="@style/Text.Absensi.BodyStrong" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Data Kepegawaian Saya" android:textColor="@color/text"/>
+                        <TextView style="@style/Text.Absensi.Caption" android:id="@+id/menuEmployeeDataSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Kontrak, keluarga, pendidikan, riwayat" android:textColor="@color/muted"/>
+                    </LinearLayout>
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_chevron_right" android:contentDescription="@null" app:tint="@color/faint"/>
                 </LinearLayout><View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginStart="58dp" android:background="@color/hairline"/><LinearLayout android:id="@+id/menuPhone" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
                     <ImageView android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic3d_person" android:contentDescription="@null"/>
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">

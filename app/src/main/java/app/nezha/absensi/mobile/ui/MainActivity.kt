@@ -50,6 +50,7 @@ import app.nezha.absensi.mobile.ui.chat.ChatListFragment
 import app.nezha.absensi.mobile.ui.hr.HrFeature
 import app.nezha.absensi.mobile.ui.hr.HrHubFragment
 import app.nezha.absensi.mobile.ui.hr.HrListFragment
+import app.nezha.absensi.mobile.ui.hr.EmployeeDataFragment
 import app.nezha.absensi.mobile.ui.hr.PayslipFragment
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -444,6 +445,10 @@ import retrofit2.HttpException
     fun openPayslips(shared: View? = null) =
         openSecondary(PayslipFragment(), shared,
             if (shared != null) "payslip_card" else null)
+    /** Data Kepegawaian Saya dari hub layanan / profil. */
+    fun openEmployeeData(shared: View? = null) =
+        openSecondary(EmployeeDataFragment(), shared,
+            if (shared != null) "employee_data_card" else null)
     fun openChatList(shared: View? = null) =
         openSecondary(ChatListFragment(), shared,
             if (shared != null) "chat_card" else null)

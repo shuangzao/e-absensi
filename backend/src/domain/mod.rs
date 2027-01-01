@@ -9,3 +9,4 @@ pub mod hr;
 pub mod hr_contract;
 pub mod payroll;
 pub mod rbac;
+pub mod workflow;

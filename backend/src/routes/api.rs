@@ -1,6 +1,6 @@
 use crate::http::{
     admin, approvals, handlers, holidays, reports, settings, shift_swaps, sync, v020, v020_hr,
-    v020_ops, v023,
+    lifecycle, v020_ops, v023, workflow,
 };
 use laravel::prelude::*;
 
@@ -273,6 +273,44 @@ pub fn routes(route: &mut Router) {
     route.get("/api/leave/{id}", v020::hr_detail);
     route.post("/api/leave/{id}", v020::hr_update);
     route.get("/api/divisions/{id}", v020::hr_detail);
+
+    // Lifecycle karyawan (tanpa payroll PPh 21/BPJS/THR).
+    route.get(
+        "/api/admin/employees/{id}/lifecycle",
+        lifecycle::lifecycle_admin_get,
+    );
+    route.post(
+        "/api/admin/employees/{id}/lifecycle",
+        lifecycle::lifecycle_admin_update,
+    );
+    route.post(
+        "/api/admin/employees/{id}/lifecycle/events",
+        lifecycle::lifecycle_event_create,
+    );
+    route.post(
+        "/api/admin/employees/{id}/family",
+        lifecycle::family_admin_create,
+    );
+    route.post(
+        "/api/admin/employees/{id}/family/{fid}/delete",
+        lifecycle::family_admin_delete,
+    );
+    route.post(
+        "/api/admin/employees/{id}/education",
+        lifecycle::education_admin_create,
+    );
+    route.post(
+        "/api/admin/employees/{id}/education/{eid}/delete",
+        lifecycle::education_admin_delete,
+    );
+    route.get("/api/me/lifecycle", lifecycle::lifecycle_me_get);
+    route.post("/api/me/family", lifecycle::family_me_create);
+    route.post("/api/me/family/{fid}/delete", lifecycle::family_me_delete);
+    route.post("/api/me/education", lifecycle::education_me_create);
+    route.post(
+        "/api/me/education/{eid}/delete",
+        lifecycle::education_me_delete,
+    );
     // Alias kontrak Android v0.2.0: XMPP + HR generik.
     route.get("/api/xmpp/token", v020::chat_token);
     route.get("/api/xmpp/contacts", v020::chat_contacts);
@@ -282,4 +320,25 @@ pub fn routes(route: &mut Router) {
     route.post("/api/hr/{resource}/{id}/reject", v020::hr_decide);
     route.post("/api/hr/{resource}/{id}", v020::hr_update);
     route.post("/api/hr/{resource}/{id}/{action}", v020::hr_action);
+    // Workflow persetujuan bertingkat: konfigurasi, instance,
+    // tugas saya, delegasi, eskalasi SLA.
+    route.get("/api/workflow/definitions", workflow::definitions_list);
+    route.put(
+        "/api/workflow/definitions/{kind}",
+        workflow::definitions_save,
+    );
+    route.post(
+        "/api/workflow/definitions/{kind}",
+        workflow::definitions_save,
+    );
+    route.get("/api/workflow/instances", workflow::instances_list);
+    route.get("/api/workflow/my-tasks", workflow::my_tasks);
+    route.get("/api/workflow/instance", workflow::instance_get);
+    route.get("/api/workflow/delegations", workflow::delegations_list);
+    route.post("/api/workflow/delegations", workflow::delegations_create);
+    route.post(
+        "/api/workflow/delegations/{id}/delete",
+        workflow::delegations_delete,
+    );
+    route.post("/api/workflow/escalate-due", workflow::escalate_due);
 }

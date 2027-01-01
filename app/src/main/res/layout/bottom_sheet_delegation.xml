@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:background="@drawable/bg_sheet" android:fillViewport="true" android:scrollbars="none">
+<LinearLayout
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="16dp" android:paddingEnd="16dp"
+    android:paddingTop="12dp" android:paddingBottom="20dp">
+    <View android:layout_width="40dp" android:layout_height="4dp"
+        android:layout_gravity="center_horizontal" android:layout_marginBottom="18dp"
+        android:background="@drawable/bg_handle"/>
+    <ImageView android:layout_width="44dp" android:layout_height="44dp"
+        android:src="@drawable/ic3d_swap" android:contentDescription="@null"/>
+    <TextView style="@style/Text.Absensi.Title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" android:text="Delegasi Persetujuan"
+        android:textColor="@color/text"/>
+    <TextView style="@style/Text.Absensi.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Saat kamu berhalangan, rekan terpilih dapat memutuskan persetujuan atas namamu selama rentang tanggal delegasi."
+        android:textColor="@color/muted"/>
+
+    <TextView style="@style/Text.Absensi.Headline" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="20dp" android:text="Delegasi saya"
+        android:textColor="@color/text"/>
+    <LinearLayout android:id="@+id/loadingRow" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="12dp"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ProgressBar android:layout_width="22dp" android:layout_height="22dp"/>
+        <TextView style="@style/Text.Absensi.Secondary" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="10dp"
+            android:text="Memuat delegasi…" android:textColor="@color/muted"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/delegationList" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="8dp"
+        android:orientation="vertical"/>
+    <TextView style="@style/Text.Absensi.Secondary" android:id="@+id/delegationEmpty"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:visibility="gone"
+        android:text="Belum ada delegasi. Buat delegasi baru di bawah ini."
+        android:textColor="@color/muted"/>
+    <TextView style="@style/Text.Absensi.Caption" android:id="@+id/loadError"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:background="@drawable/bg_card"
+        android:padding="14dp" android:textColor="@color/live"
+        android:visibility="gone"/>
+    <com.google.android.material.button.MaterialButton
+        style="@style/Widget.Absensi.Button.Outline" android:id="@+id/retryLoad"
+        android:layout_width="wrap_content" android:layout_height="44dp"
+        android:layout_marginTop="10dp" android:text="Coba Lagi"
+        android:textAllCaps="false" android:visibility="gone"
+        android:minHeight="0dp" app:insetTop="0dp" app:insetBottom="0dp"/>
+
+    <TextView style="@style/Text.Absensi.Headline" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="22dp" android:text="Buat delegasi baru"
+        android:textColor="@color/text"/>
+    <LinearLayout android:id="@+id/colleague" android:layout_width="match_parent"
+        android:layout_height="56dp" android:layout_marginTop="12dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="@drawable/bg_input"
+        android:paddingStart="16dp" android:paddingEnd="16dp">
+        <TextView style="@style/Text.Absensi.Secondary" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="Penerima delegasi"
+            android:textColor="@color/muted"/>
+        <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/colleagueValue" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="Pilih"
+            android:textColor="@color/text"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/startDate" android:layout_width="match_parent"
+        android:layout_height="56dp" android:layout_marginTop="12dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="@drawable/bg_input"
+        android:paddingStart="16dp" android:paddingEnd="16dp">
+        <TextView style="@style/Text.Absensi.Secondary" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="Tanggal mulai"
+            android:textColor="@color/muted"/>
+        <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/startDateValue" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="Pilih"
+            android:textColor="@color/text"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/endDate" android:layout_width="match_parent"
+        android:layout_height="56dp" android:layout_marginTop="12dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="@drawable/bg_input"
+        android:paddingStart="16dp" android:paddingEnd="16dp">
+        <TextView style="@style/Text.Absensi.Secondary" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="Tanggal selesai"
+            android:textColor="@color/muted"/>
+        <TextView style="@style/Text.Absensi.BodyStrong" android:id="@+id/endDateValue" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="Pilih"
+            android:textColor="@color/text"/>
+    </LinearLayout>
+    <EditText android:id="@+id/reason" android:maxLength="500" android:layout_width="match_parent"
+        android:layout_height="96dp" android:layout_marginTop="12dp"
+        android:background="@drawable/bg_input"
+        android:hint="Alasan delegasi (mis. cuti, dinas luar)"
+        android:textColor="@color/text" android:textColorHint="@color/faint"
+        android:paddingStart="16dp" android:paddingEnd="16dp"
+        android:paddingTop="14dp" android:paddingBottom="14dp"
+        android:gravity="top" android:inputType="textMultiLine"/>
+    <TextView style="@style/Text.Absensi.Caption" android:id="@+id/errorLine" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="14dp"
+        android:background="@drawable/bg_card" android:padding="14dp"
+        android:textColor="@color/live"
+        android:visibility="gone"/>
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Absensi.Button" android:id="@+id/submit"
+        android:layout_width="match_parent" android:layout_height="54dp"
+        android:layout_marginTop="14dp" android:text="Simpan Delegasi" android:textAllCaps="false"/>
+</LinearLayout>
+</androidx.core.widget.NestedScrollView>

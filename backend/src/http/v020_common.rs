@@ -67,42 +67,173 @@ fn is_mutating(request: &Request) -> bool {
 }
 
 /// CSRF untuk mutasi cookie admin. Lolos bila salah satu:
-/// 1. header X-XSRF-TOKEN persis nilai cookie XSRF-TOKEN yang
-///    diterbitkan grup web (double-submit; panel admin mengirim
-///    header ini dari cookie non-HttpOnly), atau
-/// 2. Sec-Fetch-Site same-origin/same-site/none, atau
-/// 3. Origin/Referer se-host dengan Host request.
+/// 1. header X-XSRF-TOKEN cocok cookie XSRF-TOKEN sesudah
+///    normalisasi percent-encoding (double-submit; JS panel
+///    mengirim nilai cookie mentah dari document.cookie yang
+///    ter-encode, sedangkan framework mem-parse cookie menjadi
+///    nilai ter-decode — perbandingan mentah selalu gagal),
+/// 2. header X-XSRF-TOKEN / X-CSRF-TOKEN sama dengan token sesi
+///    hasil dekripsi cookie XSRF-TOKEN (meta csrf-token /
+///    axios decodeURIComponent),
+/// 3. Sec-Fetch-Site same-origin/same-site/none, atau
+/// 4. Origin/Referer se-host dengan Host/X-Forwarded-Host/
+///    APP_URL/TRUSTED_HOSTS, atau se-domain terdaftar dengan
+///    salah satunya (dashboard neza-workforce.* memanggil API
+///    api-neza-workforce.* lewat nginx yang me-rewrite Host,
+///    jadi perbandingan Host persis selalu gagal di produksi).
 /// Permintaan cross-site dari form/fetch situs lain gagal di
-/// ketiganya; SameSite=Lax adalah lapis tambahan, bukan satu-satunya.
+/// semuanya; SameSite=Lax adalah lapis tambahan, bukan satu-satunya.
 fn csrf_ok(request: &Request) -> bool {
-    if let (Some(header), Some(cookie)) =
-        (request.header("x-xsrf-token"), request.cookie("XSRF-TOKEN"))
-    {
-        if !header.trim().is_empty()
-            && authsvc::constant_time_eq(header.trim().as_bytes(), cookie.trim().as_bytes())
-        {
+    let cookie = request.cookie("XSRF-TOKEN");
+    if let (Some(header), Some(cookie)) = (request.header("x-xsrf-token"), cookie.as_deref()) {
+        if token_eq(header, cookie) {
             return true;
         }
     }
-    if let Some(site) = request.header("sec-fetch-site") {
-        return matches!(site.trim(), "same-origin" | "same-site" | "none");
+    // Token sesi polos dari cookie terenkripsi framework.
+    if let Some(session_token) = cookie
+        .as_deref()
+        .and_then(|raw| decrypt_cookie_value(request, "XSRF-TOKEN", raw.trim()))
+    {
+        for header_name in ["x-csrf-token", "x-xsrf-token"] {
+            if let Some(header) = request.header(header_name) {
+                if token_eq(header, &session_token) {
+                    return true;
+                }
+            }
+        }
     }
-    let host = request.header("host").unwrap_or_default().trim();
-    if host.is_empty() {
+    if let Some(site) = request.header("sec-fetch-site") {
+        if matches!(site.trim(), "same-origin" | "same-site" | "none") {
+            return true;
+        }
+    }
+    let trusted = trusted_authorities(request);
+    if trusted.is_empty() {
         return false;
     }
     for header in ["origin", "referer"] {
         if let Some(value) = request.header(header) {
-            if let Some(authority) = value
-                .trim()
-                .split_once("://")
-                .map(|(_, rest)| rest.split('/').next().unwrap_or_default())
-            {
-                return authority.eq_ignore_ascii_case(host);
+            if let Some(authority) = origin_authority(value) {
+                if trusted.iter().any(|host| {
+                    authority.eq_ignore_ascii_case(host)
+                        || same_registrable_domain(&authority, host)
+                }) {
+                    return true;
+                }
             }
         }
     }
     false
+}
+
+/// Banding token toleran percent-encoding kedua sisi, tetap
+/// constant-time untuk nilai hasil normalisasi.
+fn token_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (percent_decode(a.trim()), percent_decode(b.trim()));
+    !a.is_empty()
+        && authsvc::constant_time_eq(a.as_bytes(), b.as_bytes())
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Authority (host[:port]) dari Origin/Referer.
+fn origin_authority(value: &str) -> Option<String> {
+    let rest = value.trim().split_once("://")?.1;
+    let authority = rest.split('/').next().unwrap_or_default().trim();
+    (!authority.is_empty()).then(|| authority.to_string())
+}
+
+/// Host yang dipercaya untuk perbandingan Origin: Host request,
+/// X-Forwarded-Host (hanya dari proxy loopback terpercaya,
+/// lihat trust_proxies), host APP_URL, dan TRUSTED_HOSTS
+/// (pisah koma) bila dikonfigurasi.
+fn trusted_authorities(request: &Request) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    let mut push = |value: &str| {
+        let value = value.trim();
+        if !value.is_empty() && !hosts.iter().any(|h| h.eq_ignore_ascii_case(value)) {
+            hosts.push(value.to_string());
+        }
+    };
+    if let Some(host) = request.header("host") {
+        push(host);
+    }
+    if let Some(host) = request.header("x-forwarded-host") {
+        push(host.split(',').next().unwrap_or_default());
+    }
+    if let Ok(app_url) = std::env::var("APP_URL") {
+        if let Some(authority) = origin_authority(&app_url) {
+            push(&authority);
+        }
+    }
+    if let Ok(list) = std::env::var("TRUSTED_HOSTS") {
+        for host in list.split(',') {
+            push(host);
+        }
+    }
+    hosts
+}
+
+/// Dua host se-domain terdaftar (sibling subdomain): label
+/// terakhir sama, dengan suffix publik dua label Indonesia
+/// (my.id, co.id, ac.id, or.id, go.id, sch.id, web.id) dihitung
+/// tiga label. IP/localhost hanya cocok persis (ditangani
+/// pemanggil), tidak pernah sibling.
+fn same_registrable_domain(a: &str, b: &str) -> bool {
+    fn registrable(authority: &str) -> Option<String> {
+        let host = authority
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(authority)
+            .trim()
+            .trim_end_matches('.')
+            .to_lowercase();
+        if host.is_empty()
+            || host == "localhost"
+            || host.chars().all(|c| c.is_ascii_digit() || c == '.')
+            || host.contains(':')
+        {
+            return None;
+        }
+        let labels: Vec<&str> = host.split('.').filter(|v| !v.is_empty()).collect();
+        if labels.len() < 2 {
+            return None;
+        }
+        let two_label_suffix = matches!(
+            labels[labels.len() - 2..].join(".").as_str(),
+            "my.id" | "co.id" | "ac.id" | "or.id" | "go.id" | "sch.id" | "web.id"
+        );
+        let take = if two_label_suffix { 3 } else { 2 };
+        if labels.len() < take {
+            return None;
+        }
+        Some(labels[labels.len() - take..].join("."))
+    }
+    match (registrable(a), registrable(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Prefix cookie framework: hex HMAC-SHA1(kunci aplikasi,
@@ -210,6 +341,28 @@ pub async fn require_approver(request: &Request) -> Result<Value, Response> {
             "approver_only",
             "Hanya atasan/HR/owner yang boleh memutuskan pengajuan.",
         ))
+    }
+}
+
+/// Peninjau biasa, atau karyawan penerima delegasi persetujuan
+/// aktif (delegasi dari atasan yang cuti harus tetap bisa
+/// memutuskan walau role-nya karyawan).
+pub async fn require_approver_or_delegate(request: &Request) -> Result<Value, Response> {
+    let user = require_auth(request).await?;
+    if role_of(&user).can_approve() || user["is_supervisor"].as_bool() == Some(true) {
+        return Ok(user);
+    }
+    let (today, _, _) = crate::services::clock::now_wib();
+    let delegations =
+        crate::repositories::workflow::active_delegations_for(uid(&user), &today).await;
+    if delegations.is_empty() {
+        Err(err_code(
+            403,
+            "approver_only",
+            "Hanya atasan/HR/owner atau penerima delegasi aktif yang boleh memutuskan pengajuan.",
+        ))
+    } else {
+        Ok(user)
     }
 }
 
@@ -398,6 +551,40 @@ mod tests {
             Some(token.clone())
         );
         assert!(is_session_token(&token));
+    }
+
+    #[test]
+    fn token_csrf_toleran_percent_encoding() {
+        // JS mengirim cookie mentah ter-encode, server mem-parse
+        // ter-decode: keduanya harus dianggap token yang sama.
+        assert!(token_eq("abc%3D%3D", "abc=="));
+        assert!(token_eq("abc==", "abc%3D%3D"));
+        assert!(token_eq("abc==", "abc=="));
+        assert!(!token_eq("abc==", "abd=="));
+        assert!(!token_eq("", ""));
+        assert_eq!(percent_decode("a%2Fb%zz%"), "a/b%zz%");
+    }
+
+    #[test]
+    fn origin_sibling_subdomain_se_domain_terdaftar() {
+        assert!(same_registrable_domain(
+            "neza-workforce.nurqalam.my.id",
+            "api-neza-workforce.nurqalam.my.id"
+        ));
+        assert!(same_registrable_domain(
+            "app.example.com:443",
+            "api.example.com"
+        ));
+        assert!(!same_registrable_domain(
+            "jahat.example.com",
+            "api.contoh.com"
+        ));
+        assert!(!same_registrable_domain(
+            "nurqalam.my.id.evil.com",
+            "api-neza-workforce.nurqalam.my.id"
+        ));
+        assert!(!same_registrable_domain("127.0.0.1:8082", "127.0.0.2"));
+        assert!(!same_registrable_domain("localhost:3000", "localhost:8082"));
     }
 
     #[test]

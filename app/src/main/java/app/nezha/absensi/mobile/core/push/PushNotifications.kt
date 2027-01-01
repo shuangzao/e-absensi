@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import app.nezha.absensi.mobile.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -34,10 +36,13 @@ object PushNotifications {
 
     /** Inisialisasi FirebaseApp manual + channel. Aman dipanggil ulang. */
     fun init(context: Context): Boolean {
-        createChannel(context)
+        runCatching { createChannel(context) }
         if (!configured()) return false
         val app = context.applicationContext
-        if (FirebaseApp.getApps(app).isEmpty()) {
+        val alreadyInit = runCatching {
+            FirebaseApp.getApps(app).isNotEmpty()
+        }.getOrDefault(false)
+        if (!alreadyInit) {
             runCatching {
                 FirebaseApp.initializeApp(
                     app,
@@ -79,20 +84,48 @@ object PushNotifications {
             .edit().putString(KEY_TOKEN, token).apply()
     }
 
-    /** Ambil token FCM terbaru (atau token tersimpan bila offline). */
+    /**
+     * Ambil token FCM terbaru (atau token tersimpan bila offline).
+     * Kegagalan SERVICE_NOT_AVAILABLE (Play Services belum siap /
+     * jaringan) tidak pernah fatal: dicoba ulang terbatas 2x dengan
+     * jeda, sesudah itu aplikasi tetap jalan tanpa token baru —
+     * token tersimpan/onNewToken menyusul saat layanan pulih
+     * (Sentry ABSENSI-ANDROID-3).
+     */
     fun fetchToken(context: Context, onToken: (String) -> Unit) {
-        savedToken(context)?.let(onToken)
+        val app = context.applicationContext
+        runCatching { savedToken(app)?.let(onToken) }
+        fetchTokenAttempt(app, onToken, attempt = 0)
+    }
+
+    private fun fetchTokenAttempt(
+        context: Context, onToken: (String) -> Unit, attempt: Int
+    ) {
         if (!init(context)) return
         runCatching {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 // isSuccessful dulu: task.result pada task gagal melempar
                 // ExecutionException (SERVICE_NOT_AVAILABLE) tak tertangkap
                 // dan crash (Sentry ABSENSI-ANDROID-3).
-                if (!task.isSuccessful) return@addOnCompleteListener
-                val token = task.result?.takeIf { it.isNotBlank() }
-                    ?: return@addOnCompleteListener
-                saveToken(context, token)
-                onToken(token)
+                val token = if (task.isSuccessful) {
+                    runCatching { task.result }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                } else null
+                if (token != null) {
+                    runCatching { saveToken(context, token) }
+                    runCatching { onToken(token) }
+                } else if (attempt < 2) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        fetchTokenAttempt(context, onToken, attempt + 1)
+                    }, if (attempt == 0) 5_000L else 15_000L)
+                }
+                // attempt habis: diam, app jalan tanpa token baru.
+            }
+        }.onFailure {
+            if (attempt < 2) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    fetchTokenAttempt(context, onToken, attempt + 1)
+                }, if (attempt == 0) 5_000L else 15_000L)
             }
         }
     }
