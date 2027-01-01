@@ -313,7 +313,7 @@ export default function Approvals({
 
             <Dialog isOpen={decision !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDecision(null); }}
-                purpose="form" width="min(440px, calc(100vw - 24px))">
+                purpose="form" width="min(440px, 100vw)">
                 {decision ? (
                     <div className="hr-confirm">
                         <h2>{decision.verb === 'approve'

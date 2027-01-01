@@ -1,12 +1,12 @@
 import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { Drawer } from '@astryxdesign/core/Drawer';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Slider } from '@astryxdesign/core/Slider';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout.jsx';
+import AppDrawer from '../../components/hr/AppDrawer.jsx';
 
 // Kantor: nama, alamat, koordinat geofence (angka), radius slider.
 // Error server tampil per field + banner; dialog hapus tidak tutup
@@ -135,19 +135,14 @@ export default function Offices({ offices }) {
                     </table>
                 )}
             </div>
-            <Drawer
+            <AppDrawer
                 isOpen={editing !== null}
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
-                side="end"
-                width="min(560px, 100vw)"
-                padding={0}
-                experimental={{ isFullWidthOnMobile: true }}
+                desktopWidth={560}
                 label={editing === 'new' ? 'Tambah kantor' : 'Ubah kantor'}
             >
                 {editing !== null ? (
                     <div className="hr-sheet">
-                        <h2>{editing === 'new'
-                            ? 'Tambah kantor' : 'Ubah kantor'}</h2>
                 <OfficeForm
                     key={editing}
                     office={offices.find((o) => o.id === editing) ?? null}
@@ -155,10 +150,10 @@ export default function Offices({ offices }) {
                 />
                     </div>
                 ) : null}
-            </Drawer>
+            </AppDrawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
-                purpose="form" width="min(440px, calc(100vw - 24px))">
+                purpose="form" width="min(440px, 100vw)">
                 {deleting ? (
                     <div className="hr-confirm">
                         <h2>Hapus kantor ini?</h2>

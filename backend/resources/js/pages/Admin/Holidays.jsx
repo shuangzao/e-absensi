@@ -2,12 +2,12 @@ import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { Drawer } from '@astryxdesign/core/Drawer';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout.jsx';
+import AppDrawer from '../../components/hr/AppDrawer.jsx';
 import {
     AttachmentBlock, PeriodInput, uploadFile,
 } from '../../components/hr/HrResourcePage.jsx';
@@ -217,19 +217,14 @@ export default function Holidays({ month, holidays }) {
                     </table>
                 )}
             </div>
-            <Drawer
+            <AppDrawer
                 isOpen={editing !== null}
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
-                side="end"
-                width="min(560px, 100vw)"
-                padding={0}
-                experimental={{ isFullWidthOnMobile: true }}
+                desktopWidth={560}
                 label={editing === 'new' ? 'Tambah hari libur' : 'Ubah hari libur'}
             >
                 {editing !== null ? (
                     <div className="hr-sheet">
-                        <h2>{editing === 'new'
-                            ? 'Tambah hari libur' : 'Ubah hari libur'}</h2>
                         <HolidayForm
                             key={editing}
                             holiday={holidays.find((h) => h.id === editing)}
@@ -237,10 +232,10 @@ export default function Holidays({ month, holidays }) {
                         />
                     </div>
                 ) : null}
-            </Drawer>
+            </AppDrawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
-                purpose="form" width="min(440px, calc(100vw - 24px))">
+                purpose="form" width="min(440px, 100vw)">
                 {deleting ? (
                     <div className="hr-confirm">
                         <h2>Hapus hari libur ini?</h2>

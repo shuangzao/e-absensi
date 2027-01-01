@@ -1,13 +1,13 @@
 import { router, useForm } from '@inertiajs/react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { Drawer } from '@astryxdesign/core/Drawer';
 import { Pagination } from '@astryxdesign/core/Pagination';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useMemo, useState } from 'react';
 import AdminLayout, { normalizeRole, rupiah } from '../../layouts/AdminLayout.jsx';
+import AppDrawer from '../../components/hr/AppDrawer.jsx';
 
 // Peran kanonik (domain/rbac.rs) dengan label Indonesia; nilai lama
 // admin/atasan/karyawan dinormalisasi normalizeRole saat form dibuka.
@@ -433,21 +433,16 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                     </div>
                 ) : null}
             </div>
-            <Drawer
+            <AppDrawer
                 isOpen={editing !== null}
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
-                side="end"
-                width="min(620px, 100vw)"
-                padding={0}
-                experimental={{ isFullWidthOnMobile: true }}
-                label="Ubah karyawan"
+                desktopWidth={620}
+                label={editing
+                    ? `Ubah karyawan — ${employees.find((e) => e.id === editing)?.name ?? ''}`
+                    : 'Ubah karyawan'}
             >
                 {editing ? (
                     <div className="hr-sheet">
-                        <h2>
-                            Ubah karyawan — {employees.find(
-                                (e) => e.id === editing)?.name}
-                        </h2>
                         <EditEmployee
                             key={editing}
                             employee={employees.find((e) => e.id === editing)}
@@ -459,10 +454,10 @@ export default function Employees({ employees, offices, shifts, divisions = [] }
                         />
                     </div>
                 ) : null}
-            </Drawer>
+            </AppDrawer>
             <Dialog isOpen={confirm !== null}
                 onOpenChange={(open) => { if (!open && !busy) setConfirm(null); }}
-                purpose="form" width="min(440px, calc(100vw - 24px))">
+                purpose="form" width="min(440px, 100vw)">
                 {confirm ? (
                     <div className="hr-confirm">
                         <h2>{confirm.title}</h2>

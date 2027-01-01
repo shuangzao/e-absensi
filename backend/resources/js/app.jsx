@@ -10,34 +10,34 @@ import { csrfToken, refreshCsrf } from './lib/api.js';
 // Lazy per halaman: chunk HR tidak membebani login/dashboard.
 const pages = import.meta.glob('./pages/**/*.jsx');
 
-// Tema Astryx E-Absensi (redesign 2027-01-01): komponen Astryx
-// dipakai apa adanya, kustomisasi hanya lewat token resmi
-// defineTheme — aksen emerald Nezha di atas netral slate/navy,
-// radius membulat profesional. Mode terang adalah mode utama
-// panel; nilai gelap token disiapkan agar konsisten bila mode
-// gelap diaktifkan kelak, tetapi panel belum menawarkan toggle
-// gelap (jangan setengah-setengah).
+// Tema Astryx E-Absensi (redesign total 2027-01-01, bahasa desain
+// dev.meta.ai atas perintah Dadan): komponen Astryx dipakai apa
+// adanya, kustomisasi hanya lewat token resmi defineTheme — aksen
+// biru Meta di atas putih + abu netral, kartu datar hairline,
+// tipografi sistem (tanpa unduhan webfont, anti-lag). Mode terang
+// adalah mode utama panel; nilai gelap disiapkan agar konsisten
+// bila mode gelap diaktifkan kelak, panel belum menawarkan toggle.
 const eAbsensiTheme = defineTheme({
     name: 'e-absensi',
     tokens: {
-        '--color-accent': ['#0b6b4f', '#2fbf94'],
-        '--color-accent-muted': ['#0b6b4f24', '#2fbf9433'],
-        '--color-on-accent': ['#ffffff', '#06231a'],
-        '--color-text-accent': ['#0b6b4f', '#4fd3ab'],
-        '--color-icon-accent': ['#0b6b4f', '#4fd3ab'],
-        '--color-background-body': ['#edf1f5', '#0d1620'],
-        '--color-background-surface': ['#ffffff', '#15222f'],
-        '--color-background-card': ['#ffffff', '#182635'],
-        '--color-background-muted': ['#102a4314', '#ffffff14'],
-        '--color-text-primary': ['#14232f', '#e6edf3'],
-        '--color-text-secondary': ['#5b6b7a', '#a7b6c4'],
-        '--color-border': ['#dbe3ea', '#2a3c4e'],
-        '--color-border-emphasized': ['#c3d0dc', '#3a5068'],
-        '--radius-container': '18px',
+        '--color-accent': ['#0064d1', '#4da3ff'],
+        '--color-accent-muted': ['#0064d11f', '#4da3ff33'],
+        '--color-on-accent': ['#ffffff', '#0a1a2e'],
+        '--color-text-accent': ['#0064d1', '#7ab8ff'],
+        '--color-icon-accent': ['#0064d1', '#7ab8ff'],
+        '--color-background-body': ['#ffffff', '#101214'],
+        '--color-background-surface': ['#ffffff', '#1c1e21'],
+        '--color-background-card': ['#ffffff', '#242526'],
+        '--color-background-muted': ['#1c1e2112', '#ffffff14'],
+        '--color-text-primary': ['#1c1e21', '#e4e6eb'],
+        '--color-text-secondary': ['#606770', '#b0b3b8'],
+        '--color-border': ['#e4e6eb', '#3a3b3c'],
+        '--color-border-emphasized': ['#ccd0d5', '#4e4f50'],
+        '--radius-container': '16px',
         '--radius-element': '12px',
         '--radius-inner': '10px',
-        '--font-family-body': 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-        '--font-family-heading': 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+        '--font-family-body': '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+        '--font-family-heading': '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     },
 });
 
@@ -186,5 +186,5 @@ createInertiaApp({
             </InternationalizationProvider>,
         );
     },
-    progress: { color: '#0b6b4f', delay: 100 },
+    progress: { color: '#0064d1', delay: 100 },
 });

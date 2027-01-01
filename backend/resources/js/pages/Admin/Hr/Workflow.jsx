@@ -5,7 +5,6 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { DateTimeInput } from '@astryxdesign/core/DateTimeInput';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { Drawer } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Pagination } from '@astryxdesign/core/Pagination';
@@ -16,6 +15,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import AdminLayout, { canRole, rupiah, useCurrentUser } from '../../../layouts/AdminLayout.jsx';
 import { PersonCell, personLabel } from '../../../components/hr/HrResourcePage.jsx';
+import AppDrawer from '../../../components/hr/AppDrawer.jsx';
 import { apiFetch, serverMessage } from '../../../lib/api.js';
 
 // Dashboard Workflow Persetujuan bertingkat. Kontrak API backend:
@@ -425,9 +425,6 @@ function DefinitionForm({ definition, contacts, busy, serverError,
 
     return (
         <form className="hr-sheet" onSubmit={submit} noValidate>
-            <h2>
-                Ubah workflow — {definition.kind_label ?? definition.name ?? 'Persetujuan'}
-            </h2>
             <p className="wf-form-note">
                 Langkah berlaku untuk pengajuan baru. Langkah berkondisi
                 hanya ikut bila nominal/durasi pengajuan mencapai batasnya.
@@ -1278,14 +1275,13 @@ export default function Workflow() {
                 </Card>
             </div>
 
-            <Drawer
+            <AppDrawer
                 isOpen={editing !== null}
                 onOpenChange={(open) => { if (!open && !busy) setEditing(null); }}
-                side="end"
-                width="min(620px, 100vw)"
-                padding={0}
-                experimental={{ isFullWidthOnMobile: true }}
-                label="Ubah workflow persetujuan"
+                desktopWidth={620}
+                label={editing
+                    ? `Ubah workflow — ${editing.kind_label ?? editing.name ?? 'Persetujuan'}`
+                    : 'Ubah workflow persetujuan'}
             >
                 {editing ? (
                     <DefinitionForm
@@ -1298,7 +1294,7 @@ export default function Workflow() {
                         onSubmit={submitDefinition}
                     />
                 ) : null}
-            </Drawer>
+            </AppDrawer>
 
             <Dialog
                 isOpen={creatingDelegation}
@@ -1309,7 +1305,7 @@ export default function Workflow() {
                     }
                 }}
                 purpose="form"
-                width="min(520px, calc(100vw - 24px))"
+                width="min(520px, 100vw)"
             >
                 {creatingDelegation ? (
                     <DelegationForm
@@ -1336,7 +1332,7 @@ export default function Workflow() {
                     }
                 }}
                 purpose="form"
-                width="min(480px, calc(100vw - 24px))"
+                width="min(480px, 100vw)"
             >
                 {deletingDelegation ? (
                     <div className="hr-confirm">

@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
     BarChart3, BellRing, Boxes, Building2, CalendarDays, ClipboardCheck,
     ClipboardList, FileText, GitBranch, History, House, LayoutDashboard,
@@ -15,6 +15,7 @@ import {
     SideNavSection,
 } from '@astryxdesign/core/SideNav';
 import { TopNav } from '@astryxdesign/core/TopNav';
+import { useViewportAtMost } from '../lib/viewport.js';
 
 // Navigasi panel admin (Astryx AppShell + SideNav; drawer mobile otomatis
 // dari AppShell di bawah breakpoint md). Rute HR: /admin/hr/{slug} —
@@ -74,37 +75,37 @@ const ADMIN = ['owner', 'hr'];
 const MANAGER_UP = ['owner', 'hr', 'manager'];
 const APPROVER = ['owner', 'hr', 'manager', 'supervisor'];
 
-// Ikon menu Lucide berwarna (satu warna per modul, bukan emoji,
-// bukan SVG buatan sendiri). Kunci ikon per menu di SECTIONS.
+// Ikon menu Lucide satu warna biru Meta (redesign dev.meta.ai:
+// navigasi minimal, bukan emoji, bukan SVG buatan sendiri).
 const MENU_ICONS = {
-    dashboard: [LayoutDashboard, '#2563eb'],
-    approval: [ClipboardCheck, '#16a34a'],
-    attendance: [Timer, '#0891b2'],
-    report: [BarChart3, '#7c3aed'],
-    users: [Users, '#db2777'],
-    lifecycle: [UserRoundCog, '#9333ea'],
-    division: [Network, '#4f46e5'],
-    office: [Building2, '#b45309'],
-    task: [ListChecks, '#0284c7'],
-    progress: [TrendingUp, '#059669'],
-    announcement: [BellRing, '#d97706'],
-    survey: [ClipboardList, '#0d9488'],
-    wallet: [Wallet, '#15803d'],
-    receipt: [ReceiptText, '#65a30d'],
-    asset: [Boxes, '#9333ea'],
-    document: [FileText, '#475569'],
-    home: [House, '#0891b2'],
-    shift: [History, '#6366f1'],
-    holiday: [CalendarDays, '#e11d48'],
-    workflow: [GitBranch, '#7c3aed'],
-    audit: [ShieldCheck, '#334155'],
-    settings: [Settings, '#525252'],
+    dashboard: [LayoutDashboard, '#0064d1'],
+    approval: [ClipboardCheck, '#0064d1'],
+    attendance: [Timer, '#0064d1'],
+    report: [BarChart3, '#0064d1'],
+    users: [Users, '#0064d1'],
+    lifecycle: [UserRoundCog, '#0064d1'],
+    division: [Network, '#0064d1'],
+    office: [Building2, '#0064d1'],
+    task: [ListChecks, '#0064d1'],
+    progress: [TrendingUp, '#0064d1'],
+    announcement: [BellRing, '#0064d1'],
+    survey: [ClipboardList, '#0064d1'],
+    wallet: [Wallet, '#0064d1'],
+    receipt: [ReceiptText, '#0064d1'],
+    asset: [Boxes, '#0064d1'],
+    document: [FileText, '#0064d1'],
+    home: [House, '#0064d1'],
+    shift: [History, '#0064d1'],
+    holiday: [CalendarDays, '#0064d1'],
+    workflow: [GitBranch, '#0064d1'],
+    audit: [ShieldCheck, '#0064d1'],
+    settings: [Settings, '#0064d1'],
 };
 
-export function MenuIcon({ name }) {
+export const MenuIcon = memo(function MenuIcon({ name }) {
     const [Icon, color] = MENU_ICONS[name] ?? MENU_ICONS.dashboard;
     return <Icon size={18} strokeWidth={2} color={color} aria-hidden="true" />;
-}
+});
 
 // Menu terdedup: satu pintu per fungsi, label jelas.
 // - Payroll satu pintu di menu slip gaji, tidak ada menu payroll lain.
@@ -159,13 +160,47 @@ export { SECTIONS as ADMIN_SECTIONS };
 
 export default function AdminLayout({ title, sub, actions, children }) {
     const [loggingOut, setLoggingOut] = useState(false);
+    // Desktop: sidenav sudah memuat brand+menu, topbar hanya
+    // menduplikasi judul halaman — sembunyikan lewat prop resmi
+    // hiddenRegions. Mobile/tablet topbar tetap (hamburger).
+    const compactNav = useViewportAtMost(1024);
     const page = usePage();
     const { user, role } = useCurrentUser();
     const toast = page.flash?.toast;
     const url = page.url.split('?')[0];
-    const sections = SECTIONS
+    const sections = useMemo(() => SECTIONS
         .map(([section, items]) => [section, items.filter(([, , roles]) => canRole(role, roles))])
-        .filter(([, items]) => items.length > 0);
+        .filter(([, items]) => items.length > 0), [role]);
+    // Prefetch halaman menu saat browser idle agar pindah halaman
+    // terasa instan (chunk + props sudah di cache Inertia). Hemat
+    // data: lewati bila mode hemat data / koneksi lambat; jeda antar
+    // prefetch agar tidak berebut bandwidth dengan halaman aktif.
+    useEffect(() => {
+        const conn = navigator.connection;
+        if (conn?.saveData || /2g/.test(conn?.effectiveType ?? '')) return undefined;
+        // Enam pintu teratas saja: prefetch semua menu memboroskan
+        // bandwidth HP dan membuat jaringan tak pernah idle.
+        const hrefs = sections.flatMap(([, items]) => items.map(([href]) => href))
+            .filter((href) => href !== url).slice(0, 6);
+        let i = 0; let timer = null; let idle = null;
+        const step = () => {
+            if (i >= hrefs.length) return;
+            router.prefetch(hrefs[i], {}, { cacheFor: '30s' });
+            i += 1;
+            timer = setTimeout(step, 600);
+        };
+        if ('requestIdleCallback' in window) {
+            idle = requestIdleCallback(step, { timeout: 6000 });
+        } else {
+            timer = setTimeout(step, 2500);
+        }
+        return () => {
+            if (timer) clearTimeout(timer);
+            if (idle && 'cancelIdleCallback' in window) cancelIdleCallback(idle);
+        };
+        // Sekali per halaman aktif; sections stabil lewat useMemo.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [url]);
     // Breadcrumb dari seksi menu halaman aktif (komposisi aplikasi,
     // bukan modifikasi komponen Astryx).
     const activeSection = SECTIONS.find(([, items]) =>
@@ -244,6 +279,7 @@ export default function AdminLayout({ title, sub, actions, children }) {
                 />
             )}
             mobileNav={{ breakpoint: 'md' }}
+            hiddenRegions={compactNav ? undefined : ['topNav']}
         >
             <main className="main hr-main">
                 <div className="hr-page-head">

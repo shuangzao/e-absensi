@@ -2,12 +2,12 @@ import { router, useForm } from '@inertiajs/react';
 import { durationMinutes } from '../../lib/format.js';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { Drawer } from '@astryxdesign/core/Drawer';
 import { Slider } from '@astryxdesign/core/Slider';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TimeInput } from '@astryxdesign/core/TimeInput';
 import { useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout.jsx';
+import AppDrawer from '../../components/hr/AppDrawer.jsx';
 
 // Shift: jam masuk/pulang & jendela istirahat lewat TimeInput
 // Astryx, toleransi/durasi lewat Slider. Error server per field.
@@ -143,19 +143,14 @@ export default function Shifts({ shifts }) {
                     </table>
                 )}
             </div>
-            <Drawer
+            <AppDrawer
                 isOpen={editing !== null}
                 onOpenChange={(open) => { if (!open) setEditing(null); }}
-                side="end"
-                width="min(560px, 100vw)"
-                padding={0}
-                experimental={{ isFullWidthOnMobile: true }}
+                desktopWidth={560}
                 label={editing === 'new' ? 'Tambah shift' : 'Ubah shift'}
             >
                 {editing !== null ? (
                     <div className="hr-sheet">
-                        <h2>{editing === 'new'
-                            ? 'Tambah shift' : 'Ubah shift'}</h2>
                 <ShiftForm
                     key={editing}
                     shift={shifts.find((s) => s.id === editing) ?? null}
@@ -163,10 +158,10 @@ export default function Shifts({ shifts }) {
                 />
                     </div>
                 ) : null}
-            </Drawer>
+            </AppDrawer>
             <Dialog isOpen={deleting !== null}
                 onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}
-                purpose="form" width="min(440px, calc(100vw - 24px))">
+                purpose="form" width="min(440px, 100vw)">
                 {deleting ? (
                     <div className="hr-confirm">
                         <h2>Hapus shift ini?</h2>

@@ -69,11 +69,38 @@ export function serverMessage(body, status) {
     return `Server menjawab ${status}.`;
 }
 
+// Cache GET opsi picker (/api/hr/options): diminta hampir semua
+// halaman HR untuk dropdown karyawan/divisi/kantor. TTL 60 detik +
+// dedupe permintaan bersamaan; dibuang setiap mutasi berhasil agar
+// pilihan tidak basi sesudah data berubah. Data tabel TIDAK di-cache.
+const OPTIONS_TTL_MS = 60000;
+let optionsCache = null; // { at, value }
+let optionsInflight = null;
+
 // fetch JSON same-origin. Mengembalikan { res, body }; melempar
 // hanya pada kegagalan jaringan. Mutasi tanpa cookie XSRF
 // menyegarkan cookie dulu (halaman dibuka sebelum login), dan
 // kegagalan CSRF diulang sekali sesudah refresh.
 export async function apiFetch(path, options = {}, retried = false) {
+    const method = options.method ?? 'GET';
+    const cacheable = method === 'GET' && path === '/api/hr/options';
+    if (cacheable && optionsCache
+        && Date.now() - optionsCache.at < OPTIONS_TTL_MS) {
+        return optionsCache.value;
+    }
+    if (cacheable && optionsInflight) return optionsInflight;
+    const run = apiFetchUncached(path, options, retried);
+    if (cacheable) {
+        optionsInflight = run.then((value) => {
+            if (value.res?.ok) optionsCache = { at: Date.now(), value };
+            return value;
+        }).finally(() => { optionsInflight = null; });
+        return optionsInflight;
+    }
+    return run;
+}
+
+async function apiFetchUncached(path, options = {}, retried = false) {
     const method = options.method ?? 'GET';
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(method);
     if (mutating && !csrfToken()) await refreshCsrf();
@@ -94,8 +121,9 @@ export async function apiFetch(path, options = {}, retried = false) {
     try { body = await res.json(); } catch { /* bukan JSON */ }
     if (mutating && !retried && isCsrfFailure(res.status, body)) {
         await refreshCsrf();
-        return apiFetch(path, options, true);
+        return apiFetchUncached(path, options, true);
     }
+    if (mutating && res.ok) optionsCache = null;
     return { res, body };
 }
 

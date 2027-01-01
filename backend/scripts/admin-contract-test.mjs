@@ -510,5 +510,30 @@ check('teks internal Astryx bahasa Indonesia via i18n overrides resmi',
     && appJsx.includes("'@astryx.timeInput.placeholder': 'Pilih jam'")
     && appJsx.includes("'@astryx.dateTimeInput.timePlaceholder': 'Pilih jam'"));
 
+// Redesign total dev.meta.ai + drawer full + anti-lag 2027-01-01.
+const appDrawer = read('resources/js/components/hr/AppDrawer.jsx');
+check('drawer bersama full layar <=760px + header sticky judul/tutup',
+    appDrawer.includes('useViewportAtMost(760)')
+    && appDrawer.includes("fullScreen ? '100vw'")
+    && appDrawer.includes('hr-drawer-head')
+    && appDrawer.includes('aria-label="Tutup"')
+    && allJs.filter(([, src]) => src.includes('<Drawer')).length === 1
+    && appCss.includes('.hr-drawer-head')
+    && appCss.includes('env(safe-area-inset-bottom'));
+check('margin konten tidak bocor ke dialog (akar strip kanan drawer)',
+    appCss.includes('.hr-main > *:not(dialog)')
+    && !/\.hr-main > \* \{ margin-inline/.test(appCss));
+check('dialog form lebar penuh mobile tanpa celah samping',
+    !allJs.some(([, src]) => src.includes('calc(100vw - 24px)')));
+check('bahasa desain Meta: aksen biru token resmi + kartu datar hairline',
+    appJsx.includes("'--color-accent': ['#0064d1'")
+    && appCss.includes('--blue-600: #0064d1')
+    && appCss.includes('--border: #e4e6eb'));
+check('anti-lag: prefetch menu saat idle + cache opsi picker',
+    layout.includes('router.prefetch')
+    && layout.includes('requestIdleCallback')
+    && apiLib.includes('OPTIONS_TTL_MS')
+    && apiLib.includes("path === '/api/hr/options'"));
+
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

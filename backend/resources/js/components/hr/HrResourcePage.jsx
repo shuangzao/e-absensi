@@ -7,7 +7,6 @@ import { DateInput } from '@astryxdesign/core/DateInput';
 import { DateRangeInput } from '@astryxdesign/core/DateRangeInput';
 import { DateTimeInput } from '@astryxdesign/core/DateTimeInput';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { Drawer } from '@astryxdesign/core/Drawer';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
@@ -23,6 +22,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TimeInput } from '@astryxdesign/core/TimeInput';
 import AdminLayout, { canRole, rupiah, useCurrentUser } from '../../layouts/AdminLayout.jsx';
+import AppDrawer from './AppDrawer.jsx';
 import {
     apiFetch, csrfHeaders, isCsrfFailure, refreshCsrf, serverMessage,
 } from '../../lib/api.js';
@@ -1553,15 +1553,12 @@ export default function HrResourcePage(config) {
                 ) : null}
             </Card>
 
-            <Drawer
+            <AppDrawer
                 isOpen={sheet !== null}
                 onOpenChange={(open) => { if (!open && !busy) setSheet(null); }}
-                side="end"
-                width="min(560px, 100vw)"
-                padding={0}
-                experimental={{ isFullWidthOnMobile: true }}
+                desktopWidth={560}
                 label={sheet?.mode === 'detail'
-                    ? `Detail ${title}`
+                    ? (sheet.row?.title ?? sheet.row?.name ?? `Detail ${title}`)
                     : `${sheet?.mode === 'edit' ? 'Ubah' : 'Buat'} ${title}`}
             >
                 {sheet?.mode === 'detail' ? (
@@ -1581,7 +1578,7 @@ export default function HrResourcePage(config) {
                         onSubmit={submitSheet}
                     />
                 ) : null}
-            </Drawer>
+            </AppDrawer>
 
             <Dialog
                 isOpen={confirm !== null}
@@ -1589,7 +1586,7 @@ export default function HrResourcePage(config) {
                     if (!open && !busy) { setConfirm(null); setNote(''); setConfirmError(''); }
                 }}
                 purpose="form"
-                width="min(480px, calc(100vw - 24px))"
+                width="min(480px, 100vw)"
             >
                 {confirm ? (
                     <ConfirmForm
@@ -1938,7 +1935,6 @@ function DetailView({ row, columns, statuses, extra, onClose }) {
         .filter((x) => x.att);
     return (
         <div className="hr-sheet">
-            <h2>{row?.title ?? row?.name ?? 'Detail'}</h2>
             {decision ? <div className="hr-decision" role="status">{decision}</div> : null}
             {(row?.paid_by_label
                 ?? (personLabel(row, 'paid_by')
@@ -2607,7 +2603,6 @@ function ResourceForm({ fields, initial, mode, busy, serverError, heading, submi
 
     return (
         <form className="hr-sheet" onSubmit={submit} noValidate>
-            <h2>{heading ?? submitLabel}</h2>
             {fields
                 .filter((f) => !f.showWhen || f.showWhen(values))
                 .map((f) => (

@@ -1,58 +1,53 @@
 /* ============================================================
-   E-ABSENSI Panel Admin — sistem desain aplikasi (redesign total
-   2027-01-01). File ini HANYA menata layout/komposisi milik
-   aplikasi: shell konten, panel, kartu statistik, tabel, badge,
-   toolbar, pagination, sheet, login, workflow, lifecycle.
+   E-ABSENSI Panel Admin — redesign total 2027-01-01 mengikuti
+   bahasa desain dev.meta.ai (perintah Dadan): bersih, terang,
+   tipografi besar tegas, navigasi minimal, kartu datar border
+   tipis (hairline), aksen biru Meta, ruang lega, hierarki jelas,
+   tanpa dekorasi. Bukan menyalin konten/logo Meta.
 
-   Komponen Astryx (AppShell, SideNav, TopNav, Button, TextInput,
-   Selector, Card, Drawer, Dialog, dll) dipakai apa adanya dan
-   TIDAK dimodifikasi di sini: tidak ada override CSS internal
-   Astryx, tidak ada aturan yang menata input di dalam .field (dobel
-   border + overlap, pelajaran v0.2.5). Warna komponen Astryx
-   diatur lewat token resmi defineTheme di resources/js/app.jsx.
+   File ini HANYA menata layout/komposisi milik aplikasi.
+   Komponen Astryx dipakai apa adanya dan TIDAK dimodifikasi di
+   sini: tidak ada override CSS internal Astryx. Warna komponen
+   Astryx diatur lewat token resmi defineTheme di app.jsx.
+
+   Performa (anti-lag di HP kelas Infinix SMART 9): tanpa blur,
+   tanpa gradien besar, bayangan sangat tipis dan dimatikan di
+   mobile, animasi hanya transform/opacity, font sistem (tanpa
+   unduhan webfont).
    ============================================================ */
 
 :root {
-    /* Palet enterprise: navy dalam + emerald Nezha, netral slate. */
-    --ink-950: #0b1f33;
-    --ink-900: #102a43;
-    --ink-800: #163a5c;
-    --brand-700: #0b6b4f;
-    --brand-600: #0e8563;
-    --brand-500: #12a37a;
-    --brand-100: #d9f2e7;
-    --brand-50: #ecf8f2;
+    /* Palet Meta: biru aksen di atas putih + abu netral. */
+    --blue-700: #0057b8;
+    --blue-600: #0064d1;
+    --blue-500: #0082fb;
+    --blue-100: #e7f0fe;
+    --blue-50: #f0f6ff;
 
-    --bg: #edf1f5;
+    --bg: #ffffff;
     --surface: #ffffff;
-    --surface-soft: #f7f9fb;
-    --text: #14232f;
-    --muted: #5b6b7a;
-    --faint: #8595a5;
-    --border: #dbe3ea;
-    --border-strong: #c3d0dc;
+    --surface-soft: #f5f6f7;
+    --surface-hover: #eef0f2;
+    --text: #1c1e21;
+    --muted: #606770;
+    --faint: #8a8d91;
+    --border: #e4e6eb;
+    --border-strong: #ccd0d5;
 
-    --ok: #14713f;
-    --ok-bg: #e7f6ec;
-    --ok-border: #a9dcbc;
-    --warn: #9a5b00;
-    --warn-bg: #fdf3e0;
-    --warn-border: #f0d49a;
-    --bad: #b42318;
-    --bad-bg: #fdecea;
-    --bad-border: #f3b8b2;
-    --info: #175cd3;
-    --info-bg: #eaf1fe;
-    --info-border: #b2ccf5;
+    --ok: #0a7d42;
+    --ok-bg: #e6f4ec;
+    --warn: #8a5a00;
+    --warn-bg: #fdf0d5;
+    --bad: #c81e1e;
+    --bad-bg: #fdecec;
+    --info: #0064d1;
+    --info-bg: #e7f0fe;
 
-    --radius-lg: 18px;
-    --radius: 14px;
-    --radius-sm: 10px;
-    --shadow-card: 0 1px 2px rgba(16, 42, 67, 0.05),
-        0 8px 24px -12px rgba(16, 42, 67, 0.14);
-    --shadow-lift: 0 2px 4px rgba(16, 42, 67, 0.06),
-        0 16px 36px -16px rgba(16, 42, 67, 0.22);
-    --focus-ring: 0 0 0 3px rgba(18, 163, 122, 0.35);
+    --radius-lg: 16px;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --shadow-card: 0 1px 2px rgba(28, 30, 33, 0.05);
+    --focus-ring: 0 0 0 3px rgba(0, 100, 209, 0.35);
 }
 
 * { box-sizing: border-box; }
@@ -63,7 +58,7 @@ body {
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
         Roboto, "Helvetica Neue", Arial, sans-serif;
     font-size: 15px;
     line-height: 1.5;
@@ -72,9 +67,8 @@ body {
 
 a { color: inherit; text-decoration: none; }
 
-::selection { background: var(--brand-100); }
+::selection { background: var(--blue-100); }
 
-/* Fokus keyboard terlihat pada elemen aplikasi sendiri. */
 a:focus-visible,
 button:focus-visible,
 .hr-chip:focus-visible {
@@ -85,44 +79,47 @@ button:focus-visible,
 
 /* ---------- Kerangka konten ---------- */
 
-.main { min-width: 0; }
-.hr-main { max-width: 1280px; margin: 0 auto; width: 100%; padding: 0; }
-.hr-main > * { margin-inline: 32px; }
-.hr-main > *:last-child { margin-bottom: 36px; }
+.main { min-width: 0; background: var(--bg); }
+.hr-main { max-width: 1240px; margin: 0 auto; width: 100%; padding: 0; }
+/* Margin konten TIDAK boleh bocor ke <dialog>: drawer/dialog form
+   adalah anak langsung <main> (fragment halaman Inertia), dan
+   margin-inline di sini menggeser drawer dari tepi kanan sehingga
+   strip scrim abu-abu terlihat + konten kepotong kiri (akar
+   laporan Dadan 2027-01-01, terukur x=-12 di 390px). */
+.hr-main > *:not(dialog) { margin-inline: 40px; }
+.hr-main > *:not(dialog):last-child { margin-bottom: 48px; }
 
-.hr-page-head { padding-top: 30px; margin-bottom: 22px; }
+.hr-page-head { padding-top: 40px; margin-bottom: 28px; }
 .hr-breadcrumb {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-    font-size: 12.5px; font-weight: 600; color: var(--faint);
-    letter-spacing: 0.01em; margin-bottom: 8px;
+    font-size: 13px; font-weight: 500; color: var(--faint);
+    margin-bottom: 10px;
 }
-.hr-breadcrumb .sep { color: var(--border-strong); font-weight: 400; }
-.hr-breadcrumb .here { color: var(--brand-700); }
+.hr-breadcrumb .sep { color: var(--border-strong); }
+.hr-breadcrumb .here { color: var(--blue-600); font-weight: 600; }
 .hr-page-head h1 {
-    font-size: 27px; line-height: 1.15; font-weight: 800;
-    letter-spacing: -0.025em; margin: 0; color: var(--ink-950);
+    font-size: 34px; line-height: 1.12; font-weight: 700;
+    letter-spacing: -0.02em; margin: 0; color: var(--text);
     overflow-wrap: anywhere;
 }
 .hr-page-head .sub {
-    color: var(--muted); margin: 7px 0 0; max-width: 72ch;
+    color: var(--muted); margin: 10px 0 0; max-width: 72ch;
+    font-size: 16px; line-height: 1.55;
     overflow-wrap: anywhere;
 }
-/* Baris judul + aksi halaman: desktop sejajar kanan, HP menumpuk
-   di bawah judul dan membungkus — tidak pernah menimpa judul/
-   hamburger (aksi tidak lagi di TopNav, laporan Dadan 2027-01-01). */
 .hr-page-head-row {
-    display: flex; flex-wrap: wrap; gap: 12px 18px;
-    align-items: flex-start; justify-content: space-between;
+    display: flex; flex-wrap: wrap; gap: 14px 20px;
+    align-items: flex-end; justify-content: space-between;
 }
 .hr-page-head-text { flex: 1 1 320px; min-width: min(320px, 100%); }
 .hr-page-actions {
     flex: 0 1 auto; min-width: 0; max-width: 100%;
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-    justify-content: flex-end; padding-top: 2px;
+    justify-content: flex-end; padding-bottom: 2px;
 }
 .hr-topnav-title {
-    font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em;
-    color: var(--ink-950);
+    font-size: 16px; font-weight: 600; letter-spacing: -0.01em;
+    color: var(--text);
     display: block; max-width: 62vw;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -131,14 +128,14 @@ button:focus-visible,
 .hr-sidenav-foot { display: grid; gap: 10px; padding: 12px; }
 .hr-user-chip { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .hr-user-avatar {
-    flex: 0 0 auto; width: 38px; height: 38px; border-radius: 12px;
+    flex: 0 0 auto; width: 38px; height: 38px; border-radius: 999px;
     display: grid; place-items: center;
-    background: linear-gradient(135deg, var(--ink-800), var(--brand-700));
-    color: #fff; font-weight: 800; font-size: 14px; letter-spacing: 0.02em;
+    background: var(--blue-600);
+    color: #fff; font-weight: 700; font-size: 15px;
 }
 .hr-user-chip .who { min-width: 0; }
 .hr-user-chip .who strong {
-    display: block; font-size: 14px; line-height: 1.25;
+    display: block; font-size: 14px; line-height: 1.25; font-weight: 600;
     overflow-wrap: anywhere;
 }
 .hr-user-chip .who span { color: var(--muted); font-size: 12.5px; }
@@ -146,20 +143,19 @@ button:focus-visible,
 /* ---------- Toast & pemberitahuan ---------- */
 
 .toast {
-    background: var(--ink-900); color: #fff;
+    background: var(--text); color: #fff;
     border-radius: var(--radius); padding: 13px 16px;
     margin-bottom: 18px; font-weight: 600;
-    box-shadow: var(--shadow-lift);
 }
 .hr-toast-stack {
     position: fixed; right: 18px; bottom: 18px; z-index: 9999;
     display: grid; gap: 10px;
 }
 .hr-toast {
-    background: var(--ink-900); color: #fff; border-radius: 12px;
+    background: var(--text); color: #fff; border-radius: 12px;
     padding: 13px 16px; font-weight: 600;
-    box-shadow: var(--shadow-lift); max-width: min(420px, 90vw);
-    animation: hr-toast-in 0.22s ease-out;
+    max-width: min(420px, 90vw);
+    animation: hr-toast-in 0.2s ease-out;
 }
 .hr-toast.bad { background: var(--bad); }
 @keyframes hr-toast-in {
@@ -168,18 +164,18 @@ button:focus-visible,
 }
 
 .error {
-    background: var(--bad-bg); border: 1px solid var(--bad-border);
+    background: var(--bad-bg); border: 1px solid #f3c2c2;
     color: var(--bad); border-radius: var(--radius-sm);
     padding: 11px 13px; font-weight: 600; font-size: 14px;
 }
 .hr-decision {
-    background: var(--ok-bg); border: 1px solid var(--ok-border);
+    background: var(--ok-bg); border: 1px solid #bfe3cf;
     color: var(--ok); border-radius: 12px;
     padding: 12px 14px; font-weight: 700;
 }
 .empty {
-    color: var(--muted); padding: 26px 16px; text-align: center;
-    border: 1px dashed var(--border-strong); border-radius: var(--radius);
+    color: var(--muted); padding: 32px 16px; text-align: center;
+    border: 1px solid var(--border); border-radius: var(--radius-lg);
     background: var(--surface-soft); margin: 0;
 }
 
@@ -189,47 +185,32 @@ button:focus-visible,
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    padding: 22px;
-    margin-bottom: 18px;
+    padding: 24px;
+    margin-bottom: 20px;
     min-width: 0;
-    box-shadow: var(--shadow-card);
 }
 .panel > h2 {
-    font-size: 16.5px; font-weight: 750; letter-spacing: -0.015em;
-    margin: 0 0 16px; color: var(--ink-950);
-    display: flex; align-items: center; gap: 10px;
-}
-.panel > h2::before {
-    content: ""; flex: 0 0 auto; width: 4px; height: 18px;
-    border-radius: 4px;
-    background: linear-gradient(180deg, var(--brand-500), var(--ink-800));
+    font-size: 18px; font-weight: 700; letter-spacing: -0.01em;
+    margin: 0 0 16px; color: var(--text);
 }
 
-/* Kartu statistik dashboard. */
+/* Kartu statistik dashboard: datar, angka besar, label abu. */
 .cards {
     display: grid; gap: 14px; margin-bottom: 20px;
     grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
 }
 .stat-card {
-    position: relative; overflow: hidden;
     background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius-lg); padding: 18px;
-    box-shadow: var(--shadow-card); min-width: 0;
+    border-radius: var(--radius-lg); padding: 20px;
+    min-width: 0;
 }
-.stat-card::before {
-    content: ""; position: absolute; inset: 0 auto 0 0; width: 4px;
-    background: var(--brand-600);
-}
-.stat-card:nth-child(4n+2)::before { background: var(--ink-800); }
-.stat-card:nth-child(4n+3)::before { background: #b7791f; }
-.stat-card:nth-child(4n)::before { background: #7c5cd6; }
 .stat-card .hr-stat-num {
-    font-size: 30px; font-weight: 800; letter-spacing: -0.03em;
-    line-height: 1.1; color: var(--ink-950);
+    font-size: 34px; font-weight: 700; letter-spacing: -0.02em;
+    line-height: 1.1; color: var(--text);
     font-variant-numeric: tabular-nums;
 }
 .stat-card .hr-stat-label {
-    color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 3px;
+    color: var(--muted); font-size: 13.5px; font-weight: 500; margin-top: 4px;
 }
 
 /* Pintasan modul dashboard. */
@@ -239,54 +220,50 @@ button:focus-visible,
 }
 .shortcut-card {
     display: flex; flex-direction: column; gap: 6px; text-align: left;
-    background: var(--surface-soft); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 16px; min-width: 0;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease,
-        transform 0.15s ease;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 18px; min-width: 0;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .shortcut-card:hover {
-    border-color: var(--brand-500); box-shadow: var(--shadow-lift);
-    transform: translateY(-1px);
+    border-color: var(--border-strong); background: var(--surface-soft);
 }
 .shortcut-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .shortcut-icon {
-    flex: 0 0 auto; width: 36px; height: 36px; border-radius: 11px;
+    flex: 0 0 auto; width: 36px; height: 36px; border-radius: 999px;
     display: grid; place-items: center;
-    background: var(--surface); border: 1px solid var(--border);
+    background: var(--blue-50); border: none;
 }
 .shortcut-head strong {
-    font-size: 14.5px; letter-spacing: -0.01em; overflow-wrap: anywhere;
+    font-size: 15px; font-weight: 600; letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
 }
-.hr-shortcut-desc { color: var(--muted); margin: 0; font-size: 13px; flex: 1; }
-.hr-summary { color: var(--muted); margin: 16px 0 0; font-weight: 600; }
-.hr-link { color: var(--brand-700); font-weight: 700; text-decoration: underline; }
+.hr-shortcut-desc { color: var(--muted); margin: 0; font-size: 13.5px; flex: 1; }
+.hr-summary { color: var(--muted); margin: 16px 0 0; font-weight: 500; }
+.hr-link { color: var(--blue-600); font-weight: 600; text-decoration: underline; }
 
 /* ---------- Tabel ---------- */
 
 .hr-table-wrap { min-width: 0; }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
 thead th {
     text-align: left; padding: 10px 12px;
-    color: var(--muted); font-size: 11.5px; font-weight: 750;
-    text-transform: uppercase; letter-spacing: 0.06em;
-    background: var(--surface-soft);
-    border-bottom: 1px solid var(--border-strong);
+    color: var(--faint); font-size: 11.5px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
 }
-thead th:first-child { border-top-left-radius: var(--radius-sm); }
-thead th:last-child { border-top-right-radius: var(--radius-sm); }
 tbody td {
-    text-align: left; padding: 12px; vertical-align: top;
+    text-align: left; padding: 13px 12px; vertical-align: top;
     line-height: 1.45; border-bottom: 1px solid var(--border);
     overflow-wrap: anywhere;
 }
-tbody tr { transition: background 0.12s ease; }
-tbody tr:hover { background: var(--brand-50); }
+tbody tr { transition: background-color 0.12s ease; }
+tbody tr:hover { background: var(--surface-soft); }
 tbody tr:last-child td { border-bottom: none; }
 td, th { overflow-wrap: anywhere; }
 
 .hr-person { display: inline-flex; flex-direction: column; gap: 1px; min-width: 0; }
-.hr-person strong { overflow-wrap: anywhere; }
+.hr-person strong { font-weight: 600; overflow-wrap: anywhere; }
 .hr-person small { color: var(--muted); overflow-wrap: anywhere; }
 
 /* ---------- Badge status (markup aplikasi) ---------- */
@@ -294,8 +271,7 @@ td, th { overflow-wrap: anywhere; }
 .badge {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 3px 10px; border-radius: 999px;
-    font-size: 12px; font-weight: 700; line-height: 1.35;
-    border: 1px solid var(--border-strong);
+    font-size: 12px; font-weight: 600; line-height: 1.35;
     background: var(--surface-soft); color: var(--muted);
     white-space: nowrap;
 }
@@ -303,41 +279,37 @@ td, th { overflow-wrap: anywhere; }
     content: ""; width: 6px; height: 6px; border-radius: 999px;
     background: currentColor; flex: 0 0 auto;
 }
-.badge.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
-.badge.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-bg); }
-.badge.bad { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
+.badge.ok { color: var(--ok); background: var(--ok-bg); }
+.badge.warn { color: var(--warn); background: var(--warn-bg); }
+.badge.bad { color: var(--bad); background: var(--bad-bg); }
 
 /* ---------- Tombol aplikasi (bukan komponen Astryx) ---------- */
 
 .btn {
     display: inline-flex; align-items: center; justify-content: center;
     gap: 8px; min-height: 40px;
-    border: 1px solid var(--brand-700); background: var(--brand-700);
-    color: #fff; font-weight: 700; font-size: 14px;
-    padding: 8px 18px; border-radius: 999px; cursor: pointer;
-    transition: background 0.15s ease, box-shadow 0.15s ease;
+    border: 1px solid transparent; background: var(--blue-600);
+    color: #fff; font-weight: 600; font-size: 14.5px;
+    padding: 8px 20px; border-radius: 999px; cursor: pointer;
+    transition: background-color 0.15s ease;
 }
-.btn:hover { background: var(--brand-600); box-shadow: var(--shadow-card); }
-.btn:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
-.btn.ghost { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
-.btn.ghost:hover { background: var(--surface-soft); }
-.btn.danger { background: var(--surface); color: var(--bad); border-color: var(--bad-border); }
-.btn.small { min-height: 34px; padding: 5px 13px; font-size: 13px; }
+.btn:hover { background: var(--blue-700); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.ghost { background: var(--surface-hover); color: var(--text); }
+.btn.ghost:hover { background: var(--border); }
+.btn.danger { background: var(--bad-bg); color: var(--bad); }
+.btn.small { min-height: 34px; padding: 5px 14px; font-size: 13px; }
 
 .row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .hr-table-wrap td .row-actions { flex-wrap: nowrap; }
 
 /* ---------- Form (wadah saja; input milik Astryx) ---------- */
 
-/* .field hanya wadah layout grid. Input/label di dalamnya adalah
-   komponen Astryx dengan styling bawaan apa adanya — jangan tambah
-   border/padding/label custom di sini (dobel border/overlap,
-   laporan Dadan 2027-01-01). */
 .field { min-width: 0; }
 .field > *, .hr-filter > * { max-width: 100%; }
 .field > span {
-    display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px;
-    color: var(--ink-900);
+    display: block; font-size: 13.5px; font-weight: 600; margin-bottom: 6px;
+    color: var(--text);
 }
 form.grid {
     display: grid; gap: 14px;
@@ -354,7 +326,7 @@ form.grid {
     display: flex; flex-wrap: wrap; gap: 12px; align-items: end;
     margin-bottom: 16px; padding: 14px;
     background: var(--surface-soft); border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
 }
 .hr-search { flex: 1 1 260px; min-width: min(220px, 100%); }
 .hr-filter { flex: 0 1 260px; min-width: min(220px, 100%); }
@@ -365,45 +337,70 @@ form.grid {
     display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
     justify-content: space-between; margin-top: 16px;
     padding-top: 14px; border-top: 1px solid var(--border);
-    color: var(--muted); font-size: 13.5px; font-weight: 600;
+    color: var(--muted); font-size: 13.5px; font-weight: 500;
 }
 .hr-skeletons { display: grid; gap: 10px; padding: 8px 0; }
 
-/* ---------- Sheet / drawer / detail ---------- */
+/* ---------- Drawer / sheet / detail ---------- */
 
-/* Drawer dirender padding={0} + lebar penuh di mobile (prop resmi
-   Astryx), jadi .hr-sheet satu-satunya sumber padding sheet:
-   konsisten, tidak dobel sempit. */
-.hr-sheet { display: grid; gap: 16px; padding: 26px 28px 28px; min-width: 0; }
+/* Drawer bersama (AppDrawer): header sticky judul + tutup, isi
+   scroll di area konten Astryx, kaki aksi sticky bawah.
+   Mobile <=760px drawer full layar lewat prop width resmi. */
+.hr-drawer { display: flex; flex-direction: column; min-height: 100%; min-width: 0; }
+.hr-drawer-head {
+    position: sticky; top: 0; z-index: 3;
+    display: flex; align-items: center; gap: 12px;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 20px 14px 28px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+.hr-drawer-head h2 {
+    flex: 1; min-width: 0; margin: 0;
+    font-size: 20px; line-height: 1.25; font-weight: 700;
+    letter-spacing: -0.015em; color: var(--text);
+    overflow-wrap: anywhere;
+}
+.hr-drawer-close {
+    flex: 0 0 auto; width: 40px; height: 40px;
+    display: grid; place-items: center;
+    border: none; border-radius: 999px; cursor: pointer;
+    background: var(--surface-soft); color: var(--text);
+    transition: background-color 0.15s ease;
+}
+.hr-drawer-close:hover { background: var(--surface-hover); }
+
+/* Isi sheet: satu-satunya sumber padding (Drawer padding={0}).
+   padding-bottom lega agar isian terakhir tidak tertutup kaki
+   sticky Batal/Simpan. */
+.hr-sheet {
+    display: grid; gap: 16px; align-content: start;
+    padding: 22px 28px 32px; min-width: 0; flex: 1;
+}
 .hr-sheet h2 {
-    margin: 0; font-size: 20px; line-height: 1.25; font-weight: 800;
-    letter-spacing: -0.02em; color: var(--ink-950);
+    margin: 0; font-size: 20px; line-height: 1.25; font-weight: 700;
+    letter-spacing: -0.015em; color: var(--text);
     overflow-wrap: anywhere;
 }
 .hr-sheet > * { min-width: 0; max-width: 100%; }
-/* Aksi simpan/batal menempel di kaki sheet saat form panjang
-   digulir, dengan latar permukaan agar tidak tertutup isian. */
 .hr-sheet-actions {
     grid-column: 1 / -1;
     position: sticky; bottom: 0; z-index: 2;
     justify-content: flex-end;
-    margin: 4px -28px -28px; padding: 14px 28px 18px;
+    margin: 8px -28px -32px;
+    padding: 14px 28px calc(16px + env(safe-area-inset-bottom, 0px));
     background: var(--surface);
     border-top: 1px solid var(--border);
 }
-/* Segmented yang membungkus jadi grid 2 kolom di layar sempit
-   (komposisi aplikasi: dua baris SegmentedControl Astryx apa
-   adanya, label utuh tidak kepotong). */
 .hr-segmented-grid { display: grid; gap: 8px; min-width: 0; }
 .hr-segmented-grid > * { min-width: 0; max-width: 100%; }
 .hr-detail { display: grid; gap: 0; margin: 0; }
 .hr-detail > div {
     display: grid; grid-template-columns: 168px 1fr; gap: 14px;
-    padding: 10px 0; border-bottom: 1px solid var(--border);
+    padding: 11px 0; border-bottom: 1px solid var(--border);
 }
 .hr-detail > div:last-child { border-bottom: none; }
 .hr-detail dt {
-    color: var(--muted); font-weight: 700; font-size: 13px;
+    color: var(--muted); font-weight: 600; font-size: 13px;
     line-height: 1.45; padding-top: 1px;
 }
 .hr-detail dd { margin: 0; overflow-wrap: anywhere; line-height: 1.55; }
@@ -411,14 +408,14 @@ form.grid {
 .hr-detail-nested { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
 .hr-body {
     background: var(--surface-soft); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 16px 18px;
+    border-radius: var(--radius-lg); padding: 16px 18px;
     white-space: pre-wrap; overflow-wrap: anywhere;
     font-size: 15px; line-height: 1.65;
 }
 .hr-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 8px 0 0; }
 .hr-confirm { display: grid; gap: 14px; padding: 4px 2px; min-width: 0; }
 .hr-confirm > * { min-width: 0; max-width: 100%; }
-.hr-confirm h2 { margin: 0; font-size: 18px; letter-spacing: -0.015em; }
+.hr-confirm h2 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; }
 .hr-confirm p { margin: 0; color: var(--muted); }
 .hr-confirm-actions { justify-content: flex-end; }
 
@@ -430,53 +427,50 @@ form.grid {
     background: var(--surface);
 }
 .login-brand {
-    position: relative; overflow: hidden;
     display: flex; flex-direction: column; justify-content: space-between;
-    gap: 32px; padding: 44px;
-    background:
-        radial-gradient(560px 380px at 85% -10%, rgba(18, 163, 122, 0.5), transparent 62%),
-        radial-gradient(480px 360px at -10% 110%, rgba(23, 92, 211, 0.38), transparent 60%),
-        linear-gradient(155deg, var(--ink-950), var(--ink-800) 58%, #0d4a3a);
-    color: #fff;
+    gap: 32px; padding: 48px;
+    background: var(--surface-soft);
+    border-right: 1px solid var(--border);
+    color: var(--text);
 }
-.login-brand-mark { display: flex; align-items: center; gap: 12px; font-weight: 800; letter-spacing: -0.01em; }
+.login-brand-mark {
+    display: flex; align-items: center; gap: 12px;
+    font-weight: 700; font-size: 17px; letter-spacing: -0.01em;
+}
 .login-brand-mark .mark {
-    width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto;
+    width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto;
     display: grid; place-items: center;
-    background: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    font-size: 17px;
+    background: var(--blue-600); color: #fff;
+    font-size: 18px; font-weight: 700;
 }
 .login-brand h2 {
-    color: #fff;
-    font-size: clamp(28px, 3.4vw, 40px); line-height: 1.14;
-    letter-spacing: -0.028em; margin: 0 0 14px; font-weight: 800;
-    max-width: 16ch;
+    font-size: clamp(32px, 3.6vw, 44px); line-height: 1.12;
+    letter-spacing: -0.025em; margin: 0 0 16px; font-weight: 700;
+    max-width: 15ch; color: var(--text);
 }
-.login-brand p { margin: 0; color: rgba(255, 255, 255, 0.82); max-width: 44ch; }
+.login-brand p { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 44ch; }
 .login-brand-points {
-    list-style: none; margin: 26px 0 0; padding: 0;
-    display: grid; gap: 10px; font-weight: 600; font-size: 14.5px;
+    list-style: none; margin: 28px 0 0; padding: 0;
+    display: grid; gap: 12px; font-weight: 500; font-size: 15px;
 }
 .login-brand-points li { display: flex; align-items: center; gap: 10px; }
 .login-brand-points .dot {
     width: 22px; height: 22px; border-radius: 999px; flex: 0 0 auto;
     display: grid; place-items: center;
-    background: rgba(18, 163, 122, 0.28);
-    border: 1px solid rgba(255, 255, 255, 0.3);
+    background: var(--blue-100); color: var(--blue-600);
     font-size: 12px;
 }
-.login-brand-foot { color: rgba(255, 255, 255, 0.62); font-size: 13px; }
+.login-brand-foot { color: var(--faint); font-size: 13px; }
 .login-side {
     display: flex; align-items: center; justify-content: center;
     padding: 36px 24px; background: var(--surface);
 }
 .login-card { width: 100%; max-width: 400px; }
 .login-card h1 {
-    font-size: 26px; letter-spacing: -0.025em; margin: 0 0 6px;
-    font-weight: 800; color: var(--ink-950);
+    font-size: 30px; letter-spacing: -0.02em; margin: 0 0 8px;
+    font-weight: 700; color: var(--text);
 }
-.login-card .sub { color: var(--muted); margin: 0 0 24px; }
+.login-card .sub { color: var(--muted); margin: 0 0 24px; font-size: 15.5px; }
 .login-card form { display: grid; gap: 14px; }
 
 /* ---------- Workflow Persetujuan (wf-*) ---------- */
@@ -486,13 +480,13 @@ form.grid {
     display: flex; flex-wrap: wrap; gap: 10px; align-items: start;
     justify-content: space-between; margin-bottom: 16px;
 }
-.wf-section-head h2 { font-size: 16.5px; margin: 0 0 4px; letter-spacing: -0.015em; }
-.wf-meta { color: var(--muted); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
-.wf-form-note { color: var(--muted); margin: 0; font-size: 13px; }
+.wf-section-head h2 { font-size: 18px; font-weight: 700; margin: 0 0 4px; letter-spacing: -0.01em; }
+.wf-meta { color: var(--muted); font-size: 13.5px; margin: 0; overflow-wrap: anywhere; }
+.wf-form-note { color: var(--muted); margin: 0; font-size: 13.5px; }
 .wf-def-list, .wf-instance-list { display: grid; gap: 12px; }
 .wf-def, .wf-instance {
-    border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 16px; background: var(--surface-soft); min-width: 0;
+    border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: 18px; background: var(--surface); min-width: 0;
 }
 .wf-def-head, .wf-instance-head {
     display: flex; flex-wrap: wrap; gap: 10px; align-items: start;
@@ -503,8 +497,8 @@ form.grid {
 .wf-arrow { color: var(--faint); font-weight: 700; }
 .wf-step-chip {
     display: grid; gap: 2px; border: 1px solid var(--border);
-    background: var(--surface); border-radius: 12px; padding: 9px 13px;
-    overflow-wrap: anywhere; box-shadow: var(--shadow-card);
+    background: var(--surface-soft); border-radius: var(--radius); padding: 9px 13px;
+    overflow-wrap: anywhere;
 }
 .wf-step-chip small { color: var(--muted); font-size: 12px; }
 .wf-timeline {
@@ -518,21 +512,21 @@ form.grid {
     border: 2px solid var(--faint);
 }
 .wf-task-approved .wf-task-dot { border-color: var(--ok); background: var(--ok-bg); }
-.wf-task-pending .wf-task-dot { border-color: var(--warn); background: var(--warn-bg); }
+.wf-task-pending .wf-task-dot { border-color: #d97706; background: var(--warn-bg); }
 .wf-task-rejected .wf-task-dot, .wf-task-escalated .wf-task-dot {
     border-color: var(--bad); background: var(--bad-bg);
 }
 .wf-task-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.wf-overdue { color: var(--bad); font-size: 13px; font-weight: 700; }
+.wf-overdue { color: var(--bad); font-size: 13px; font-weight: 600; }
 .wf-note {
-    background: var(--surface); border: 1px solid var(--border);
+    background: var(--surface-soft); border: 1px solid var(--border);
     border-radius: var(--radius-sm); padding: 9px 11px; margin-top: 7px;
-    font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap;
+    font-size: 13.5px; overflow-wrap: anywhere; white-space: pre-wrap;
 }
-.wf-steps-title { font-size: 15px; margin: 4px 0 0; }
+.wf-steps-title { font-size: 15px; font-weight: 700; margin: 4px 0 0; }
 .wf-step-editor {
     display: grid; gap: 12px; border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 16px;
+    border-radius: var(--radius-lg); padding: 16px;
     background: var(--surface-soft); min-width: 0;
 }
 .wf-step-head {
@@ -547,15 +541,15 @@ form.grid {
 .lc-sections { display: grid; gap: 18px; }
 .lc-form { display: grid; gap: 16px; }
 .lc-form h3, .lc-subsection h3 {
-    font-size: 15px; margin: 8px 0 0; letter-spacing: -0.01em;
-    color: var(--ink-900);
+    font-size: 15.5px; font-weight: 700; margin: 8px 0 0;
+    letter-spacing: -0.01em; color: var(--text);
 }
 .lc-form-grid {
     display: grid; gap: 14px;
     grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
 }
 .lc-form-grid > * { min-width: 0; }
-.lc-note { color: var(--muted); margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.lc-note { color: var(--muted); margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 .lc-subsection { display: grid; gap: 12px; }
 .lc-timeline {
     list-style: none; margin: 0; padding: 0 0 0 20px;
@@ -565,49 +559,53 @@ form.grid {
 .lc-timeline-dot {
     position: absolute; left: -27px; top: 4px; width: 12px; height: 12px;
     border-radius: 999px; background: var(--surface);
-    border: 2px solid var(--brand-600);
+    border: 2px solid var(--blue-600);
 }
 .lc-timeline-date { color: var(--muted); font-size: 13px; margin-left: 8px; }
 
 /* ---------- Responsif ---------- */
 
-/* Tablet: margin konten menyempit, panel lebih ringkas. */
 @media (max-width: 1024px) {
-    .hr-main > * { margin-inline: 22px; }
-    .panel { padding: 18px; }
-    .login-brand { padding: 34px; }
+    .hr-main > *:not(dialog) { margin-inline: 24px; }
+    .panel { padding: 20px; }
+    .login-brand { padding: 36px; }
+    .hr-page-head h1 { font-size: 30px; }
 }
 
-/* HP: tanpa scroll kiri-kanan; tabel jadi kartu berlabel. */
+/* HP: tanpa scroll kiri-kanan; tabel jadi kartu berlabel;
+   drawer full layar (AppDrawer <=760px). */
 @media (max-width: 760px) {
-    .hr-main > * { margin-inline: 14px; }
-    .hr-main > *:last-child { margin-bottom: 22px; }
-    .hr-page-head { padding-top: 18px; margin-bottom: 16px; }
-    .hr-page-head h1 { font-size: 23px; }
-    .hr-page-head .sub { font-size: 14px; }
+    .hr-main > *:not(dialog) { margin-inline: 16px; }
+    .hr-main > *:not(dialog):last-child { margin-bottom: 28px; }
+    .hr-page-head { padding-top: 24px; margin-bottom: 20px; }
+    .hr-page-head h1 { font-size: 28px; }
+    .hr-page-head .sub { font-size: 15px; }
     .hr-page-head-row { gap: 12px; }
     .hr-page-head-text { flex-basis: 100%; }
-    /* Aksi utama HP: baris sendiri di bawah judul, tombol ukuran
-       wajar membungkus — bukan raksasa selebar layar, bukan
-       menimpa judul. */
-    .hr-page-actions { justify-content: flex-start; padding-top: 0; }
-    .hr-breadcrumb { font-size: 12px; row-gap: 2px; }
-    .panel { padding: 16px; border-radius: var(--radius); }
+    .hr-page-actions { justify-content: flex-start; padding-bottom: 0; }
+    .hr-breadcrumb { font-size: 12.5px; row-gap: 2px; }
+    .panel { padding: 16px; border-radius: var(--radius-lg); }
     .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-    .stat-card { padding: 14px; }
-    .stat-card .hr-stat-num { font-size: 24px; }
+    .stat-card { padding: 16px; }
+    .stat-card .hr-stat-num { font-size: 27px; }
     .hr-toolbar { padding: 12px; }
     .hr-filter { flex: 1 1 100%; }
     .hr-search { min-width: 0; flex: 1 1 100%; }
     .hr-detail > div { grid-template-columns: 1fr; gap: 2px; padding: 9px 0; }
-    .hr-sheet { padding: 20px 18px 22px; gap: 15px; }
+
+    /* Drawer full: header + isi + kaki menempel tepi layar,
+       padding isi ringkas, safe-area dihormati. */
+    .hr-drawer-head {
+        padding: calc(14px + env(safe-area-inset-top, 0px)) 14px 12px 18px;
+    }
+    .hr-drawer-head h2 { font-size: 19px; }
+    .hr-sheet { padding: 18px 18px 28px; gap: 15px; }
     .hr-sheet h2 { font-size: 19px; }
     .hr-sheet-actions {
-        margin: 2px -18px -22px; padding: 12px 18px 16px;
+        margin: 4px -18px -28px;
+        padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px));
         justify-content: stretch;
     }
-    /* Batal + simpan berbagi lebar kaki sheet: target sentuh besar,
-       label utuh, tidak tertutup isian. */
     .hr-sheet-actions > * { flex: 1 1 0; min-width: 0; }
     .hr-confirm-actions { justify-content: stretch; }
     .hr-confirm-actions > * { flex: 1 1 0; min-width: 0; }
@@ -621,21 +619,21 @@ form.grid {
         overflow: hidden; clip: rect(0 0 0 0);
     }
     tbody tr {
-        border: 1px solid var(--border); border-radius: var(--radius);
+        border: 1px solid var(--border); border-radius: var(--radius-lg);
         padding: 6px 14px; margin-bottom: 10px;
-        background: var(--surface); box-shadow: var(--shadow-card);
+        background: var(--surface);
     }
     tbody tr:hover { background: var(--surface); }
     tbody td {
         display: flex; flex-wrap: wrap; gap: 4px 14px;
         align-items: baseline; justify-content: space-between;
-        padding: 8px 0; border-bottom: 1px dashed var(--border);
+        padding: 8px 0; border-bottom: 1px solid var(--border);
         text-align: right;
     }
     tbody td:last-child { border-bottom: none; }
     tbody td::before {
         content: attr(data-label);
-        color: var(--faint); font-size: 11px; font-weight: 750;
+        color: var(--faint); font-size: 11px; font-weight: 600;
         text-transform: uppercase; letter-spacing: 0.05em;
         flex: 0 0 auto; max-width: 42%; text-align: left;
         padding-top: 2px;
@@ -646,8 +644,11 @@ form.grid {
     .row-actions .btn { min-height: 40px; }
 
     .login-wrap { grid-template-columns: 1fr; }
-    .login-brand { padding: 26px 22px; gap: 18px; }
-    .login-brand h2 { font-size: 25px; max-width: none; }
+    .login-brand {
+        padding: 28px 22px; gap: 18px;
+        border-right: none; border-bottom: 1px solid var(--border);
+    }
+    .login-brand h2 { font-size: 28px; max-width: none; }
     .login-brand-points, .login-brand-foot { display: none; }
     .login-side { padding: 28px 20px 40px; align-items: start; }
 }
@@ -659,7 +660,7 @@ form.grid {
 }
 
 @media (max-width: 480px) {
-    .hr-main > * { margin-inline: 12px; }
+    .hr-main > *:not(dialog) { margin-inline: 14px; }
     .panel { padding: 14px; }
     form.grid, .lc-form-grid { grid-template-columns: 1fr; }
     .hr-period-grid { grid-template-columns: 1fr; }
