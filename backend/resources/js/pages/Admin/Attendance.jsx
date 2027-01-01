@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/react';
+import { durationMinutes } from '../../lib/format.js';
 import { useState } from 'react';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import AdminLayout, { StatusBadge, timeOf } from '../../layouts/AdminLayout.jsx';
@@ -44,15 +45,15 @@ export default function Attendance({ date, attendance }) {
                                     <td data-label="Masuk">{timeOf(row.check_in_at)}</td>
                                     <td data-label="Istirahat">
                                         {row.break_start_at
-                                            ? `${timeOf(row.break_start_at)} - ${timeOf(row.break_end_at)} (${row.break_minutes} mnt)`
+                                            ? `${timeOf(row.break_start_at)} - ${timeOf(row.break_end_at)} (${durationMinutes(row.break_minutes)})`
                                             : '-'}
                                         <br /><StatusBadge status={row.break_status} />
                                     </td>
                                     <td data-label="Pulang">{timeOf(row.check_out_at)}</td>
-                                    <td data-label="Kerja bersih">{row.work_minutes} mnt</td>
+                                    <td data-label="Kerja bersih">{durationMinutes(row.work_minutes)}</td>
                                     <td data-label="Status">
                                         <StatusBadge status={row.status} />
-                                        {row.late_minutes > 0 ? <><br />Telat {row.late_minutes} mnt</> : null}
+                                        {row.late_minutes > 0 ? <><br />Telat {durationMinutes(row.late_minutes)}</> : null}
                                     </td>
                                     <td data-label="Wajah">{row.face_verified ? 'Terverifikasi' : '-'}</td>
                                     <td data-label="Jarak">{row.check_in_distance_m != null ? `${Math.round(row.check_in_distance_m)} m` : '-'}</td>

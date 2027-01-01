@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/react';
+import { durationMinutes } from '../../lib/format.js';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { SegmentedControl } from '@astryxdesign/core/SegmentedControl';
@@ -68,7 +69,7 @@ function OvertimeDetail({ item }) {
                     <br />
                     <small>
                         Bukti selfie & lokasi tercatat
-                        {item.minutes ? ` · ${item.minutes} menit` : ''}
+                        {item.minutes ? ` · ${durationMinutes(item.minutes)}` : ''}
                     </small>
                 </>
             ) : null}
@@ -184,7 +185,7 @@ export default function Approvals({
                                         <td data-label="Tanggal">{item.date}</td>
                                         <td data-label="Masuk / Pulang">{item.check_in_at ?? '-'}<br />{item.check_out_at ?? 'belum pulang'}</td>
                                         <td data-label="Jenis">{OUTSIDE_LABELS[item.outside_kind] ?? item.outside_kind ?? '-'}
-                                            {item.outside_minutes ? <><br /><small>{item.outside_minutes} menit luar jam</small></> : null}
+                                            {item.outside_minutes ? <><br /><small>{durationMinutes(item.outside_minutes)} luar jam</small></> : null}
                                         </td>
                                         <td data-label="Alasan">{item.outside_reason ?? '-'}</td>
                                         <td data-label="Status / Aksi">{actions('attendance', item,

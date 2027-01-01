@@ -74,10 +74,17 @@ object Format {
         epochMillis(value)?.let { ms ->
             Calendar.getInstance().apply { timeInMillis = ms }
         }
+    /** Durasi menit -> teks manusia: "37 menit", "5 jam 37 menit",
+     *  "5 jam", total panjang "2 hari 3 jam 5 menit" (nol dihilangkan). */
     fun duration(minutes: Long?): String {
         if (minutes == null || minutes < 0) return "–"
-        val h = minutes / 60; val m = minutes % 60
-        return if (h > 0) "${h}j ${m}m" else "${m}m"
+        if (minutes < 60) return "$minutes menit"
+        val d = minutes / 1440; val h = (minutes % 1440) / 60; val m = minutes % 60
+        return listOfNotNull(
+            if (d > 0) "$d hari" else null,
+            if (h > 0) "$h jam" else null,
+            if (m > 0) "$m menit" else null,
+        ).joinToString(" ")
     }
     fun distance(meters: Float): String =
         if (meters < 1000) "${meters.toInt()} m" else String.format(idLocale, "%.1f km", meters / 1000f)
@@ -184,12 +191,12 @@ object Format {
     fun approvalExplain(status: String?, outsideReason: String? = null): String? {
         val base = when (status?.lowercase()) {
             "pending", "menunggu", "waiting" ->
-                "Absen di luar jam ini MENUNGGU PERSETUJUAN ATASAN dan " +
-                    "BELUM FINAL. Status kehadiran baru sah setelah atasan menyetujui."
+                "Absen di luar jam ini menunggu persetujuan atasan dan " +
+                    "belum final. Status kehadiran baru sah setelah atasan menyetujui."
             "approved", "disetujui", "approve" ->
                 "Absen di luar jam sudah disetujui atasan dan tercatat final."
             "rejected", "ditolak", "reject" ->
-                "Absen di luar jam DITOLAK atasan, jadi tidak tercatat sebagai " +
+                "Absen di luar jam ditolak atasan, jadi tidak tercatat sebagai " +
                     "kehadiran final. Hubungi atasanmu bila ada kekeliruan."
             else -> null
         } ?: return null

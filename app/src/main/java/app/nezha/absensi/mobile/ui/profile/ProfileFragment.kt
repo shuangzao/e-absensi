@@ -344,9 +344,9 @@ import kotlinx.coroutines.launch
         slider.minValue = 5; slider.maxValue = 60; slider.stepValue = 5
         slider.setValue(AppPrefs.reminderLeadMinutes(context), animate = false)
         binding.reminderLeadLabel.setTextIfChanged(
-            "${AppPrefs.reminderLeadMinutes(context)} menit")
+            Format.duration(AppPrefs.reminderLeadMinutes(context).toLong()))
         slider.onValueChanged = { minutes, _ ->
-            binding.reminderLeadLabel.setTextIfChanged("$minutes menit")
+            binding.reminderLeadLabel.setTextIfChanged(Format.duration(minutes.toLong()))
         }
         slider.onValueChangeFinished = { minutes ->
             AppPrefs.setReminderLeadMinutes(context, minutes)
@@ -397,7 +397,7 @@ import kotlinx.coroutines.launch
         val context = context ?: return
         binding.menuReminderSub.setTextIfChanged(
             if (AppPrefs.reminderEnabled(context))
-                "Aktif · ${AppPrefs.reminderLeadMinutes(context)} menit sebelum · " +
+                "Aktif · ${Format.duration(AppPrefs.reminderLeadMinutes(context).toLong())} sebelum · " +
                     AppPrefs.shiftText(context)
             else "Nonaktif")
     }

@@ -97,3 +97,31 @@ pub fn valid_month(s: &str) -> bool {
         && p[0].parse::<i64>().map(|y| (2000..=2100).contains(&y)).unwrap_or(false)
         && p[1].parse::<u32>().map(|m| (1..=12).contains(&m)).unwrap_or(false)
 }
+
+/// Durasi menit -> teks manusia: "37 menit", "5 jam 37 menit", "5 jam",
+/// total panjang "2 hari 3 jam 5 menit" (bagian nol dihilangkan).
+pub fn duration_text(minutes: i64) -> String {
+    if minutes < 60 {
+        return format!("{minutes} menit");
+    }
+    let d = minutes / 1440;
+    let h = (minutes % 1440) / 60;
+    let m = minutes % 60;
+    let mut parts = Vec::new();
+    if d > 0 { parts.push(format!("{d} hari")); }
+    if h > 0 { parts.push(format!("{h} jam")); }
+    if m > 0 { parts.push(format!("{m} menit")); }
+    parts.join(" ")
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::duration_text;
+    #[test]
+    fn durasi_manusiawi() {
+        assert_eq!(duration_text(37), "37 menit");
+        assert_eq!(duration_text(337), "5 jam 37 menit");
+        assert_eq!(duration_text(300), "5 jam");
+        assert_eq!(duration_text(1500), "1 hari 1 jam");
+    }
+}

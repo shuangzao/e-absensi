@@ -37,7 +37,7 @@ class HistoryAdapter(
         b.date.text = Format.dateLong(item.date ?: item.checkIn)
         val times = "Masuk ${Format.timeOf(item.checkIn)} · Pulang ${Format.timeOf(item.checkOut)}" +
             (item.workMinutes?.let { " · ${Format.duration(it)}" } ?: "") +
-            (item.lateMinutes?.takeIf { it > 0 }?.let { " · telat $it mnt" } ?: "")
+            (item.lateMinutes?.takeIf { it > 0 }?.let { " · telat ${Format.duration(it)}" } ?: "")
         b.times.text = times
         val breakMinutes = item.breakMinutes
             ?: Format.minutesBetween(item.breakStart, item.breakEnd)

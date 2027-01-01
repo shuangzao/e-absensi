@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/react';
+import { durationMinutes } from '../../lib/format.js';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -95,7 +96,7 @@ export default function Dashboard({ stats, attendance }) {
                                     <td data-label="Masuk">{timeOf(row.check_in_at)}</td>
                                     <td>
                                         {row.break_start_at
-                                            ? `${timeOf(row.break_start_at)} - ${timeOf(row.break_end_at)} (${row.break_minutes} mnt)`
+                                            ? `${timeOf(row.break_start_at)} - ${timeOf(row.break_end_at)} (${durationMinutes(row.break_minutes)})`
                                             : '-'}
                                         <br /><StatusBadge status={row.break_status} />
                                     </td>

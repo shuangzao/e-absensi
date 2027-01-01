@@ -457,5 +457,10 @@ check('tombol lampiran cukup "Buka Lampiran" tanpa nama/ukuran file',
     && !engine.includes('{state.file.name}')
     && !read('resources/js/pages/Admin/Holidays.jsx').includes('{file.name}'));
 
+check('durasi dashboard manusiawi, bukan menit/mnt mentah',
+    read('resources/js/lib/format.js').includes('durationMinutes')
+    && allJs.every(([, src]) => !/\}\s*mnt\b/.test(src)
+        && !/\$\{[^}]*minutes\}\s*menit/.test(src)));
+
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

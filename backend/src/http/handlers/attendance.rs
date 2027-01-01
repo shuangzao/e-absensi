@@ -207,8 +207,9 @@ pub(crate) async fn do_check_in(
             }
             let note = if status == "telat" {
                 format!(
-                    "Absen masuk tercatat pukul {} WIB (telat {late_minutes} menit).",
-                    moment.hms
+                    "Absen masuk tercatat pukul {} WIB (telat {}).",
+                    moment.hms,
+                    clock::duration_text(late_minutes)
                 )
             } else if outside_kind.is_some() {
                 format!(
@@ -439,8 +440,9 @@ pub(crate) async fn do_check_out(
             "Absen pulang berhasil"
         },
         &format!(
-            "Absen pulang tercatat pukul {} WIB. Total kerja {work} menit.{}",
+            "Absen pulang tercatat pukul {} WIB. Total kerja {}.{}",
             moment.hms,
+            clock::duration_text(work),
             if approval_status == "pending" {
                 " Absensi di luar jam kerja menunggu persetujuan atasan/admin."
             } else {
@@ -520,11 +522,11 @@ pub(crate) async fn do_check_out(
             .await;
             overtime_outside = overtime_json(overtime_id).await;
             db::notify(user_id, "Lembur luar jam diajukan",
-                &format!("{outside_minutes} menit di luar jam kerja diajukan sebagai lembur dan menunggu persetujuan."),
+                &format!("{} di luar jam kerja diajukan sebagai lembur dan menunggu persetujuan.", clock::duration_text(outside_minutes)),
                 "overtime").await;
             notifications::notify_approvers(user_id, "Lembur luar jam menunggu persetujuan",
-                &format!("{} absen di luar jam kerja pada {} ({outside_minutes} menit). Alasan: {overtime_reason}",
-                    user["name"].as_str().unwrap_or("Karyawan"), row.date),
+                &format!("{} absen di luar jam kerja pada {} ({}). Alasan: {overtime_reason}",
+                    user["name"].as_str().unwrap_or("Karyawan"), row.date, clock::duration_text(outside_minutes)),
                 "overtime", false).await;
         }
     }
@@ -679,8 +681,9 @@ pub(crate) async fn do_break_end(
         user_id,
         "Istirahat selesai",
         &format!(
-            "Istirahat selesai pukul {} WIB. Durasi {break_minutes} menit.",
-            moment.hms
+            "Istirahat selesai pukul {} WIB. Durasi {}.",
+            moment.hms,
+            clock::duration_text(break_minutes)
         ),
         "attendance",
     )

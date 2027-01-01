@@ -136,7 +136,7 @@ import kotlinx.coroutines.launch
                     "${Format.dateShort(it)} · ${Format.timeOf(it)}" },
                 "Durasi kerja" to item.workMinutes?.let { Format.duration(it) },
                 "Keterlambatan" to item.lateMinutes?.takeIf { it > 0 }
-                    ?.let { "$it menit" },
+                    ?.let { Format.duration(it) },
                 "Istirahat" to if (item.breakStart.isNullOrBlank()) null else
                     "${Format.timeOf(item.breakStart)}–" +
                         "${Format.timeOf(item.breakEnd)} · " +

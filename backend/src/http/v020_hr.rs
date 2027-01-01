@@ -2178,8 +2178,9 @@ pub async fn overtime_session_finish(request: Request) -> Response {
                 uid(&user),
                 "Absen lembur menunggu persetujuan",
                 &format!(
-                    "{} selesai lembur {minutes} menit pada {start_date} dan menunggu persetujuan.",
-                    user["name"].as_str().unwrap_or("Karyawan")
+                    "{} selesai lembur {} pada {start_date} dan menunggu persetujuan.",
+                    user["name"].as_str().unwrap_or("Karyawan"),
+                    clock::duration_text(minutes)
                 ),
                 "overtime",
                 false,
@@ -2355,8 +2356,8 @@ async fn overtime_session_decide(request: &Request, approve: bool) -> Response {
         owner_id,
         &format!("Absen lembur {status}"),
         &format!(
-            "{label}. Lembur {} menit.",
-            session["minutes"].as_i64().unwrap_or(0)
+            "{label}. Lembur {}.",
+            clock::duration_text(session["minutes"].as_i64().unwrap_or(0))
         ),
         "overtime",
     )

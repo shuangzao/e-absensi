@@ -94,10 +94,15 @@ class AttendanceConfirmSheet : AppSheet() {
                 }
             }
         }
+        // Status wajah selalu terisi sesuai keadaan; ikon tanpa teks
+        // tidak boleh muncul di state mana pun.
+        binding.faceLine.text = if (selfieFile?.exists() == true)
+            "Wajah terverifikasi · selfie terkunci"
+        else "Wajah belum terdeteksi"
         val f = fix
         if (f != null) {
             binding.locationLine.text =
-                "GPS ${String.format(java.util.Locale.US, "%.5f, %.5f", f.lat, f.lng)} · akurasi ±${f.accuracy.toInt()} m"
+                "GPS aktif · akurasi ±${f.accuracy.toInt()} m"
             val o = office
             if (o?.lat != null && o.lng != null) {
                 val distance = LocationHelper.distanceMeters(f.lat, f.lng, o.lat, o.lng)
@@ -155,21 +160,35 @@ class AttendanceConfirmSheet : AppSheet() {
         OutsideHours.reasonRequired(checkIn, shift?.startTime, shift?.endTime,
             isHoliday, now)
     private fun renderOutsideWarning() {
-        val required = outsideReasonRequired()
-        binding.outsideBox.isVisible = required
-        binding.outsideReason.isVisible = required
-        if (!required) return
+        val kind = OutsideHours.classify(checkIn, shift?.startTime,
+            shift?.endTime, isHoliday)
         val shiftText = if (shift?.startTime != null && shift?.endTime != null)
             " Jam shift ${Format.timeOf(shift?.startTime)}–${Format.timeOf(shift?.endTime)}."
         else ""
-        val night = OutsideHours.isNightShift(shift?.startTime, shift?.endTime)
-        binding.outsideText.text = (if (isHoliday)
-            "Hari ini libur" + (holidayName?.let { " ($it)" } ?: "") + ".$shiftText "
-        else
-            "Kamu absen DI LUAR JAM shift.$shiftText " +
-                (if (night) "Shift malam lewat tengah malam sudah dihitung. " else "")) +
-            "Alasan WAJIB diisi. Absen ini akan MENUNGGU PERSETUJUAN " +
-            "ATASAN dan BELUM FINAL sampai atasan menyetujui."
+        when (kind) {
+            OutsideHours.Kind.NORMAL -> {
+                binding.outsideBox.isVisible = false
+                binding.outsideReason.isVisible = false
+            }
+            OutsideHours.Kind.EARLY_LEAVE -> {
+                binding.outsideBox.isVisible = true
+                binding.outsideReason.isVisible = false
+                binding.outsideText.text =
+                    "Kamu pulang lebih awal dari jam selesai shift.$shiftText " +
+                    "Absen pulang tetap tercatat normal; tambahkan catatan " +
+                    "di bawah bila perlu."
+            }
+            OutsideHours.Kind.OUTSIDE -> {
+                binding.outsideBox.isVisible = true
+                binding.outsideReason.isVisible = true
+                binding.outsideText.text = (if (isHoliday && checkIn)
+                    "Hari ini libur" +
+                        (holidayName?.let { " ($it)" } ?: "") + ".$shiftText "
+                else "Absen ini di luar jam shift.$shiftText ") +
+                    "Isi alasan di bawah ya. Absen akan menunggu " +
+                    "persetujuan atasan dan belum final sampai disetujui."
+            }
+        }
     }
     fun setSubmitting(submitting: Boolean) {
         // Sheet menunggu sampai terkirim; gagal tetap terbuka.

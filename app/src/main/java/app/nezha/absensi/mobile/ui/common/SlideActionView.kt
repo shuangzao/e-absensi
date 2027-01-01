@@ -55,6 +55,7 @@ class SlideActionView @JvmOverloads constructor(
     private var dragging = false
     private var horizontalLocked = false
     private var lastTick = 0
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
 
     init {
         track.cornerRadius = dp(999).toFloat()
@@ -63,7 +64,9 @@ class SlideActionView @JvmOverloads constructor(
         fillDrawable.cornerRadius = dp(999).toFloat()
         fill = View(context).apply {
             background = fillDrawable
-            layoutParams = LayoutParams(dp(54), LayoutParams.MATCH_PARENT)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT)
+            pivotX = 0f; scaleX = 0f
         }
         addView(fill)
 
@@ -164,12 +167,12 @@ class SlideActionView @JvmOverloads constructor(
 
     private fun setProgress(fraction: Float) {
         val f = fraction.coerceIn(0f, 1f)
-        val fillWidth = (dp(56) + (width - dp(56)) * f).toInt()
-            .coerceAtMost(max(dp(56), width))
-        if (fill.layoutParams.width != fillWidth) {
-            fill.layoutParams = LayoutParams(fillWidth, LayoutParams.MATCH_PARENT)
-        }
+        // Fill via scaleX (tanpa relayout tiap gerakan jari = tanpa lag).
+        fill.scaleX = if (width > 0)
+            ((dp(56) + (width - dp(56)) * f) / width).coerceIn(0f, 1f)
+            else 0f
         fill.alpha = if (f == 0f) 0f else 0.16f + 0.34f * f
+        thumbIcon.translationX = dp(3) * f
         label.alpha = 1f - 0.72f * f
         label.translationX = dp(10) * f
         val tick = (f * 4).toInt().coerceAtMost(4)
@@ -234,6 +237,7 @@ class SlideActionView @JvmOverloads constructor(
                     return true
                 }
                 thumb.animate().cancel()
+                activePointerId = event.getPointerId(0)
                 downX = event.x
                 downY = event.y
                 startThumbX = thumb.x
@@ -245,8 +249,10 @@ class SlideActionView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = event.x - downX
-                val dy = event.y - downY
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return true
+                val dx = event.getX(idx) - downX
+                val dy = event.getY(idx) - downY
                 if (!horizontalLocked) {
                     if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) return true
                     if (abs(dy) > abs(dx)) {
@@ -265,13 +271,21 @@ class SlideActionView @JvmOverloads constructor(
                 }
                 return true
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // Jari kedua lepas tidak mengganggu geseran jari utama.
+                if (event.getPointerId(event.actionIndex) == activePointerId)
+                    return onTouchEvent(MotionEvent.obtain(event).apply {
+                        action = MotionEvent.ACTION_CANCEL })
+                return true
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                activePointerId = MotionEvent.INVALID_POINTER_ID
                 parent?.requestDisallowInterceptTouchEvent(false)
                 thumb.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
                 val fraction = fractionFor(thumb.x)
                 when {
                     event.actionMasked == MotionEvent.ACTION_UP &&
-                        dragging && fraction >= 0.86f -> complete()
+                        dragging && SlideLogic.shouldComplete(fraction) -> complete()
                     dragging -> resetThumb()
                     else -> {
                         // Ketuk thumb saja: petunjuk, bukan aksi.
@@ -305,7 +319,7 @@ class SlideActionView @JvmOverloads constructor(
         val from = fractionFor(thumb.x)
         val to = fractionFor(target)
         thumb.animate().cancel()
-        thumb.animate().x(target).setDuration(duration)
+        thumb.animate().x(target).setDuration(if (reducedMotion()) 0 else duration)
             .setInterpolator(OvershootInterpolator(0.9f))
             .setUpdateListener {
                 val f = from + (to - from) * it.animatedFraction
@@ -346,5 +360,17 @@ class SlideActionView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    private fun reducedMotion(): Boolean = try {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f) == 0f
+    } catch (e: Exception) { false }
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}
+
+/** Logika ambang murni, teruji unit: sukses hanya >=86%. */
+object SlideLogic {
+    const val THRESHOLD = 0.86f
+    fun shouldComplete(fraction: Float): Boolean = fraction >= THRESHOLD
 }

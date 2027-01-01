@@ -1,4 +1,5 @@
 import { router, useForm } from '@inertiajs/react';
+import { durationMinutes } from '../../lib/format.js';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { Drawer } from '@astryxdesign/core/Drawer';
@@ -55,7 +56,7 @@ function ShiftForm({ shift, onDone }) {
                 <Slider label="Toleransi telat"
                     value={Number(form.data.late_tolerance_minutes) || 0}
                     min={0} max={120} step={1} valueDisplay="text"
-                    formatValue={(v) => `${v} menit`} width="100%"
+                    formatValue={(v) => durationMinutes(v)} width="100%"
                     status={status('late_tolerance_minutes')}
                     onChange={(v) => form.setData('late_tolerance_minutes', v)} />
             </div>
@@ -65,7 +66,7 @@ function ShiftForm({ shift, onDone }) {
                 <Slider label="Durasi istirahat baku"
                     value={Number(form.data.break_duration_minutes) || 0}
                     min={0} max={240} step={5} valueDisplay="text"
-                    formatValue={(v) => `${v} menit`} width="100%"
+                    formatValue={(v) => durationMinutes(v)} width="100%"
                     status={status('break_duration_minutes')}
                     onChange={(v) => form.setData('break_duration_minutes', v)} />
             </div>
@@ -125,9 +126,9 @@ export default function Shifts({ shifts }) {
                                 <tr key={shift.id}>
                                     <td data-label="Shift"><strong>{shift.name}</strong></td>
                                     <td data-label="Jam kerja">{shift.start_time} - {shift.end_time}</td>
-                                    <td data-label="Toleransi">{shift.late_tolerance_minutes} mnt</td>
+                                    <td data-label="Toleransi">{durationMinutes(shift.late_tolerance_minutes)}</td>
                                     <td data-label="Jam istirahat">{shift.break_start_time} - {shift.break_end_time}</td>
-                                    <td data-label="Durasi baku">{shift.break_duration_minutes} mnt</td>
+                                    <td data-label="Durasi baku">{durationMinutes(shift.break_duration_minutes)}</td>
                                     <td>
                                         <div className="row-actions">
                                             <Button label="Ubah" variant="ghost"

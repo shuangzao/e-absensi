@@ -179,7 +179,7 @@ import kotlinx.coroutines.launch
             }.onSuccess {
                 _message.value = (when {
                     !outsideReason.isNullOrBlank() ->
-                        "Absen terkirim, MENUNGGU PERSETUJUAN ATASAN (belum final)"
+                        "Absen terkirim, menunggu persetujuan atasan (belum final)"
                     checkIn -> "Absen masuk tercatat"
                     else -> "Absen pulang tercatat"
                 }) to outsideReason.isNullOrBlank()

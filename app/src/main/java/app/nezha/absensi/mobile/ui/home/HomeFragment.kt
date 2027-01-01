@@ -246,7 +246,7 @@ binding.breakSlide.setSlideLoading(false)
         binding.shiftLine.setTextIfChanged(when {
             shift?.startTime != null && shift.endTime != null ->
                 "Jam kerja ${Format.timeOf(shift.startTime)} – ${Format.timeOf(shift.endTime)}" +
-                    (today?.lateMinutes?.takeIf { it > 0 }?.let { " · telat $it menit" } ?: "")
+                    (today?.lateMinutes?.takeIf { it > 0 }?.let { " · telat ${Format.duration(it)}" } ?: "")
             else -> "Jadwal shift dari server"
         })
         binding.officeName.setTextIfChanged(dash.office?.name ?: user?.officeName ?: "Kantor")
@@ -324,7 +324,7 @@ binding.breakSlide.setSlideLoading(true)
                     "${Format.dateShort(it)} · ${Format.timeOf(it)}" },
                 "Durasi kerja" to today.workMinutes?.let { Format.duration(it) },
                 "Keterlambatan" to today.lateMinutes?.takeIf { it > 0 }
-                    ?.let { "$it menit" },
+                    ?.let { Format.duration(it) },
                 "Istirahat" to if (today.breakStart.isNullOrBlank()) null else
                     "${Format.timeOf(today.breakStart)}–" +
                         "${Format.timeOf(today.breakEnd)} · " +
@@ -351,8 +351,11 @@ binding.breakSlide.setSlideLoading(true)
         binding.breakLine.setTextIfChanged(when {
             onBreak -> "Sedang istirahat sejak ${Format.timeOf(today?.breakStart)}"
             !today?.breakStart.isNullOrBlank() && !today?.breakEnd.isNullOrBlank() ->
-                "Istirahat ${Format.timeOf(today?.breakStart)}–${Format.timeOf(today?.breakEnd)}" +
-                    " · " + Format.breakDurationText(breakMinutes,
+                if ((breakMinutes ?: 0) <= 0)
+                    "Selesai · kurang dari 1 menit"
+                else "Selesai ${Format.timeOf(today?.breakStart)}–" +
+                    "${Format.timeOf(today?.breakEnd)} · " +
+                    Format.breakDurationText(breakMinutes,
                         today?.breakStart, today?.breakEnd)
             checkedOut -> "Hari kerja selesai"
             checkedIn -> "Belum istirahat hari ini"
