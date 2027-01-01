@@ -148,12 +148,29 @@ class EditProfileSheet : AppSheet() {
         viewLifecycleOwner.lifecycleScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val input = requireContext().contentResolver
-                        .openInputStream(uri)
-                        ?: throw IllegalArgumentException("Foto tidak bisa dibuka")
-                    val original = input.use { BitmapFactory.decodeStream(it) }
-                        ?: throw IllegalArgumentException(
+                    // Audit v0.2.8: jangan decode full-size (foto galeri
+                    // 50MP = ~200MB bitmap, OOM di HP 32-bit). Baca bounds
+                    // dulu, decode dengan inSampleSize ke <=1024px.
+                    val resolver = requireContext().contentResolver
+                    val bounds = BitmapFactory.Options()
+                        .apply { inJustDecodeBounds = true }
+                    (resolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("Foto tidak bisa dibuka"))
+                        .use { BitmapFactory.decodeStream(it, null, bounds) }
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                        throw IllegalArgumentException(
                             "File bukan gambar yang valid")
+                    var sample = 1
+                    while (maxOf(bounds.outWidth, bounds.outHeight) /
+                        (sample * 2) >= 1024) sample *= 2
+                    val input = resolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("Foto tidak bisa dibuka")
+                    val original = input.use {
+                        BitmapFactory.decodeStream(it, null,
+                            BitmapFactory.Options()
+                                .apply { inSampleSize = sample })
+                    } ?: throw IllegalArgumentException(
+                        "File bukan gambar yang valid")
                     withContext(Dispatchers.Main) {
                         setAvatarProgress(45, "Mengompres foto… 45%")
                     }
@@ -167,6 +184,7 @@ class EditProfileSheet : AppSheet() {
                         true) else original
                     val out = ByteArrayOutputStream()
                     scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    if (scaled !== original) original.recycle()
                     val bytes = out.toByteArray()
                     withContext(Dispatchers.Main) {
                         setAvatarProgress(80, "Menyiapkan unggahan… 80%")

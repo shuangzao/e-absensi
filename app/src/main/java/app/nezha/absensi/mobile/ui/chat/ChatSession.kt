@@ -152,8 +152,16 @@ data class ChatMessage(
         _messages.value[jid] ?: emptyList()
 
     private fun append(jid: String, message: ChatMessage) {
+        // Audit v0.2.8: sesi singleton hidup selama proses; batasi
+        // riwayat per percakapan agar memori tidak tumbuh tanpa batas
+        // (riwayat lama memang tidak dimuat dari server).
         val current = _messages.value.toMutableMap()
-        current[jid] = (current[jid] ?: emptyList()) + message
+        current[jid] = ((current[jid] ?: emptyList()) + message)
+            .takeLast(MAX_MESSAGES_PER_CONVERSATION)
         _messages.value = current
+    }
+
+    private companion object {
+        const val MAX_MESSAGES_PER_CONVERSATION = 300
     }
 }

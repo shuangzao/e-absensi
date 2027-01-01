@@ -23,7 +23,13 @@ import okhttp3.WebSocketListener
  * adanya ke UI dan tidak ada pesan palsu yang ditampilkan.
  */
 class XmppClient(
-    private val http: OkHttpClient = OkHttpClient()
+    // Audit v0.2.8: pingInterval agar soket half-open (jaringan
+    // putus diam-diam) terdeteksi -> onFailure -> status FAILED
+    // jujur, bukan CONNECTED palsu dan pesan hilang senyap.
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS)
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 ) {
     enum class State { IDLE, CONNECTING, AUTHENTICATING, CONNECTED, FAILED, CLOSED }
 

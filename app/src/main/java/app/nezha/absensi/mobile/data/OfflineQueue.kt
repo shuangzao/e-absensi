@@ -40,6 +40,10 @@ class OfflineQueuedException(message: String) : Exception(message)
 ) {
     private val file = File(context.filesDir, "offline_queue.json")
     private val lock = Any()
+    // Audit v0.2.8: cache memori write-through. Sebelumnya tiap
+    // pendingCount()/rejectedCount() membaca+parse file (payload
+    // bisa berisi selfie base64) di main thread tiap refresh.
+    private var memory: MutableList<JsonObject>? = null
 
     fun add(event: JsonObject) = synchronized(lock) {
         val all = readLocked()
@@ -73,16 +77,23 @@ class OfflineQueuedException(message: String) : Exception(message)
     fun clear() = synchronized(lock) { writeLocked(emptyList()) }
 
     private fun readLocked(): MutableList<JsonObject> {
-        if (!file.exists()) return mutableListOf()
-        return runCatching {
+        memory?.let { return it.toMutableList() }
+        if (!file.exists()) {
+            memory = mutableListOf()
+            return mutableListOf()
+        }
+        val loaded = runCatching {
             val parsed = JsonParser.parseString(file.readText())
             if (!parsed.isJsonArray) return@runCatching mutableListOf<JsonObject>()
             parsed.asJsonArray.mapNotNull {
                 if (it.isJsonObject) it.asJsonObject else null
             }.toMutableList()
         }.getOrElse { mutableListOf() }
+        memory = loaded
+        return loaded.toMutableList()
     }
     private fun writeLocked(events: List<JsonObject>) {
+        memory = events.toMutableList()
         runCatching {
             val array = JsonArray()
             events.forEach { array.add(it) }

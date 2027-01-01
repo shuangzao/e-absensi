@@ -134,16 +134,21 @@ import kotlinx.coroutines.launch
     }
     private fun startClock() {
         clockJob?.cancel()
+        // Audit v0.2.8: jam 1 detik hanya saat layar STARTED;
+        // di background/tab lain loop berhenti (baterai/CPU).
         clockJob = viewLifecycleOwner.lifecycleScope.launch {
-            while (isActive) {
-                if (_binding != null) {
-                    binding.clock.setTextIfChanged(Format.clockNow())
-                    // Timer istirahat berjalan tiap detik.
-                    breakStartMillis?.let {
-                        binding.breakTimer.setTextIfChanged(Format.elapsedClock(it))
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    if (_binding != null) {
+                        binding.clock.setTextIfChanged(Format.clockNow())
+                        // Timer istirahat berjalan tiap detik.
+                        breakStartMillis?.let {
+                            binding.breakTimer
+                                .setTextIfChanged(Format.elapsedClock(it))
+                        }
                     }
+                    delay(1000)
                 }
-                delay(1000)
             }
         }
     }

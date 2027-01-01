@@ -18,7 +18,7 @@ static RATES_CACHE: std::sync::RwLock<Option<OvertimeRates>> =
     std::sync::RwLock::new(None);
 
 pub async fn overtime_rates() -> OvertimeRates {
-    if let Some(rates) = *RATES_CACHE.read().unwrap() {
+    if let Some(rates) = *RATES_CACHE.read().unwrap_or_else(|e| e.into_inner()) {
         return rates;
     }
     let d = OvertimeRates::default();
@@ -35,7 +35,7 @@ pub async fn overtime_rates() -> OvertimeRates {
         }
     }
     let rates = if rates.is_valid() { rates } else { d };
-    *RATES_CACHE.write().unwrap() = Some(rates);
+    *RATES_CACHE.write().unwrap_or_else(|e| e.into_inner()) = Some(rates);
     rates
 }
 
@@ -47,7 +47,7 @@ pub async fn set_overtime_rates(rates: OvertimeRates) {
     ] {
         repo::set_setting(key, &value.to_string()).await;
     }
-    *RATES_CACHE.write().unwrap() = Some(rates);
+    *RATES_CACHE.write().unwrap_or_else(|e| e.into_inner()) = Some(rates);
 }
 
 pub async fn settings_json() -> Value {

@@ -200,6 +200,16 @@ struct Job {
 
 /// Jumlah job yang sedang antre/berjalan; penuh = job dibuang.
 static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+/// Audit v0.2.8: penurunan counter lewat Drop agar panic di
+/// process() tidak membocorkan slot antrean selamanya
+/// (antrean terasa penuh permanen sampai restart).
+struct PendingGuard;
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        PENDING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static SEMAPHORE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
 
@@ -239,6 +249,7 @@ pub fn dispatch_target(
         target_id,
     };
     laravel::task::spawn(async move {
+        let _pending = PendingGuard;
         let semaphore = SEMAPHORE
             .get_or_init(|| tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS));
         let _permit = semaphore.acquire().await;
@@ -252,7 +263,6 @@ pub fn dispatch_target(
                 .unwrap_or_default()
         });
         process(client, job).await;
-        PENDING.fetch_sub(1, Ordering::Relaxed);
     });
 }
 
