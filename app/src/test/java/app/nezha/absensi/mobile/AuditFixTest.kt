@@ -15,11 +15,11 @@ class AuditFixTest {
         val manager = User(role = "manager")
         val hr = User(role = "admin")
         val owner = User(role = "owner")
-        // Dedup v0.2.3: satu grid layanan untuk semua role (9 kartu;
+        // Dedup v0.2.3 + lifecycle v0.2.4: satu grid layanan (10 kartu;
         // Progress di Laporan, Slip Gaji di menu cepat/Profil).
         assertEquals(listOf("Layanan Karyawan"),
             HrFeature.sectionsFor(employee).map { it.first })
-        assertEquals(9, HrFeature.visibleFor(employee).size)
+        assertEquals(10, HrFeature.visibleFor(employee).size)
         assertEquals("Layanan Karyawan", HrFeature.hubTitle(manager))
         // Owner/HR: judul Menu HR, kartu sama tanpa duplikat,
         // fitur kelola ditandai hrManaged.
