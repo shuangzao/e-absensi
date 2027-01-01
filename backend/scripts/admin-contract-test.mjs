@@ -462,5 +462,30 @@ check('durasi dashboard manusiawi, bukan menit/mnt mentah',
     && allJs.every(([, src]) => !/\}\s*mnt\b/.test(src)
         && !/\$\{[^}]*minutes\}\s*menit/.test(src)));
 
+// Redesign total 2027-01-01: tema lewat token resmi defineTheme,
+// layout aplikasi (breadcrumb/login brand/kartu statistik), CSS
+// responsif, dan tetap tanpa override internal Astryx.
+const appCss = read('resources/css/app.css');
+const appJsx = read('resources/js/app.jsx');
+check('tema Astryx lewat token defineTheme (aksen emerald + latar slate)',
+    appJsx.includes('defineTheme')
+    && appJsx.includes("'--color-accent'")
+    && appJsx.includes("'--color-background-body'"));
+check('layout redesign: breadcrumb + chip pengguna + brand Nezha Workforce',
+    layout.includes('hr-breadcrumb')
+    && layout.includes('hr-user-chip')
+    && layout.includes('Nezha Workforce'));
+check('login redesign panel brand + form Astryx',
+    read('resources/js/pages/Admin/Login.jsx').includes('login-brand')
+    && read('resources/js/pages/Admin/Login.jsx').includes('TextInput'));
+check('CSS responsif HP/tablet + tabel kartu berlabel + reduced motion',
+    appCss.includes('@media (max-width: 1024px)')
+    && appCss.includes('@media (max-width: 760px)')
+    && appCss.includes('attr(data-label)')
+    && appCss.includes('prefers-reduced-motion'));
+check('tanpa override internal Astryx di CSS aplikasi',
+    !/astryx/i.test(appCss.replace(/\/\*[\s\S]*?\*\//g, ''))
+    && !/\[data-astryx/.test(appCss));
+
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

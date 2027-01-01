@@ -2,7 +2,6 @@ import { router } from '@inertiajs/react';
 import { durationMinutes } from '../../lib/format.js';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
 import AdminLayout, {
     MenuIcon, StatusBadge, canRole, timeOf, useCurrentUser,
 } from '../../layouts/AdminLayout.jsx';
@@ -48,10 +47,10 @@ export default function Dashboard({ stats, attendance }) {
         <AdminLayout title="Dashboard" sub={`Tanggal ${stats.date} · bulan ${stats.month}`}>
             <div className="cards">
                 {cards.map(([num, label]) => (
-                    <Card key={label} padding={4}>
+                    <div key={label} className="stat-card">
                         <div className="num hr-stat-num">{num}</div>
                         <div className="label hr-stat-label">{label}</div>
-                    </Card>
+                    </div>
                 ))}
             </div>
 
@@ -59,14 +58,19 @@ export default function Dashboard({ stats, attendance }) {
                 <h2>Modul HR</h2>
                 <div className="hr-shortcuts">
                     {shortcuts.map(([href, label, desc, , icon]) => (
-                        <Card key={href} padding={4}>
-                            <strong>
-                                <MenuIcon name={icon} /> {label}
-                            </strong>
+                        <div key={href} className="shortcut-card">
+                            <div className="shortcut-head">
+                                <span className="shortcut-icon">
+                                    <MenuIcon name={icon} />
+                                </span>
+                                <strong>{label}</strong>
+                            </div>
                             <p className="hr-shortcut-desc">{desc}</p>
-                            <Button label="Buka" variant="secondary"
-                                onClick={() => router.visit(href)} />
-                        </Card>
+                            <div>
+                                <Button label="Buka" variant="secondary"
+                                    onClick={() => router.visit(href)} />
+                            </div>
+                        </div>
                     ))}
                 </div>
                 {pendingApprovals > 0 ? (

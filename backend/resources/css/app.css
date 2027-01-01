@@ -1,400 +1,619 @@
+/* ============================================================
+   E-ABSENSI Panel Admin — sistem desain aplikasi (redesign total
+   2027-01-01). File ini HANYA menata layout/komposisi milik
+   aplikasi: shell konten, panel, kartu statistik, tabel, badge,
+   toolbar, pagination, sheet, login, workflow, lifecycle.
+
+   Komponen Astryx (AppShell, SideNav, TopNav, Button, TextInput,
+   Selector, Card, Drawer, Dialog, dll) dipakai apa adanya dan
+   TIDAK dimodifikasi di sini: tidak ada override CSS internal
+   Astryx, tidak ada aturan yang menata input di dalam .field (dobel
+   border + overlap, pelajaran v0.2.5). Warna komponen Astryx
+   diatur lewat token resmi defineTheme di resources/js/app.jsx.
+   ============================================================ */
+
 :root {
-    --bg: #fafafa;
+    /* Palet enterprise: navy dalam + emerald Nezha, netral slate. */
+    --ink-950: #0b1f33;
+    --ink-900: #102a43;
+    --ink-800: #163a5c;
+    --brand-700: #0b6b4f;
+    --brand-600: #0e8563;
+    --brand-500: #12a37a;
+    --brand-100: #d9f2e7;
+    --brand-50: #ecf8f2;
+
+    --bg: #edf1f5;
     --surface: #ffffff;
-    --text: #0a0a0a;
-    --muted: #737373;
-    --border: #e5e5e5;
-    --accent: #0a0a0a;
-    --on-accent: #ffffff;
-    --ok: #15803d;
-    --warn: #b45309;
-    --bad: #b91c1c;
+    --surface-soft: #f7f9fb;
+    --text: #14232f;
+    --muted: #5b6b7a;
+    --faint: #8595a5;
+    --border: #dbe3ea;
+    --border-strong: #c3d0dc;
+
+    --ok: #14713f;
+    --ok-bg: #e7f6ec;
+    --ok-border: #a9dcbc;
+    --warn: #9a5b00;
+    --warn-bg: #fdf3e0;
+    --warn-border: #f0d49a;
+    --bad: #b42318;
+    --bad-bg: #fdecea;
+    --bad-border: #f3b8b2;
+    --info: #175cd3;
+    --info-bg: #eaf1fe;
+    --info-border: #b2ccf5;
+
+    --radius-lg: 18px;
     --radius: 14px;
+    --radius-sm: 10px;
+    --shadow-card: 0 1px 2px rgba(16, 42, 67, 0.05),
+        0 8px 24px -12px rgba(16, 42, 67, 0.14);
+    --shadow-lift: 0 2px 4px rgba(16, 42, 67, 0.06),
+        0 16px 36px -16px rgba(16, 42, 67, 0.22);
+    --focus-ring: 0 0 0 3px rgba(18, 163, 122, 0.35);
 }
 
 * { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
 
 body {
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI",
+        Roboto, "Helvetica Neue", Arial, sans-serif;
     font-size: 15px;
-    line-height: 1.45;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
 }
 
 a { color: inherit; text-decoration: none; }
 
-.shell { display: flex; min-height: 100vh; }
+::selection { background: var(--brand-100); }
 
-.sidebar {
-    width: 232px;
-    flex: 0 0 232px;
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-    padding: 20px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    position: sticky;
-    top: 0;
-    height: 100vh;
+/* Fokus keyboard terlihat pada elemen aplikasi sendiri. */
+a:focus-visible,
+button:focus-visible,
+.hr-chip:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+    border-radius: 8px;
 }
 
-.brand { font-weight: 800; font-size: 19px; letter-spacing: -0.02em; padding: 2px 10px 14px; }
-.brand small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+/* ---------- Kerangka konten ---------- */
 
-.nav-link {
-    display: block;
-    padding: 9px 10px;
-    border-radius: 10px;
-    font-weight: 600;
-    color: var(--muted);
+.main { min-width: 0; }
+.hr-main { max-width: 1280px; margin: 0 auto; width: 100%; padding: 0; }
+.hr-main > * { margin-inline: 32px; }
+.hr-main > *:last-child { margin-bottom: 36px; }
+
+.hr-page-head { padding-top: 30px; margin-bottom: 22px; }
+.hr-breadcrumb {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    font-size: 12.5px; font-weight: 600; color: var(--faint);
+    letter-spacing: 0.01em; margin-bottom: 8px;
 }
-.nav-link:hover { background: #f5f5f5; color: var(--text); }
-.nav-link.active { background: var(--accent); color: var(--on-accent); }
+.hr-breadcrumb .sep { color: var(--border-strong); font-weight: 400; }
+.hr-breadcrumb .here { color: var(--brand-700); }
+.hr-page-head h1 {
+    font-size: 27px; line-height: 1.15; font-weight: 800;
+    letter-spacing: -0.025em; margin: 0; color: var(--ink-950);
+    overflow-wrap: anywhere;
+}
+.hr-page-head .sub {
+    color: var(--muted); margin: 7px 0 0; max-width: 72ch;
+    overflow-wrap: anywhere;
+}
+.hr-topnav-title {
+    font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em;
+    color: var(--ink-950);
+}
 
-.sidebar-foot { margin-top: auto; border-top: 1px solid var(--border); padding-top: 12px; }
-.sidebar-foot .who { padding: 0 10px 8px; font-size: 13px; color: var(--muted); }
-.sidebar-foot .who strong { color: var(--text); display: block; font-size: 14px; }
+/* Identitas pengguna di kaki sidenav (markup aplikasi). */
+.hr-sidenav-foot { display: grid; gap: 10px; padding: 12px; }
+.hr-user-chip { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hr-user-avatar {
+    flex: 0 0 auto; width: 38px; height: 38px; border-radius: 12px;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--ink-800), var(--brand-700));
+    color: #fff; font-weight: 800; font-size: 14px; letter-spacing: 0.02em;
+}
+.hr-user-chip .who { min-width: 0; }
+.hr-user-chip .who strong {
+    display: block; font-size: 14px; line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+.hr-user-chip .who span { color: var(--muted); font-size: 12.5px; }
 
-.main { flex: 1; min-width: 0; max-width: 1180px; }
-.main h1 { font-size: 24px; letter-spacing: -0.02em; margin: 0 0 4px; }
-.main .sub { color: var(--muted); margin: 0 0 20px; }
+/* ---------- Toast & pemberitahuan ---------- */
 
 .toast {
-    background: var(--accent);
-    color: var(--on-accent);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-    margin-bottom: 16px;
-    font-weight: 600;
+    background: var(--ink-900); color: #fff;
+    border-radius: var(--radius); padding: 13px 16px;
+    margin-bottom: 18px; font-weight: 600;
+    box-shadow: var(--shadow-lift);
+}
+.hr-toast-stack {
+    position: fixed; right: 18px; bottom: 18px; z-index: 9999;
+    display: grid; gap: 10px;
+}
+.hr-toast {
+    background: var(--ink-900); color: #fff; border-radius: 12px;
+    padding: 13px 16px; font-weight: 600;
+    box-shadow: var(--shadow-lift); max-width: min(420px, 90vw);
+    animation: hr-toast-in 0.22s ease-out;
+}
+.hr-toast.bad { background: var(--bad); }
+@keyframes hr-toast-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
 }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
-.card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 16px;
+.error {
+    background: var(--bad-bg); border: 1px solid var(--bad-border);
+    color: var(--bad); border-radius: var(--radius-sm);
+    padding: 11px 13px; font-weight: 600; font-size: 14px;
 }
-.card .num { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
-.card .label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.hr-decision {
+    background: var(--ok-bg); border: 1px solid var(--ok-border);
+    color: var(--ok); border-radius: 12px;
+    padding: 12px 14px; font-weight: 700;
+}
+.empty {
+    color: var(--muted); padding: 26px 16px; text-align: center;
+    border: 1px dashed var(--border-strong); border-radius: var(--radius);
+    background: var(--surface-soft); margin: 0;
+}
+
+/* ---------- Panel & kartu ---------- */
 
 .panel {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 18px;
-    margin-bottom: 16px;
+    border-radius: var(--radius-lg);
+    padding: 22px;
+    margin-bottom: 18px;
     min-width: 0;
+    box-shadow: var(--shadow-card);
 }
-.panel h2 { font-size: 16px; margin: 0 0 12px; }
+.panel > h2 {
+    font-size: 16.5px; font-weight: 750; letter-spacing: -0.015em;
+    margin: 0 0 16px; color: var(--ink-950);
+    display: flex; align-items: center; gap: 10px;
+}
+.panel > h2::before {
+    content: ""; flex: 0 0 auto; width: 4px; height: 18px;
+    border-radius: 4px;
+    background: linear-gradient(180deg, var(--brand-500), var(--ink-800));
+}
 
+/* Kartu statistik dashboard. */
+.cards {
+    display: grid; gap: 14px; margin-bottom: 20px;
+    grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
+}
+.stat-card {
+    position: relative; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 18px;
+    box-shadow: var(--shadow-card); min-width: 0;
+}
+.stat-card::before {
+    content: ""; position: absolute; inset: 0 auto 0 0; width: 4px;
+    background: var(--brand-600);
+}
+.stat-card:nth-child(4n+2)::before { background: var(--ink-800); }
+.stat-card:nth-child(4n+3)::before { background: #b7791f; }
+.stat-card:nth-child(4n)::before { background: #7c5cd6; }
+.stat-card .hr-stat-num {
+    font-size: 30px; font-weight: 800; letter-spacing: -0.03em;
+    line-height: 1.1; color: var(--ink-950);
+    font-variant-numeric: tabular-nums;
+}
+.stat-card .hr-stat-label {
+    color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 3px;
+}
+
+/* Pintasan modul dashboard. */
+.hr-shortcuts {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr));
+}
+.shortcut-card {
+    display: flex; flex-direction: column; gap: 6px; text-align: left;
+    background: var(--surface-soft); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px; min-width: 0;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease,
+        transform 0.15s ease;
+}
+.shortcut-card:hover {
+    border-color: var(--brand-500); box-shadow: var(--shadow-lift);
+    transform: translateY(-1px);
+}
+.shortcut-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.shortcut-icon {
+    flex: 0 0 auto; width: 36px; height: 36px; border-radius: 11px;
+    display: grid; place-items: center;
+    background: var(--surface); border: 1px solid var(--border);
+}
+.shortcut-head strong {
+    font-size: 14.5px; letter-spacing: -0.01em; overflow-wrap: anywhere;
+}
+.hr-shortcut-desc { color: var(--muted); margin: 0; font-size: 13px; flex: 1; }
+.hr-summary { color: var(--muted); margin: 16px 0 0; font-weight: 600; }
+.hr-link { color: var(--brand-700); font-weight: 700; text-decoration: underline; }
+
+/* ---------- Tabel ---------- */
+
+.hr-table-wrap { min-width: 0; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.45; }
-th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
-tr:last-child td { border-bottom: none; }
+thead th {
+    text-align: left; padding: 10px 12px;
+    color: var(--muted); font-size: 11.5px; font-weight: 750;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    background: var(--surface-soft);
+    border-bottom: 1px solid var(--border-strong);
+    white-space: nowrap;
+}
+thead th:first-child { border-top-left-radius: var(--radius-sm); }
+thead th:last-child { border-top-right-radius: var(--radius-sm); }
+tbody td {
+    text-align: left; padding: 12px; vertical-align: top;
+    line-height: 1.45; border-bottom: 1px solid var(--border);
+    overflow-wrap: anywhere;
+}
+tbody tr { transition: background 0.12s ease; }
+tbody tr:hover { background: var(--brand-50); }
+tbody tr:last-child td { border-bottom: none; }
+td, th { overflow-wrap: anywhere; }
 
-.badge {
-    display: inline-block;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 700;
-    border: 1px solid var(--border);
-    background: #f5f5f5;
-}
-.badge.ok { color: var(--ok); border-color: #bbf7d0; background: #f0fdf4; }
-.badge.warn { color: var(--warn); border-color: #fde68a; background: #fffbeb; }
-.badge.bad { color: var(--bad); border-color: #fecaca; background: #fef2f2; }
-
-.btn {
-    display: inline-block;
-    border: 1px solid var(--accent);
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 700;
-    font-size: 14px;
-    padding: 8px 16px;
-    border-radius: 999px;
-    cursor: pointer;
-}
-.btn:hover { opacity: 0.85; }
-.btn:disabled { opacity: 0.45; cursor: default; }
-.btn.ghost { background: var(--surface); color: var(--text); border-color: var(--border); }
-.btn.danger { background: var(--surface); color: var(--bad); border-color: #fecaca; }
-.btn.small { padding: 5px 12px; font-size: 13px; }
-
-.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-form.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-/* .field hanya wadah layout grid. Input/label di dalamnya adalah
-   komponen Astryx (TextInput/NumberInput/DateInput/Selector/dll)
-   dengan styling bawaan Astryx apa adanya — jangan tambah
-   border/padding/label custom di sini (dobel border/overlap,
-   laporan Dadan 2027-01-01). */
-.field { min-width: 0; }
-
-.login-wrap {
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-}
-.login-card {
-    width: 100%;
-    max-width: 380px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 28px;
-}
-.login-card h1 { font-size: 24px; letter-spacing: -0.02em; margin: 0 0 4px; }
-.login-card .sub { color: var(--muted); margin: 0 0 20px; }
-.login-card form { display: grid; gap: 12px; }
-.error {
-    background: #fef2f2;
-    border: 1px solid #fecaca;
-    color: var(--bad);
-    border-radius: 10px;
-    padding: 10px 12px;
-    font-weight: 600;
-    font-size: 14px;
-}
-.empty { color: var(--muted); padding: 14px 0; }
-
-@media (max-width: 760px) {
-    .shell { flex-direction: column; }
-    .sidebar {
-        width: auto;
-        flex: none;
-        height: auto;
-        position: static;
-        flex-direction: row;
-        flex-wrap: wrap;
-        align-items: center;
-    }
-    .brand { padding: 2px 8px; }
-    .sidebar-foot { margin: 0 0 0 auto; border: none; padding: 0; }
-    .sidebar-foot .who { display: none; }
-
-}
-
-/* --- Astryx HR admin (v0.2.0) --- */
-.hr-main { max-width: 1240px; margin: 0 auto; width: 100%; }
-.hr-topnav-title { font-size: 16px; letter-spacing: -0.01em; }
-.hr-sidenav-foot { display: grid; gap: 8px; padding: 10px; }
-.hr-sidenav-foot .who strong { display: block; font-size: 14px; }
-.hr-sidenav-foot .who span { color: var(--muted); font-size: 13px; }
-.hr-stat-num { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
-.hr-stat-label { color: var(--muted); font-size: 13px; font-weight: 600; }
-.hr-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.hr-shortcut-desc { color: var(--muted); margin: 4px 0 12px; font-size: 13px; }
-.hr-summary { color: var(--muted); margin: 0 0 14px; font-weight: 600; }
-.hr-link { color: var(--text); font-weight: 700; text-decoration: underline; }
-.hr-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
-.hr-search { flex: 1 1 240px; min-width: 200px; }
-.hr-filter { flex: 0 1 260px; min-width: min(220px, 100%); }
-/* Selector/Slider Astryx selalu selebar wadahnya (form, filter,
-   grid karyawan) dan tidak mendorong layout keluar layar mobile. */
-.field > *, .hr-filter > * { max-width: 100%; }
-.hr-period-grid {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
-}
-.hr-period-grid > * { min-width: 0; }
-.hr-detail-meta { margin-top: 10px; }
-.hr-detail-nested {
-    list-style: none; margin: 0; padding: 0; display: grid; gap: 4px;
-}
-.hr-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.hr-chip { border: none; background: none; padding: 0; cursor: pointer; }
-.hr-chip-note { color: var(--muted); font-size: 12px; }
-.hr-skeletons { display: grid; gap: 8px; padding: 6px 0; }
-.hr-table-wrap { overflow-x: auto; }
-.hr-table-wrap td .row-actions { flex-wrap: nowrap; }
-.hr-pagination {
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    justify-content: space-between; margin-top: 14px; color: var(--muted); font-size: 13px;
-}
-.hr-toast-stack { position: fixed; right: 16px; bottom: 16px; z-index: 9999; display: grid; gap: 8px; }
-.hr-toast {
-    background: var(--accent); color: var(--on-accent); border-radius: 12px;
-    padding: 12px 16px; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.18);
-    max-width: min(420px, 90vw);
-}
-.hr-toast.bad { background: var(--bad); color: #fff; }
-.hr-sheet { display: grid; gap: 14px; padding: 20px; overflow-y: auto; }
-.hr-sheet h2 { margin: 0; font-size: 20px; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.hr-sheet-actions { justify-content: flex-end; padding-top: 6px; }
-.hr-detail { display: grid; gap: 12px; margin: 0; }
-.hr-detail > div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; }
-.hr-detail dt { color: var(--muted); font-weight: 700; font-size: 13px; line-height: 1.45; padding-top: 1px; }
-.hr-detail dd { margin: 0; overflow-wrap: anywhere; line-height: 1.5; }
-.hr-body { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6; }
-.hr-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 8px 0 0; }
-.hr-confirm { display: grid; gap: 12px; padding: 6px; }
-.hr-confirm h2 { margin: 0; font-size: 18px; }
-.hr-confirm p { margin: 0; color: var(--muted); }
-.hr-confirm-actions { justify-content: flex-end; }
-.hr-hint { color: var(--muted); display: block; margin-top: 4px; }
-.hr-field-error { color: var(--bad); display: block; margin-top: 4px; font-weight: 600; }
-.field > span { display: block; font-size: 13px; font-weight: 700; margin-bottom: 5px; }
-@media (max-width: 760px) {
-    .hr-detail > div { grid-template-columns: 1fr; gap: 2px; }
-    .hr-table-wrap td .row-actions { flex-wrap: wrap; }
-    .hr-filter { flex: 1 1 100%; }
-    .hr-search { min-width: 0; }
-}
-@media (max-width: 480px) {
-    .hr-period-grid { grid-template-columns: 1fr; }
-}
-.hr-decision {
-    background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--ok);
-    border-radius: 12px; padding: 12px 14px; font-weight: 700;
-}
-
-/* --- v0.2.4: wrapper tanpa padding/margin global ---
-   Spacing dimiliki section di dalam main (head, panel, cards,
-   toast), bukan wrapper luar. */
-.hr-main { padding: 0; }
-.hr-main > * { margin-inline: 28px; }
-.hr-main > *:last-child { margin-bottom: 28px; }
-.hr-page-head { padding-top: 28px; }
-.hr-page-head h1 { font-size: 24px; letter-spacing: -0.02em; margin: 0 0 4px; overflow-wrap: anywhere; }
-.hr-page-head .sub { color: var(--muted); margin: 0 0 20px; overflow-wrap: anywhere; }
-.hr-main > .cards { margin-bottom: 20px; }
-@media (max-width: 760px) {
-    .hr-main > * { margin-inline: 14px; }
-    .hr-main > *:last-child { margin-bottom: 18px; }
-    .hr-page-head { padding-top: 18px; }
-}
-
-/* Orang: nama + jabatan/NIK subteks, teks panjang membungkus. */
 .hr-person { display: inline-flex; flex-direction: column; gap: 1px; min-width: 0; }
 .hr-person strong { overflow-wrap: anywhere; }
 .hr-person small { color: var(--muted); overflow-wrap: anywhere; }
-td, th { overflow-wrap: anywhere; }
-.hr-table-wrap { overflow-x: visible; }
 
-/* Tabel responsif HP: baris jadi kartu berlabel, tanpa scroll
-   kiri-kanan. Label dari data-label tiap sel. */
-@media (max-width: 760px) {
-    table, thead, tbody, tr, td { display: block; width: 100%; }
-    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    tbody tr {
-        border: 1px solid var(--border); border-radius: var(--radius);
-        padding: 8px 12px; margin-bottom: 10px; background: var(--surface);
-    }
-    tbody td {
-        display: flex; flex-wrap: wrap; gap: 4px 12px;
-        align-items: baseline; justify-content: space-between;
-        padding: 7px 0; border-bottom: 1px dashed var(--border);
-    }
-    tbody td:last-child { border-bottom: none; }
-    tbody td::before {
-        content: attr(data-label);
-        color: var(--muted); font-size: 11px; font-weight: 700;
-        text-transform: uppercase; letter-spacing: 0.04em;
-        flex: 0 0 auto; max-width: 42%;
-    }
-    tbody td:not([data-label])::before,
-    tbody td[data-label=""]::before { content: none; }
-    .hr-table-wrap td .row-actions { flex-wrap: wrap; justify-content: flex-end; }
+/* ---------- Badge status (markup aplikasi) ---------- */
+
+.badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; line-height: 1.35;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-soft); color: var(--muted);
+    white-space: nowrap;
 }
+.badge::before {
+    content: ""; width: 6px; height: 6px; border-radius: 999px;
+    background: currentColor; flex: 0 0 auto;
+}
+.badge.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
+.badge.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-bg); }
+.badge.bad { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
 
-/* --- Workflow Persetujuan bertingkat (wf-*) --- */
-.wf-sections { display: grid; gap: 16px; }
+/* ---------- Tombol aplikasi (bukan komponen Astryx) ---------- */
+
+.btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 8px; min-height: 40px;
+    border: 1px solid var(--brand-700); background: var(--brand-700);
+    color: #fff; font-weight: 700; font-size: 14px;
+    padding: 8px 18px; border-radius: 999px; cursor: pointer;
+    transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.btn:hover { background: var(--brand-600); box-shadow: var(--shadow-card); }
+.btn:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+.btn.ghost { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.btn.ghost:hover { background: var(--surface-soft); }
+.btn.danger { background: var(--surface); color: var(--bad); border-color: var(--bad-border); }
+.btn.small { min-height: 34px; padding: 5px 13px; font-size: 13px; }
+
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.hr-table-wrap td .row-actions { flex-wrap: nowrap; }
+
+/* ---------- Form (wadah saja; input milik Astryx) ---------- */
+
+/* .field hanya wadah layout grid. Input/label di dalamnya adalah
+   komponen Astryx dengan styling bawaan apa adanya — jangan tambah
+   border/padding/label custom di sini (dobel border/overlap,
+   laporan Dadan 2027-01-01). */
+.field { min-width: 0; }
+.field > *, .hr-filter > * { max-width: 100%; }
+.field > span {
+    display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px;
+    color: var(--ink-900);
+}
+form.grid {
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.hr-hint { color: var(--muted); display: block; margin-top: 5px; font-size: 13px; }
+.hr-field-error { color: var(--bad); display: block; margin-top: 5px; font-weight: 600; font-size: 13px; }
+.hr-period-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.hr-period-grid > * { min-width: 0; }
+
+/* ---------- Toolbar, filter, pagination ---------- */
+
+.hr-toolbar {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: end;
+    margin-bottom: 16px; padding: 14px;
+    background: var(--surface-soft); border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.hr-search { flex: 1 1 260px; min-width: min(220px, 100%); }
+.hr-filter { flex: 0 1 260px; min-width: min(220px, 100%); }
+.hr-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.hr-chip { border: none; background: none; padding: 2px; cursor: pointer; border-radius: 999px; }
+.hr-chip-note { color: var(--muted); font-size: 12.5px; }
+.hr-pagination {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    justify-content: space-between; margin-top: 16px;
+    padding-top: 14px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 13.5px; font-weight: 600;
+}
+.hr-skeletons { display: grid; gap: 10px; padding: 8px 0; }
+
+/* ---------- Sheet / drawer / detail ---------- */
+
+.hr-sheet { display: grid; gap: 16px; padding: 24px; overflow-y: auto; }
+.hr-sheet h2 {
+    margin: 0; font-size: 20px; line-height: 1.25; font-weight: 800;
+    letter-spacing: -0.02em; color: var(--ink-950);
+    overflow-wrap: anywhere;
+}
+.hr-sheet-actions { justify-content: flex-end; padding-top: 8px; }
+.hr-detail { display: grid; gap: 0; margin: 0; }
+.hr-detail > div {
+    display: grid; grid-template-columns: 168px 1fr; gap: 14px;
+    padding: 10px 0; border-bottom: 1px solid var(--border);
+}
+.hr-detail > div:last-child { border-bottom: none; }
+.hr-detail dt {
+    color: var(--muted); font-weight: 700; font-size: 13px;
+    line-height: 1.45; padding-top: 1px;
+}
+.hr-detail dd { margin: 0; overflow-wrap: anywhere; line-height: 1.55; }
+.hr-detail-meta { margin-top: 12px; }
+.hr-detail-nested { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.hr-body {
+    background: var(--surface-soft); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px 18px;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    font-size: 15px; line-height: 1.65;
+}
+.hr-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 8px 0 0; }
+.hr-confirm { display: grid; gap: 14px; padding: 8px; }
+.hr-confirm h2 { margin: 0; font-size: 18px; letter-spacing: -0.015em; }
+.hr-confirm p { margin: 0; color: var(--muted); }
+.hr-confirm-actions { justify-content: flex-end; }
+
+/* ---------- Login & halaman error ---------- */
+
+.login-wrap {
+    min-height: 100dvh; display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    background: var(--surface);
+}
+.login-brand {
+    position: relative; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-between;
+    gap: 32px; padding: 44px;
+    background:
+        radial-gradient(560px 380px at 85% -10%, rgba(18, 163, 122, 0.5), transparent 62%),
+        radial-gradient(480px 360px at -10% 110%, rgba(23, 92, 211, 0.38), transparent 60%),
+        linear-gradient(155deg, var(--ink-950), var(--ink-800) 58%, #0d4a3a);
+    color: #fff;
+}
+.login-brand-mark { display: flex; align-items: center; gap: 12px; font-weight: 800; letter-spacing: -0.01em; }
+.login-brand-mark .mark {
+    width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto;
+    display: grid; place-items: center;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    font-size: 17px;
+}
+.login-brand h2 {
+    color: #fff;
+    font-size: clamp(28px, 3.4vw, 40px); line-height: 1.14;
+    letter-spacing: -0.028em; margin: 0 0 14px; font-weight: 800;
+    max-width: 16ch;
+}
+.login-brand p { margin: 0; color: rgba(255, 255, 255, 0.82); max-width: 44ch; }
+.login-brand-points {
+    list-style: none; margin: 26px 0 0; padding: 0;
+    display: grid; gap: 10px; font-weight: 600; font-size: 14.5px;
+}
+.login-brand-points li { display: flex; align-items: center; gap: 10px; }
+.login-brand-points .dot {
+    width: 22px; height: 22px; border-radius: 999px; flex: 0 0 auto;
+    display: grid; place-items: center;
+    background: rgba(18, 163, 122, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    font-size: 12px;
+}
+.login-brand-foot { color: rgba(255, 255, 255, 0.62); font-size: 13px; }
+.login-side {
+    display: flex; align-items: center; justify-content: center;
+    padding: 36px 24px; background: var(--surface);
+}
+.login-card { width: 100%; max-width: 400px; }
+.login-card h1 {
+    font-size: 26px; letter-spacing: -0.025em; margin: 0 0 6px;
+    font-weight: 800; color: var(--ink-950);
+}
+.login-card .sub { color: var(--muted); margin: 0 0 24px; }
+.login-card form { display: grid; gap: 14px; }
+
+/* ---------- Workflow Persetujuan (wf-*) ---------- */
+
+.wf-sections { display: grid; gap: 18px; }
 .wf-section-head {
     display: flex; flex-wrap: wrap; gap: 10px; align-items: start;
-    justify-content: space-between; margin-bottom: 14px;
+    justify-content: space-between; margin-bottom: 16px;
 }
-.wf-section-head h2 { font-size: 16px; margin: 0 0 4px; }
+.wf-section-head h2 { font-size: 16.5px; margin: 0 0 4px; letter-spacing: -0.015em; }
 .wf-meta { color: var(--muted); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
 .wf-form-note { color: var(--muted); margin: 0; font-size: 13px; }
 .wf-def-list, .wf-instance-list { display: grid; gap: 12px; }
 .wf-def, .wf-instance {
     border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 14px; background: var(--surface); min-width: 0;
+    padding: 16px; background: var(--surface-soft); min-width: 0;
 }
 .wf-def-head, .wf-instance-head {
     display: flex; flex-wrap: wrap; gap: 10px; align-items: start;
     justify-content: space-between;
 }
-.wf-chain {
-    display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch;
-    margin-top: 12px;
-}
+.wf-chain { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-top: 14px; }
 .wf-chain-item { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.wf-arrow { color: var(--muted); font-weight: 700; }
+.wf-arrow { color: var(--faint); font-weight: 700; }
 .wf-step-chip {
     display: grid; gap: 2px; border: 1px solid var(--border);
-    background: #f5f5f5; border-radius: 12px; padding: 8px 12px;
-    overflow-wrap: anywhere;
+    background: var(--surface); border-radius: 12px; padding: 9px 13px;
+    overflow-wrap: anywhere; box-shadow: var(--shadow-card);
 }
 .wf-step-chip small { color: var(--muted); font-size: 12px; }
 .wf-timeline {
-    list-style: none; margin: 14px 0 0; padding: 0 0 0 18px;
-    border-left: 2px solid var(--border); display: grid; gap: 14px;
+    list-style: none; margin: 16px 0 0; padding: 0 0 0 20px;
+    border-left: 2px solid var(--border); display: grid; gap: 16px;
 }
 .wf-task { position: relative; min-width: 0; }
 .wf-task-dot {
-    position: absolute; left: -25px; top: 4px; width: 12px; height: 12px;
+    position: absolute; left: -27px; top: 4px; width: 12px; height: 12px;
     border-radius: 999px; background: var(--surface);
-    border: 2px solid var(--muted);
+    border: 2px solid var(--faint);
 }
-.wf-task-approved .wf-task-dot { border-color: var(--ok); background: #f0fdf4; }
-.wf-task-pending .wf-task-dot { border-color: var(--warn); background: #fffbeb; }
+.wf-task-approved .wf-task-dot { border-color: var(--ok); background: var(--ok-bg); }
+.wf-task-pending .wf-task-dot { border-color: var(--warn); background: var(--warn-bg); }
 .wf-task-rejected .wf-task-dot, .wf-task-escalated .wf-task-dot {
-    border-color: var(--bad); background: #fef2f2;
+    border-color: var(--bad); background: var(--bad-bg);
 }
-.wf-task-head {
-    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-}
+.wf-task-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .wf-overdue { color: var(--bad); font-size: 13px; font-weight: 700; }
 .wf-note {
-    background: #f5f5f5; border: 1px solid var(--border);
-    border-radius: 10px; padding: 8px 10px; margin-top: 6px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 9px 11px; margin-top: 7px;
     font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap;
 }
 .wf-steps-title { font-size: 15px; margin: 4px 0 0; }
 .wf-step-editor {
     display: grid; gap: 12px; border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 14px; background: var(--surface);
-    min-width: 0;
+    border-radius: var(--radius); padding: 16px;
+    background: var(--surface-soft); min-width: 0;
 }
 .wf-step-head {
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
     justify-content: space-between;
 }
-.wf-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.wf-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .wf-grid2 > * { min-width: 0; }
+
+/* ---------- Employee Lifecycle (lc-*) ---------- */
+
+.lc-sections { display: grid; gap: 18px; }
+.lc-form { display: grid; gap: 16px; }
+.lc-form h3, .lc-subsection h3 {
+    font-size: 15px; margin: 8px 0 0; letter-spacing: -0.01em;
+    color: var(--ink-900);
+}
+.lc-form-grid {
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+.lc-form-grid > * { min-width: 0; }
+.lc-note { color: var(--muted); margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.lc-subsection { display: grid; gap: 12px; }
+.lc-timeline {
+    list-style: none; margin: 0; padding: 0 0 0 20px;
+    border-left: 2px solid var(--border); display: grid; gap: 16px;
+}
+.lc-timeline li { position: relative; min-width: 0; overflow-wrap: anywhere; }
+.lc-timeline-dot {
+    position: absolute; left: -27px; top: 4px; width: 12px; height: 12px;
+    border-radius: 999px; background: var(--surface);
+    border: 2px solid var(--brand-600);
+}
+.lc-timeline-date { color: var(--muted); font-size: 13px; margin-left: 8px; }
+
+/* ---------- Responsif ---------- */
+
+/* Tablet: margin konten menyempit, panel lebih ringkas. */
+@media (max-width: 1024px) {
+    .hr-main > * { margin-inline: 22px; }
+    .panel { padding: 18px; }
+    .login-brand { padding: 34px; }
+}
+
+/* HP: tanpa scroll kiri-kanan; tabel jadi kartu berlabel. */
+@media (max-width: 760px) {
+    .hr-main > * { margin-inline: 14px; }
+    .hr-main > *:last-child { margin-bottom: 22px; }
+    .hr-page-head { padding-top: 20px; margin-bottom: 16px; }
+    .hr-page-head h1 { font-size: 23px; }
+    .panel { padding: 16px; border-radius: var(--radius); }
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .stat-card { padding: 14px; }
+    .stat-card .hr-stat-num { font-size: 24px; }
+    .hr-toolbar { padding: 12px; }
+    .hr-filter { flex: 1 1 100%; }
+    .hr-search { min-width: 0; flex: 1 1 100%; }
+    .hr-detail > div { grid-template-columns: 1fr; gap: 2px; padding: 9px 0; }
+    .hr-sheet { padding: 18px; }
+    .hr-toast-stack { right: 12px; left: 12px; bottom: 12px; }
+    .hr-toast { max-width: none; }
+
+    table, thead, tbody, tr, td { display: block; width: 100%; }
+    thead {
+        position: absolute; width: 1px; height: 1px;
+        overflow: hidden; clip: rect(0 0 0 0);
+    }
+    tbody tr {
+        border: 1px solid var(--border); border-radius: var(--radius);
+        padding: 6px 14px; margin-bottom: 10px;
+        background: var(--surface); box-shadow: var(--shadow-card);
+    }
+    tbody tr:hover { background: var(--surface); }
+    tbody td {
+        display: flex; flex-wrap: wrap; gap: 4px 14px;
+        align-items: baseline; justify-content: space-between;
+        padding: 8px 0; border-bottom: 1px dashed var(--border);
+        text-align: right;
+    }
+    tbody td:last-child { border-bottom: none; }
+    tbody td::before {
+        content: attr(data-label);
+        color: var(--faint); font-size: 11px; font-weight: 750;
+        text-transform: uppercase; letter-spacing: 0.05em;
+        flex: 0 0 auto; max-width: 42%; text-align: left;
+        padding-top: 2px;
+    }
+    tbody td:not([data-label])::before,
+    tbody td[data-label=""]::before { content: none; }
+    .hr-table-wrap td .row-actions { flex-wrap: wrap; justify-content: flex-end; }
+    .row-actions .btn { min-height: 40px; }
+
+    .login-wrap { grid-template-columns: 1fr; }
+    .login-brand { padding: 26px 22px; gap: 18px; }
+    .login-brand h2 { font-size: 25px; max-width: none; }
+    .login-brand-points, .login-brand-foot { display: none; }
+    .login-side { padding: 28px 20px 40px; align-items: start; }
+}
+
 @media (max-width: 640px) {
     .wf-grid2 { grid-template-columns: 1fr; }
     .wf-chain-item { flex: 1 1 100%; }
     .wf-step-chip { flex: 1; }
 }
 
-/* --- Employee Lifecycle (lc-*), tanpa UI payroll --- */
-.lc-sections { display: grid; gap: 16px; }
-.lc-form { display: grid; gap: 14px; }
-.lc-form h3, .lc-subsection h3 { font-size: 15px; margin: 6px 0 0; }
-.lc-form-grid {
-    display: grid; gap: 12px;
-    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+@media (max-width: 480px) {
+    .hr-period-grid { grid-template-columns: 1fr; }
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hr-pagination { justify-content: center; text-align: center; }
 }
-.lc-form-grid > * { min-width: 0; }
-.lc-note { color: var(--muted); margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-.lc-subsection { display: grid; gap: 12px; }
-.lc-timeline {
-    list-style: none; margin: 0; padding: 0 0 0 18px;
-    border-left: 2px solid var(--border); display: grid; gap: 14px;
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
 }
-.lc-timeline li { position: relative; min-width: 0; overflow-wrap: anywhere; }
-.lc-timeline-dot {
-    position: absolute; left: -25px; top: 4px; width: 12px; height: 12px;
-    border-radius: 999px; background: var(--surface);
-    border: 2px solid var(--muted);
-}
-.lc-timeline-date { color: var(--muted); font-size: 13px; margin-left: 8px; }

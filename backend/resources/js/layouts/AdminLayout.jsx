@@ -166,23 +166,32 @@ export default function AdminLayout({ title, sub, actions, children }) {
     const sections = SECTIONS
         .map(([section, items]) => [section, items.filter(([, , roles]) => canRole(role, roles))])
         .filter(([, items]) => items.length > 0);
+    // Breadcrumb dari seksi menu halaman aktif (komposisi aplikasi,
+    // bukan modifikasi komponen Astryx).
+    const activeSection = SECTIONS.find(([, items]) =>
+        items.some(([href]) => href === url))?.[0] ?? 'Panel Admin';
 
     const sideNav = (
         <SideNav
             header={(
                 <SideNavHeading
                     heading="E-Absensi"
-                    subheading="Panel Admin HR"
+                    subheading="Nezha Workforce · Panel Admin"
                     headingHref="/admin"
                 />
             )}
             footer={(
                 <div className="hr-sidenav-foot">
-                    <div className="who">
-                        <strong>{user?.name ?? 'Admin'}</strong>
-                        <span>
-                            {[user?.username, ROLE_LABEL[role]].filter(Boolean).join(' · ')}
+                    <div className="hr-user-chip">
+                        <span className="hr-user-avatar" aria-hidden="true">
+                            {(user?.name ?? 'Admin').trim().slice(0, 1).toUpperCase()}
                         </span>
+                        <div className="who">
+                            <strong>{user?.name ?? 'Admin'}</strong>
+                            <span>
+                                {[user?.username, ROLE_LABEL[role]].filter(Boolean).join(' · ')}
+                            </span>
+                        </div>
                     </div>
                     <Button
                         label={loggingOut ? 'Keluar...' : 'Keluar'}
@@ -234,6 +243,13 @@ export default function AdminLayout({ title, sub, actions, children }) {
         >
             <main className="main hr-main">
                 <div className="hr-page-head">
+                    <nav className="hr-breadcrumb" aria-label="Breadcrumb">
+                        <span>E-Absensi</span>
+                        <span className="sep" aria-hidden="true">/</span>
+                        <span>{activeSection}</span>
+                        <span className="sep" aria-hidden="true">/</span>
+                        <span className="here" aria-current="page">{title}</span>
+                    </nav>
                     <h1>{title}</h1>
                     {sub ? <p className="sub">{sub}</p> : null}
                 </div>
