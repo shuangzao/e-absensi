@@ -487,23 +487,23 @@ function isImageAttachment(att) {
     return /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(att.name ?? att.url ?? '');
 }
 
-// Blok lampiran: nama, ukuran, tipe, pratinjau gambar (bila aman:
-// hanya <img> dari URL server, tanpa skrip), unduh aman
+// Blok lampiran: cukup tautan "Buka Lampiran" (perintah Dadan
+// 2027-01-01) tanpa nama file dan tanpa ukuran/tipe, yang membuat
+// tombol membungkus beberapa baris. Pratinjau gambar bila aman
+// (hanya <img> dari URL server, tanpa skrip), tautan aman
 // (rel noreferrer). Dipakai kolom list, detail, dan form.
 export function AttachmentBlock({ row, attachment, compact = false }) {
     const att = attachment ?? attachmentOf(row);
     if (!att) return compact ? '-' : null;
-    const meta = [formatBytes(att.size), att.mime].filter(Boolean).join(' · ');
     return (
         <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 4 }}>
             {att.url ? (
                 <a className="hr-link" href={att.url} target="_blank" rel="noreferrer">
-                    {att.name}
+                    Buka Lampiran
                 </a>
-            ) : <span>{att.name}</span>}
-            {meta ? <small className="hr-hint">{meta}</small> : null}
+            ) : <span>Ada lampiran</span>}
             {!compact && att.url && isImageAttachment(att) ? (
-                <img src={att.url} alt={`Pratinjau ${att.name}`}
+                <img src={att.url} alt="Pratinjau lampiran"
                     style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 8,
                              objectFit: 'contain' }} />
             ) : null}
@@ -2299,13 +2299,10 @@ function UploadField({ field: f, value, error, onChange }) {
                 }}
             />
             {state.file ? (
-                <small className="hr-hint">
-                    {state.file.name} · {formatBytes(state.file.size)}
-                    {state.file.type ? ` · ${state.file.type}` : ''}
-                </small>
+                <small className="hr-hint">Lampiran terpilih</small>
             ) : null}
             {previewUrl ? (
-                <img src={previewUrl} alt={`Pratinjau ${state.file?.name ?? 'lampiran'}`}
+                <img src={previewUrl} alt="Pratinjau lampiran"
                     style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 8,
                              objectFit: 'contain' }} />
             ) : null}

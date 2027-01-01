@@ -447,5 +447,15 @@ check('tidak ada ketik manual ID di halaman HR (picker visual semua relasi)',
         .every((n) => /type: '(employee|division|office|task)'/.test(page(n))));
 
 
+check('input Astryx bawaan apa adanya: tanpa CSS custom .field input/label (dobel border)',
+    !/\.field\s+(input|textarea|label)\b/.test(read('resources/css/app.css'))
+    && allJs.every(([, src]) => !/<(input|textarea|select)\b/.test(src)));
+
+check('tombol lampiran cukup "Buka Lampiran" tanpa nama/ukuran file',
+    engine.includes('Buka Lampiran')
+    && !engine.includes('{att.name}')
+    && !engine.includes('{state.file.name}')
+    && !read('resources/js/pages/Admin/Holidays.jsx').includes('{file.name}'));
+
 console.log(failures ? `\n${failures} kontrak GAGAL` : '\nSemua kontrak panel lolos.');
 process.exit(failures ? 1 : 0);

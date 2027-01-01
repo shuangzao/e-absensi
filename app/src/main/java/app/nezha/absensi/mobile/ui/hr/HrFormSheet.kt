@@ -50,7 +50,11 @@ import com.google.gson.JsonObject
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar
 import javax.inject.Inject
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Form sheet layanan lengkap v0.2.3. Semua pilihan orang/divisi/
@@ -106,7 +110,9 @@ import kotlinx.coroutines.launch
     private val me: User? get() = runCatching { repo.cachedMe() }.getOrNull()
     private var options: HrOptions = HrOptions()
     private var optionsLoading = false
+    private var optionsLoaded = false
     private var optionsError: String? = null
+    private val optionsWaiters = mutableListOf<() -> Unit>()
 
     private val inputs = mutableMapOf<String, EditText>()
     private val pickerRows = mutableMapOf<String, TextView>()
@@ -302,77 +308,143 @@ import kotlinx.coroutines.launch
     }
 
     // ---------- opsi picker ----------
-    private fun loadOptions() {
-        if (optionsLoading) return
+    /**
+     * Muat opsi dengan state yang jujur: loading hanya selama
+     * request benar-benar berjalan, selesai-kosong berbeda dari
+     * gagal, dan ketukan pemilih saat loading diantrekan lalu
+     * dibuka otomatis begitu data tiba (bug v0.2.4: toast
+     * "Memuat pilihan…" muncul terus walau server sudah menjawab
+     * 200 dengan daftar kosong di luar lingkup RBAC).
+     * Batas total 12 detik; fallback endpoint lama berjalan
+     * paralel, bukan berurutan sampai semenit lebih.
+     */
+    private fun loadOptions(force: Boolean = false,
+                            onDone: (() -> Unit)? = null) {
+        if (optionsLoading) {
+            onDone?.let { optionsWaiters += it }
+            return
+        }
+        if (optionsLoaded && !force) {
+            onDone?.invoke()
+            return
+        }
         optionsLoading = true
+        onDone?.let { optionsWaiters += it }
         viewLifecycleOwner.lifecycleScope.launch {
-            var fresh = runCatching { repo.hrOptions() }.getOrNull()
-            if (fresh == null) {
+            try {
+                val merged = withTimeoutOrNull(12_000) {
+                    loadOptionsFromServer()
+                }
+                if (merged == null) {
+                    optionsError = "Pilihan belum bisa dimuat " +
+                        "(server lambat/tidak menjawab). " +
+                        "Ketuk bidang pilihan untuk mencoba lagi."
+                } else {
+                    options = merged
+                }
+                optionsLoaded = true
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                optionsLoaded = true
                 optionsError = "Pilihan belum bisa dimuat dari server. " +
                     "Ketuk bidang pilihan untuk mencoba lagi."
-                fresh = options
-            } else optionsError = null
-            // Fallback kompatibel data lama bila options kosong
-            // sebagian: rekan/kantor/divisi/aset/tugas endpoint lama.
-            var merged = fresh
-            if (merged.employees.isEmpty()) {
+            } finally {
+                optionsLoading = false
+                if (isAdded && view != null) refreshPickerRows()
+                val waiters = optionsWaiters.toList()
+                optionsWaiters.clear()
+                waiters.forEach { runCatching { it() } }
+            }
+        }
+    }
+
+    private suspend fun loadOptionsFromServer(): HrOptions {
+        var fresh = runCatching { repo.hrOptions() }.getOrNull()
+        if (fresh == null) {
+            optionsError = "Pilihan belum bisa dimuat dari server. " +
+                "Ketuk bidang pilihan untuk mencoba lagi."
+            fresh = options
+        } else optionsError = null
+        // Fallback kompatibel data lama bila options kosong
+        // sebagian: rekan/kantor/divisi/aset/tugas endpoint lama,
+        // semuanya paralel dalam satu batas waktu loadOptions.
+        var merged = fresh
+        supervisorScope {
+            val jobs = mutableListOf<kotlinx.coroutines.Deferred<() -> HrOptions?>>()
+            if (merged.employees.isEmpty()) jobs += async {
                 val colleagues = runCatching { repo.colleagues() }
                     .getOrDefault(emptyList())
-                if (colleagues.isNotEmpty()) merged = merged.copy(
+                if (colleagues.isEmpty()) null else ({ merged.copy(
                     employees = colleagues.map { c ->
                         HrOption(id = c.id, value = c.id.toString(),
                             label = c.name,
                             subtitle = listOfNotNull(c.position, c.division,
                                 c.shiftName).joinToString(" · ")
                                 .ifBlank { null })
-                    })
+                    }) })
             }
-            if (merged.offices.isEmpty()) {
+            if (merged.offices.isEmpty()) jobs += async {
                 val offices = runCatching { repo.offices() }
                     .getOrDefault(emptyList())
-                if (offices.isNotEmpty()) merged = merged.copy(
+                if (offices.isEmpty()) null else ({ merged.copy(
                     offices = offices.map { o ->
                         HrOption(id = o.id, value = o.id.toString(),
                             label = o.name, subtitle = o.address)
-                    })
+                    }) })
             }
-            if (merged.divisions.isEmpty()) {
+            if (merged.divisions.isEmpty()) jobs += async {
                 val divisions = runCatching { repo.hrItems("divisions") }
                     .getOrDefault(emptyList())
-                if (divisions.isNotEmpty()) merged = merged.copy(
+                if (divisions.isEmpty()) null else ({ merged.copy(
                     divisions = divisions.filter { it.id > 0 }.map { d ->
                         HrOption(id = d.id, value = d.id.toString(),
                             label = d.title, subtitle = d.subtitle)
-                    })
+                    }) })
             }
             if (merged.assets.isEmpty() &&
                 feature == HrFeature.ASSETS && assetMode == "borrow") {
-                val assets = runCatching { repo.hrItems("assets") }
-                    .getOrDefault(emptyList())
-                if (assets.isNotEmpty()) merged = merged.copy(
-                    assets = assets.filter { it.id > 0 }.map { a ->
-                        HrOption(id = a.id, value = a.id.toString(),
-                            label = a.title,
-                            subtitle = a.status?.let { Format.statusLabel(it) })
-                    })
+                jobs += async {
+                    val assets = runCatching { repo.hrItems("assets") }
+                        .getOrDefault(emptyList())
+                    if (assets.isEmpty()) null else ({ merged.copy(
+                        assets = assets.filter { it.id > 0 }.map { a ->
+                            HrOption(id = a.id, value = a.id.toString(),
+                                label = a.title,
+                                subtitle = a.status?.let {
+                                    Format.statusLabel(it) })
+                        }) })
+                }
             }
             if (merged.tasks.isEmpty() && feature == HrFeature.PROGRESS) {
-                val tasks = runCatching { repo.hrItems("tasks") }
-                    .getOrDefault(emptyList())
-                if (tasks.isNotEmpty()) merged = merged.copy(
-                    tasks = tasks.filter { it.id > 0 }.map { t ->
-                        HrOption(id = t.id, value = t.id.toString(),
-                            label = t.title,
-                            subtitle = listOfNotNull(
-                                t.employeeName,
-                                t.status?.let { Format.statusLabel(it) })
-                                .joinToString(" · ").ifBlank { null })
-                    })
+                jobs += async {
+                    val tasks = runCatching { repo.hrItems("tasks") }
+                        .getOrDefault(emptyList())
+                    if (tasks.isEmpty()) null else ({ merged.copy(
+                        tasks = tasks.filter { it.id > 0 }.map { t ->
+                            HrOption(id = t.id, value = t.id.toString(),
+                                label = t.title,
+                                subtitle = listOfNotNull(
+                                    t.employeeName,
+                                    t.status?.let { Format.statusLabel(it) })
+                                    .joinToString(" · ").ifBlank { null })
+                        }) })
+                }
             }
-            options = merged
-            optionsLoading = false
-            if (isAdded) refreshPickerRows()
+            // Terapkan hasil fallback satu per satu di atas merged
+            // terbaru supaya tidak saling menimpa.
+            jobs.awaitAll().forEach { apply ->
+                val next = apply?.invoke()
+                if (next != null) {
+                    merged = merged.copy(
+                        employees = next.employees.ifEmpty { merged.employees },
+                        divisions = next.divisions.ifEmpty { merged.divisions },
+                        offices = next.offices.ifEmpty { merged.offices },
+                        assets = next.assets.ifEmpty { merged.assets },
+                        tasks = next.tasks.ifEmpty { merged.tasks })
+                }
+            }
         }
+        return merged
     }
 
     private fun selfOption(): HrOption? {
@@ -541,30 +613,50 @@ import kotlinx.coroutines.launch
             }
             setOnClickListener {
                 Anim.press(it)
-                val items = provider()
-                if (items.isEmpty()) {
-                    loadOptions()
-                    AppToast.show(requireView(),
-                        if (optionsLoading) "Memuat pilihan…"
-                        else optionsError ?: emptyMessage, success = false)
-                    return@setOnClickListener
-                }
-                PickerSheet().apply {
-                    sheetTitle = hint
-                    this.items = items.map { option ->
-                        option.label to (option.subtitle ?: "")
+                fun openPicker() {
+                    if (!isAdded || view == null) return
+                    val items = provider()
+                    if (items.isEmpty()) {
+                        // Selesai dimuat tetapi kosong (mis. di luar
+                        // lingkup RBAC) bukan "memuat": tampilkan
+                        // sebab kosong/gagal apa adanya.
+                        AppToast.show(requireView(),
+                            optionsError ?: emptyMessage, success = false)
+                        return
                     }
-                    this.emptyMessage = emptyMessage
-                    selectedIndex = items.indexOfFirst { option ->
-                        option.label == currentLabel()
-                    }
-                    onPick = { index ->
-                        items.getOrNull(index)?.let { picked ->
-                            onPicked(picked)
-                            refreshPickerRows()
+                    PickerSheet().apply {
+                        sheetTitle = hint
+                        this.items = items.map { option ->
+                            option.label to (option.subtitle ?: "")
                         }
+                        this.emptyMessage = emptyMessage
+                        selectedIndex = items.indexOfFirst { option ->
+                            option.label == currentLabel()
+                        }
+                        onPick = { index ->
+                            items.getOrNull(index)?.let { picked ->
+                                onPicked(picked)
+                                refreshPickerRows()
+                            }
+                        }
+                    }.showSafe(parentFragmentManager, "hr-picker-$key")
+                }
+                when (pickerTapAction(provider().isEmpty(),
+                    optionsLoading, optionsLoaded)) {
+                    PickerTapAction.OPEN -> openPicker()
+                    PickerTapAction.WAIT -> {
+                        AppToast.show(requireView(), "Memuat pilihan…",
+                            success = false)
+                        loadOptions { openPicker() }
                     }
-                }.showSafe(parentFragmentManager, "hr-picker-$key")
+                    PickerTapAction.LOAD_THEN_OPEN -> {
+                        // Belum pernah dimuat / percobaan sebelumnya
+                        // kosong-gagal: muat (ulang) lalu buka otomatis.
+                        AppToast.show(requireView(), "Memuat pilihan…",
+                            success = false)
+                        loadOptions(force = true) { openPicker() }
+                    }
+                }
             }
         }
         pickerRows[key] = row
@@ -808,7 +900,9 @@ import kotlinx.coroutines.launch
                     "sendiri. Atasan dapat memberi tugas ke bawahan/divisi.")
                 label("Penerima tugas")
                 pickerRow("employee", "Pilih nama penerima",
-                    "Daftar karyawan belum tersedia dari server.",
+                    "Belum ada bawahan/anggota divisi dalam lingkup Anda. " +
+                        "Pilih Saya atau Divisi, atau minta HR mengatur " +
+                        "atasan/divisi Anda.",
                     provider = { employeeOptions(includeSelf = false) },
                     currentLabel = { selEmployee?.label },
                     onPicked = {
@@ -1836,4 +1930,17 @@ import kotlinx.coroutines.launch
 
     private fun dp(v: Int): Int =
         (v * resources.displayMetrics.density).toInt()
+}
+
+/** Keputusan ketukan pemilih HR (murni, teruji unit). */
+enum class PickerTapAction { OPEN, WAIT, LOAD_THEN_OPEN }
+
+fun pickerTapAction(itemsEmpty: Boolean, loading: Boolean,
+                    loaded: Boolean): PickerTapAction = when {
+    !itemsEmpty -> PickerTapAction.OPEN
+    loading -> PickerTapAction.WAIT
+    // Kosong sesudah selesai dimuat tetap dimuat ulang sekali
+    // lalu pesan kosong/gagal ditampilkan apa adanya oleh
+    // openPicker — tidak pernah terjebak label "memuat".
+    else -> PickerTapAction.LOAD_THEN_OPEN
 }

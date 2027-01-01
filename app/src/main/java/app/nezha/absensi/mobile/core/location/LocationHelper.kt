@@ -34,6 +34,30 @@ object LocationHelper {
         return result[0]
     }
 
+    /** Ambang akurasi server untuk absen biasa + lembur. */
+    const val MAX_ACCURACY_M = 100f
+
+    /**
+     * Fix untuk absen: bila percobaan pertama akurasinya di atas
+     * ambang server (>100 m, ditolak 422 poor_accuracy), tunggu
+     * sekali lagi lebih lama supaya pengguna tidak sampai selfie
+     * wajah terkunci lalu gagal tanpa hasil. Mengembalikan fix
+     * terbaik yang didapat; pemanggil wajib memeriksa akurasi dan
+     * memberi pesan jelas bila tetap buruk.
+     */
+    suspend fun accurateFix(context: Context): Fix? {
+        val first = currentFix(context, timeoutMs = 12_000)
+        if (first == null || first.isMock ||
+            first.accuracy <= MAX_ACCURACY_M) return first
+        val second = currentFix(context, timeoutMs = 20_000)
+        return when {
+            second == null -> first
+            second.isMock -> first
+            second.accuracy < first.accuracy -> second
+            else -> first
+        }
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun currentFix(context: Context, timeoutMs: Long = 12_000): Fix? =
         suspendCancellableCoroutine { cont ->

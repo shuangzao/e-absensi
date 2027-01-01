@@ -4,7 +4,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "app.nezha.absensi.mobile"
-        minSdk = 26; targetSdk = 35; versionCode = 43; versionName = "0.2.4"
+        minSdk = 26; targetSdk = 35; versionCode = 44; versionName = "0.2.5"
         // APK universal: satu file untuk HP 32-bit (armeabi-v7a) dan 64-bit.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         buildConfigField("String", "API_BASE", "\"https://api-neza-workforce.nurqalam.my.id/\"")

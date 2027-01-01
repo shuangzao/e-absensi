@@ -9,7 +9,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout.jsx';
 import {
-    AttachmentBlock, PeriodInput, formatBytes, uploadFile,
+    AttachmentBlock, PeriodInput, uploadFile,
 } from '../../components/hr/HrResourcePage.jsx';
 
 // Hari libur: tanggal DateInput Astryx, surat keterangan diunggah
@@ -107,10 +107,7 @@ function HolidayForm({ holiday, onDone }) {
                     }}
                 />
                 {file ? (
-                    <small className="hr-hint">
-                        {file.name} · {formatBytes(file.size)}
-                        {file.type ? ` · ${file.type}` : ''}
-                    </small>
+                    <small className="hr-hint">Lampiran terpilih</small>
                 ) : null}
                 {upload.status === 'uploading' ? (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>

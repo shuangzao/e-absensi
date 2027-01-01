@@ -1811,7 +1811,9 @@ fn location_from(body: &Value) -> Result<(f64, f64), Response> {
             return Err(err_code(
                 422,
                 "poor_accuracy",
-                "Akurasi GPS terlalu buruk untuk absen lembur.",
+                &format!(
+                    "Akurasi GPS terlalu buruk ({accuracy:.0} m, maks 100 m). Pindah ke area terbuka, tunggu sinyal stabil, lalu coba lagi."
+                ),
             ));
         }
     }

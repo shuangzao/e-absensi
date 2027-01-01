@@ -415,10 +415,19 @@ binding.breakSlide.setSlideLoading(true)
             binding.geofenceLine.setTextIfChanged("Memeriksa lokasi…")
         val ctx = context ?: return
         viewLifecycleOwner.lifecycleScope.launch {
-            val fix = LocationHelper.currentFix(ctx)
+            val fix = LocationHelper.accurateFix(ctx)
             if (_binding == null) return@launch
             if (fix == null) {
                 binding.geofenceLine.setTextIfChanged("GPS belum dapat sinyal. Nyalakan lokasi lalu coba lagi.")
+                return@launch
+            }
+            if (!fix.isMock &&
+                fix.accuracy > LocationHelper.MAX_ACCURACY_M) {
+                AppToast.show(binding.root,
+                    "Akurasi GPS masih ±${fix.accuracy.toInt()} m " +
+                        "(maks 100 m). Pindah ke area terbuka, " +
+                        "tunggu sinyal stabil, lalu ketuk Absen lagi.",
+                    success = false)
                 return@launch
             }
             lastFix = fix
@@ -513,6 +522,11 @@ binding.breakSlide.setSlideLoading(true)
                 selfieFile = file
                 faceTemplate = template
                 parentFragmentManager.popBackStack()
+                // popBackStack async: selesaikan transaksinya dulu
+                // supaya sheet konfirmasi benar-benar tampil, bukan
+                // hilang di tengah transaksi (wajah terkunci lalu
+                // berhenti tanpa kelanjutan).
+                parentFragmentManager.executePendingTransactions()
                 showConfirmSheet()
             }
         }

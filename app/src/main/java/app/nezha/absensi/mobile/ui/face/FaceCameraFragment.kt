@@ -589,7 +589,19 @@ import kotlinx.coroutines.launch
                         viewModel.enroll(template, lockedDetail, selfie, pin)
                 }
             }
-            Mode.CAPTURE -> onCaptured?.invoke(file, template, lockedDetail)
+            Mode.CAPTURE -> {
+                val callback = onCaptured
+                if (callback == null) {
+                    AppToast.show(binding.root,
+                        "Layar dimuat ulang. Kembali lalu coba absen lagi ya.",
+                        success = false)
+                } else {
+                    capturing = true
+                    refreshCaptureButton()
+                    binding.capture.setLoading(true, "Menyiapkan…")
+                    callback.invoke(file, template, lockedDetail)
+                }
+            }
         }
     }
 

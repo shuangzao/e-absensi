@@ -414,7 +414,7 @@ import kotlinx.coroutines.withContext
         binding.addButton.setLoading(true, "Mencari lokasi…")
         val ctx = context ?: run { overtimeBusy = false; return }
         viewLifecycleOwner.lifecycleScope.launch {
-            val fix = LocationHelper.currentFix(ctx)
+            val fix = LocationHelper.accurateFix(ctx)
             if (_binding == null) { overtimeBusy = false; return@launch }
             binding.addButton.setLoading(false)
             updateAddButton()
@@ -429,6 +429,14 @@ import kotlinx.coroutines.withContext
                     overtimeBusy = false
                     AppToast.show(binding.root,
                         "Lokasi palsu terdeteksi. Matikan fake GPS dulu ya.",
+                        success = false)
+                }
+                fix.accuracy > LocationHelper.MAX_ACCURACY_M -> {
+                    overtimeBusy = false
+                    AppToast.show(binding.root,
+                        "Akurasi GPS masih ±${fix.accuracy.toInt()} m " +
+                            "(maks 100 m). Pindah ke area terbuka, " +
+                            "tunggu sinyal stabil, lalu coba lagi.",
                         success = false)
                 }
                 else -> captureOvertimeFace(finish, reason, fix)
@@ -482,17 +490,21 @@ import kotlinx.coroutines.withContext
                 pendingOvertimeAttachment = null
                 pendingOvertimeLocation = null
                 pendingOvertimePlanned = Triple(null, null, null)
-                if (_binding != null) {
-                    AppToast.show(binding.root,
+                // Toast lewat context activity: view fragment bisa
+                // belum dibuat lagi sesudah popBackStack, dan hasil
+                // absen tidak boleh hilang tanpa umpan balik.
+                activity?.let { act ->
+                    AppToast.show(act,
                         if (finish) "Absen lembur selesai, menunggu persetujuan"
                         else "Absen lembur dimulai")
-                    refresh()
                 }
+                if (_binding != null) refresh()
             }.onFailure { e ->
                 selfieFile.delete()
                 overtimeBusy = false
-                if (_binding != null) AppToast.show(binding.root,
-                    e.userMessage(), success = false)
+                activity?.let { act ->
+                    AppToast.show(act, e.userMessage(), success = false)
+                }
             }
         }
     }
