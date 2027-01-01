@@ -50,7 +50,7 @@
         android:layout_width="wrap_content" android:layout_height="44dp"
         android:layout_marginTop="10dp" android:text="Coba Lagi"
         android:textAllCaps="false" android:visibility="gone"
-        android:minHeight="0dp" app:insetTop="0dp" app:insetBottom="0dp"/>
+        android:minHeight="0dp"/>
 
     <TextView style="@style/Text.Absensi.Headline" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="22dp" android:text="Buat delegasi baru"
